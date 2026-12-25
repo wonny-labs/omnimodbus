@@ -16,8 +16,16 @@ target_compile_options(omnimodbus PRIVATE -Wconversion -Wshadow)
 # Target names are global in CMake, so these must not clash with the targets of a parent project.
 set(tests client convert random result rtu_frame rtu_random server tcp_client tcp_client_calls
   tcp_frame)
+if(UNIX)
+  # Uses sockets, on the loopback interface only.
+  list(APPEND tests tcp_socket)
+endif()
 foreach(name IN LISTS tests)
   add_executable(omnimodbus_test_${name} test_${name}.c)
   target_link_libraries(omnimodbus_test_${name} PRIVATE omnimodbus)
   add_test(NAME omnimodbus.${name} COMMAND omnimodbus_test_${name})
 endforeach()
+if(UNIX)
+  # Ends a test that hangs.
+  set_tests_properties(omnimodbus.tcp_socket PROPERTIES TIMEOUT 60)
+endif()

@@ -21,6 +21,10 @@ add_library(omnimodbus STATIC
   src/rtu_frame.c
   src/tcp_frame.c
 )
+if(UNIX)
+  # The TCP transport needs POSIX sockets; the rest needs no operating system.
+  target_sources(omnimodbus PRIVATE src/tcp.c)
+endif()
 add_library(omnimodbus::omnimodbus ALIAS omnimodbus)
 target_include_directories(omnimodbus PUBLIC include)
 target_compile_features(omnimodbus PUBLIC c_std_99)
