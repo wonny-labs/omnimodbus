@@ -39,4 +39,25 @@ if(UNIX)
         $<TARGET_FILE:omnimodbus_tcp_peer> $<TARGET_FILE:omnimodbus_tcp_client>)
     set_tests_properties(omnimodbus.example_tcp_client PROPERTIES TIMEOUT 60)
   endif()
+
+  # Interop against libmodbus, if it is installed. Only the server program links it (LGPL).
+  find_path(OMNIMODBUS_LIBMODBUS_INCLUDE_DIR modbus.h PATH_SUFFIXES modbus)
+  find_library(OMNIMODBUS_LIBMODBUS_LIBRARY modbus)
+  if(OMNIMODBUS_LIBMODBUS_INCLUDE_DIR AND OMNIMODBUS_LIBMODBUS_LIBRARY)
+    message(STATUS "Interop tests: with ${OMNIMODBUS_LIBMODBUS_LIBRARY}")
+    add_executable(omnimodbus_interop_libmodbus_server interop/libmodbus_server.c)
+    target_compile_options(omnimodbus_interop_libmodbus_server PRIVATE -Wall -Wextra -Werror)
+    target_include_directories(omnimodbus_interop_libmodbus_server SYSTEM PRIVATE
+      ${OMNIMODBUS_LIBMODBUS_INCLUDE_DIR})
+    target_link_libraries(omnimodbus_interop_libmodbus_server PRIVATE
+      ${OMNIMODBUS_LIBMODBUS_LIBRARY})
+    add_executable(omnimodbus_interop_tcp_client interop/tcp_client.c)
+    target_link_libraries(omnimodbus_interop_tcp_client PRIVATE omnimodbus)
+    add_test(NAME omnimodbus.interop_libmodbus_tcp_client
+      COMMAND omnimodbus_interop_libmodbus_server $<TARGET_FILE:omnimodbus_interop_tcp_client>
+        {port})
+    set_tests_properties(omnimodbus.interop_libmodbus_tcp_client PROPERTIES TIMEOUT 60)
+  else()
+    message(STATUS "Interop tests: left out, because libmodbus is not installed")
+  endif()
 endif()
