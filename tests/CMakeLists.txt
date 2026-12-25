@@ -29,3 +29,14 @@ if(UNIX)
   # Ends a test that hangs.
   set_tests_properties(omnimodbus.tcp_socket PROPERTIES TIMEOUT 60)
 endif()
+
+if(UNIX)
+  add_executable(omnimodbus_tcp_peer tcp_peer.c)
+  target_link_libraries(omnimodbus_tcp_peer PRIVATE omnimodbus)
+  if(TARGET omnimodbus_tcp_client)
+    add_test(NAME omnimodbus.example_tcp_client
+      COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_example_tcp_client.sh
+        $<TARGET_FILE:omnimodbus_tcp_peer> $<TARGET_FILE:omnimodbus_tcp_client>)
+    set_tests_properties(omnimodbus.example_tcp_client PROPERTIES TIMEOUT 60)
+  endif()
+endif()

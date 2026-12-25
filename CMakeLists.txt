@@ -10,6 +10,7 @@ else()
   set(omnimodbus_is_top_level OFF)
 endif()
 option(OMNIMODBUS_BUILD_TESTS "Build the tests of the Modbus library" ${omnimodbus_is_top_level})
+option(OMNIMODBUS_BUILD_EXAMPLES "Build the example programs" ${omnimodbus_is_top_level})
 # "address,undefined" for both. A value and not a switch, because a host may lack a working one.
 set(OMNIMODBUS_SANITIZERS "" CACHE STRING "Sanitizers for library and tests, as for -fsanitize=")
 
@@ -28,6 +29,10 @@ endif()
 add_library(omnimodbus::omnimodbus ALIAS omnimodbus)
 target_include_directories(omnimodbus PUBLIC include)
 target_compile_features(omnimodbus PUBLIC c_std_99)
+
+if(OMNIMODBUS_BUILD_EXAMPLES)
+  add_subdirectory(examples)
+endif()
 
 if(OMNIMODBUS_BUILD_TESTS)
   enable_testing()
