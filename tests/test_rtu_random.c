@@ -173,26 +173,60 @@ static void finish_then_check_gives_the_pdu_back(void)
 	}
 }
 
-/* Messages of the public function codes (APS 6) with a fixed length. */
+/* Messages of the public function codes (APS 6) with a fixed length: first the requests. */
 static const struct {
 	uint8_t function;
 	uint8_t length;
 } fixed_messages[] = {
-	{0x01, 5}, {0x02, 5}, {0x03, 5}, {0x04, 5}, {0x05, 5}, {0x06, 5}, {0x07, 1}, {0x07, 2},
-	{0x08, 5}, {0x0B, 1}, {0x0B, 5}, {0x0C, 1}, {0x0F, 5}, {0x10, 5}, {0x11, 1}, {0x16, 7},
-	{0x18, 3}, {0x2B, 4}, {0x81, 2}, {0x97, 2}, {0xFF, 2},
+	{0x01, 5}, {0x02, 5}, {0x03, 5}, {0x04, 5}, {0x05, 5}, {0x06, 5}, {0x07, 1}, {0x08, 5},
+	{0x0B, 1}, {0x0C, 1}, {0x11, 1}, {0x16, 7}, {0x18, 3}, {0x2B, 4}, {0x07, 2}, {0x0B, 5},
+	{0x0F, 5}, {0x10, 5}, {0x81, 2}, {0x97, 2}, {0xFF, 2},
 };
+#define FIXED_REQUESTS 14U
 
-/* Messages with a byte count, and its offset. */
+/* Messages with a byte count, and its offset: first the requests. */
 static const struct {
 	uint8_t function;
 	uint8_t count_offset;
 } counted_messages[] = {
-	{0x01, 1}, {0x02, 1}, {0x03, 1}, {0x04, 1}, {0x0C, 1}, {0x0F, 5}, {0x10, 5},
-	{0x11, 1}, {0x14, 1}, {0x15, 1}, {0x17, 1}, {0x17, 9}, {0x18, 2},
+	{0x0F, 5}, {0x10, 5}, {0x14, 1}, {0x15, 1}, {0x17, 9}, {0x01, 1}, {0x02, 1},
+	{0x03, 1}, {0x04, 1}, {0x0C, 1}, {0x11, 1}, {0x17, 1}, {0x18, 2},
 };
+#define COUNTED_REQUESTS 5U
 
-/* Builds a message from its parts, so that its length is known without reading it. */
+static size_t random_fixed_pdu(uint8_t *pdu, uint32_t kinds)
+{
+	uint32_t i = random_below(kinds);
+
+	pdu[0] = fixed_messages[i].function;
+	if (pdu[0] == 0x2BU) {
+		pdu[1] = 0x0EU;
+	}
+	return fixed_messages[i].length;
+}
+
+static size_t random_counted_pdu(uint8_t *pdu, uint32_t kinds)
+{
+	uint32_t i = random_below(kinds);
+	uint32_t offset = counted_messages[i].count_offset;
+	uint32_t count = random_below(PDU_MAX - offset);
+
+	pdu[0] = counted_messages[i].function;
+	if (pdu[0] == 0x18U) {
+		pdu[1] = 0U;
+	}
+	pdu[offset] = (uint8_t)count;
+	return offset + 1U + count;
+}
+
+/* Builds messages from their parts, so that the length is known without reading it. */
+static size_t random_request_pdu(uint8_t *pdu)
+{
+	random_bytes(pdu, PDU_MAX);
+	return random_below(3U) > 0U ? random_fixed_pdu(pdu, FIXED_REQUESTS)
+				     : random_counted_pdu(pdu, COUNTED_REQUESTS);
+}
+
 static size_t random_public_pdu(uint8_t *pdu)
 {
 	uint32_t kind = random_below(8U);
@@ -200,25 +234,11 @@ static size_t random_public_pdu(uint8_t *pdu)
 
 	random_bytes(pdu, PDU_MAX);
 	if (kind < 3U) {
-		uint32_t i = random_below(sizeof(fixed_messages) / sizeof(fixed_messages[0]));
-
-		pdu[0] = fixed_messages[i].function;
-		if (pdu[0] == 0x2BU) {
-			pdu[1] = 0x0EU;
-		}
-		return fixed_messages[i].length;
+		return random_fixed_pdu(pdu, sizeof(fixed_messages) / sizeof(fixed_messages[0]));
 	}
 	if (kind < 7U) {
-		uint32_t i = random_below(sizeof(counted_messages) / sizeof(counted_messages[0]));
-		uint32_t offset = counted_messages[i].count_offset;
-		uint32_t count = random_below(PDU_MAX - offset);
-
-		pdu[0] = counted_messages[i].function;
-		if (pdu[0] == 0x18U) {
-			pdu[1] = 0U;
-		}
-		pdu[offset] = (uint8_t)count;
-		return offset + 1U + count;
+		return random_counted_pdu(pdu, sizeof(counted_messages) /
+						       sizeof(counted_messages[0]));
 	}
 	pdu[0] = 0x2BU;
 	pdu[1] = 0x0EU;
@@ -235,68 +255,180 @@ static size_t random_public_pdu(uint8_t *pdu)
 	return length;
 }
 
-static bool crc_is_good(const uint8_t *frame, size_t length)
-{
-	uint8_t crc[2];
+#define OWN_UNIT   17U
+#define OTHER_UNIT 9U
+#define LINE_MAX   800U
 
-	second_crc(frame, length - 2U, crc);
-	return frame[length - 2U] == crc[0] && frame[length - 1U] == crc[1];
+static size_t random_other_frame(uint8_t *frame)
+{
+	size_t length = FRAME_SIZE(random_public_pdu(&frame[1]));
+
+	frame[0] = OTHER_UNIT;
+	second_crc(frame, length - 2U, &frame[length - 2U]);
+	return length;
 }
 
-/* A part of the bytes on a line, as they arrive: a frame, maybe damaged, and what follows it. */
-static void the_end_of_random_frames_is_found(void)
+static size_t random_own_request(uint8_t *frame)
 {
-	uint8_t line[RECEIVED_MAX];
-	unsigned long found_whole = 0U;
-	unsigned long found_by_chance = 0U;
-	unsigned long refused = 0U;
+	size_t length = FRAME_SIZE(random_request_pdu(&frame[1]));
 
-	for (unsigned long i = 0U; i < INPUTS / 4U && check_failures == 0; i++) {
-		size_t length;
-		size_t received;
-		size_t found = 999U;
-		bool damaged = random_below(4U) == 0U;
-		bool paused = random_below(4U) == 0U;
+	frame[0] = OWN_UNIT;
+	second_crc(frame, length - 2U, &frame[length - 2U]);
+	return length;
+}
+
+/* A frame of another unit with one of these codes, whose first 8 bytes also pass as a frame, and
+ * whose data go on with writes for this slave. All have a good CRC. */
+static size_t frame_full_of_writes(uint8_t *frame, uint8_t function)
+{
+	size_t bytes = 8U + random_below(240U);
+	size_t length = 5U + bytes;
+
+	random_bytes(frame, length);
+	frame[0] = OTHER_UNIT;
+	frame[1] = function;
+	if (function == 0x08U) {
+		frame[2] = 0U;
+		frame[3] = 0U;
+	} else if (function == 0x10U) {
+		/* The first 8 bytes are a reply, and the byte count is a part of its CRC. */
+		do {
+			random_bytes(&frame[2], 4U);
+			second_crc(frame, 6U, &frame[6]);
+		} while (frame[6] < 8U || frame[6] > 246U);
+		bytes = frame[6];
+		length = 9U + bytes;
+	} else {
+		frame[2] = (uint8_t)bytes;
+	}
+	second_crc(frame, 6U, &frame[6]);
+	for (size_t i = 8U; i + 8U <= length - 2U; i += 8U) {
+		frame[i] = random_below(2U) == 0U ? OWN_UNIT : OMB_RTU_BROADCAST;
+		frame[i + 1U] = 0x06U;
+		second_crc(&frame[i], 6U, &frame[i + 6U]);
+	}
+	second_crc(frame, length - 2U, &frame[length - 2U]);
+	return length;
+}
+
+/* Gives a slave the line in random pieces, with silence after some, and then a pause. Returns the
+ * offset of the request that it finds, or length for none. */
+static size_t slave_reads(const uint8_t *line, size_t length)
+{
+	uint32_t piece_max = 1U + random_below(random_below(2U) == 0U ? 8U : LINE_MAX);
+	size_t start = 0U;
+	size_t end = 0U;
+
+	for (;;) {
+		size_t piece = 1U + random_below(piece_max);
+		enum omb_rtu_line silence = end == length             ? OMB_RTU_PAUSED
+					    : random_below(2U) == 0U ? OMB_RTU_SILENT
+								     : OMB_RTU_ACTIVE;
+		struct omb_rtu_request request;
+		const uint8_t *copy;
+		size_t used;
 		enum omb_result result;
 
-		random_bytes(line, sizeof(line));
-		length = FRAME_SIZE(random_public_pdu(&line[1]));
-		second_crc(line, length - 2U, &line[length - 2U]);
-		if (damaged) {
-			line[random_below((uint32_t)length)] ^= (uint8_t)(1U << random_below(8U));
+		if (silence != OMB_RTU_PAUSED) {
+			end += piece < length - end ? piece : length - end;
 		}
-		received = random_below(2U) == 0U ? 1U + random_below((uint32_t)length)
-						  : length + random_below((uint32_t)(RECEIVED_MAX -
-										     length + 1U));
-		result = omb_rtu_next_frame(guarded_copy(&frame_block, line, received), received,
-					    paused, &found);
+		copy = guarded_copy(&frame_block, &line[start], end - start);
+		result = omb_rtu_next_request(copy, end - start, silence, OWN_UNIT, &used,
+					      &request);
+		CHECK(used <= end - start);
 		if (result == OMB_OK) {
-			CHECK(found >= 4U && found <= 256U && found <= received);
-			CHECK(crc_is_good(line, found));
-			/* A shorter length passes the CRC only by chance. */
-			CHECK(damaged || found <= length);
-			found_whole += found == length ? 1U : 0U;
-			found_by_chance += found == length ? 0U : 1U;
-		} else {
-			CHECK_INT(found, 0);
-			CHECK(damaged || received < length);
-			CHECK(result != OMB_PENDING || (!paused && received <= 256U));
-			CHECK(damaged || paused || result == OMB_PENDING);
-			refused += result != OMB_PENDING ? 1U : 0U;
+			size_t offset = start + (size_t)(request.pdu - copy) - 1U;
+
+			CHECK(silence != OMB_RTU_ACTIVE);
+			CHECK_INT(request.unit, line[offset]);
+			CHECK_INT(offset + FRAME_SIZE(request.pdu_length), length);
+			return offset;
 		}
+		if (silence == OMB_RTU_PAUSED || result != OMB_PENDING) {
+			return length;
+		}
+		start += used;
+		CHECK(end - start <= OMB_RTU_FRAME_MAX);
+	}
+}
+
+static void print_line(const uint8_t *line, size_t length)
+{
+	printf("  line:");
+	for (size_t i = 0U; i < length; i++) {
+		printf(" %02X", (unsigned int)line[i]);
+	}
+	printf("\n");
+}
+
+static void a_request_alone_is_always_found_whole(void)
+{
+	uint8_t line[RECEIVED_MAX];
+
+	for (unsigned long i = 0U; i < INPUTS / 4U && check_failures == 0; i++) {
+		size_t length = random_own_request(line);
+
+		CHECK_INT(slave_reads(line, length), 0);
 		if (check_failures > 0) {
-			printf("  input %lu, frame of %zu, %zu received:", i, length, received);
-			for (size_t j = 0U; j < received; j++) {
-				printf(" %02X", (unsigned int)line[j]);
-			}
-			printf("\n");
+			print_line(line, length);
 		}
 	}
-	printf("  ends: %lu found, %lu by chance, %lu refused\n", found_whole, found_by_chance,
-	       refused);
-	CHECK(found_whole > INPUTS / 20U && refused > 1000U);
-	/* About one in 65536 for each length that was tried. */
-	CHECK(found_by_chance < 100U);
+}
+
+/* Frames of another unit without a pause between them, then maybe a request for this one. */
+static void a_request_behind_other_frames_is_found(void)
+{
+	uint8_t line[LINE_MAX];
+	unsigned long requests = 0U;
+	unsigned long lost = 0U;
+
+	for (unsigned long i = 0U; i < INPUTS / 10U && check_failures == 0; i++) {
+		size_t length = random_other_frame(line);
+		size_t request;
+		size_t found;
+
+		if (random_below(2U) == 0U) {
+			length += random_other_frame(&line[length]);
+		}
+		request = length;
+		if (random_below(4U) > 0U) {
+			length += random_own_request(&line[length]);
+			requests++;
+		}
+		found = slave_reads(line, length);
+		/* Never anything else than the last frame. */
+		CHECK(found == request || found == length);
+		lost += found == request ? 0U : 1U;
+		if (check_failures > 0) {
+			print_line(line, length);
+		}
+	}
+	printf("  requests: %lu sent, %lu lost\n", requests, lost);
+	/* A longer length passes the CRC by chance, about one in 65536. */
+	CHECK(requests > INPUTS / 20U && lost < 20U);
+}
+
+static void writes_inside_another_frame_are_never_found(void)
+{
+	/* The last code is not public. */
+	static const uint8_t functions[] = {0x03, 0x04, 0x08, 0x10, 0x41};
+	uint8_t line[LINE_MAX];
+
+	for (unsigned long i = 0U; i < INPUTS / 10U && check_failures == 0; i++) {
+		uint8_t function = functions[random_below(sizeof(functions))];
+		size_t length = frame_full_of_writes(line, function);
+		size_t request;
+
+		CHECK_INT(slave_reads(line, length), length);
+		request = length;
+		length += random_own_request(&line[length]);
+		/* A frame of unknown length makes the request behind it unreadable. */
+		CHECK_INT(slave_reads(line, length),
+			  function == 0x08U || function == 0x41U ? length : request);
+		if (check_failures > 0) {
+			print_line(line, length);
+		}
+	}
 }
 
 int main(void)
@@ -304,6 +436,8 @@ int main(void)
 	random_state = 0x2545F4914F6CDD1DULL;
 	RUN(random_frames_agree_with_a_second_reading);
 	RUN(finish_then_check_gives_the_pdu_back);
-	RUN(the_end_of_random_frames_is_found);
+	RUN(a_request_alone_is_always_found_whole);
+	RUN(a_request_behind_other_frames_is_found);
+	RUN(writes_inside_another_frame_are_never_found);
 	return check_result();
 }

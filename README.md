@@ -8,7 +8,7 @@ The library turns bytes into Modbus requests and replies, and back. It opens no 
 |---|---|
 | [`pdu.h`](include/omnimodbus/pdu.h) | The protocol data unit (PDU), the part of a message that is the same on TCP and on a serial line: build a request, check a reply, answer a request. Also the results of all calls and their texts |
 | [`tcp_frame.h`](include/omnimodbus/tcp_frame.h) | Frames on TCP: write the header, and collect the frames from the received bytes of one connection |
-| [`rtu_frame.h`](include/omnimodbus/rtu_frame.h) | Frames on a serial line in RTU (remote terminal unit) mode, for master and slave: add the unit and the checksum, find the end of a frame, and check a received frame |
+| [`rtu_frame.h`](include/omnimodbus/rtu_frame.h) | Frames on a serial line in RTU (remote terminal unit) mode, for master and slave: add the unit and the checksum, check a received reply, and find the request in the received bytes |
 | [`convert.h`](include/omnimodbus/convert.h) | Numbers of 32 and 64 bits and `float` in registers, in the four usual byte orders, and single bits |
 
 The headers hold the full contract of each function. ASCII mode is not supported.
@@ -140,56 +140,46 @@ Build the PDU at offset `OMB_RTU_HEADER_LENGTH` and call `omb_rtu_frame_finish()
 
 ## Serial slave
 
-Collect the received bytes in a buffer of at least 264 bytes: the longest frame, 256, and a short request behind it. After each read, let `omb_rtu_next_frame()` take the frames from the front:
+Collect the received bytes in a buffer of at least 264 bytes: the longest frame, 256, and a short request behind it. `omb_rtu_next_request()` finds the request for your unit in them:
 
 ```c
 #include <omnimodbus/rtu_frame.h>
 
-/* Handles the first frame in the buffer. Returns the number of bytes to remove from the front, or 0
- * to wait for more. *reply_length is the number of bytes to send; 0 for no reply. */
-size_t take_frame(const struct omb_server_callbacks *callbacks, void *context, uint8_t unit,
-		  const uint8_t *data, size_t length, bool paused,
-		  uint8_t reply[OMB_RTU_FRAME_MAX], size_t *reply_length, enum omb_result *result)
+/* Looks for a request in the buffer and answers it. Returns the number of bytes to remove from the
+ * front. *reply_length is the number of bytes to send; 0 for no reply. */
+size_t take_request(const struct omb_server_callbacks *callbacks, void *context, uint8_t unit,
+		    const uint8_t *data, size_t length, enum omb_rtu_line line,
+		    uint8_t reply[OMB_RTU_FRAME_MAX], size_t *reply_length,
+		    enum omb_result *result)
 {
 	struct omb_access access = {.context = context};
-	const uint8_t *request;
-	size_t request_length;
-	size_t frame_length;
+	struct omb_rtu_request request;
+	size_t used;
 
 	*reply_length = 0;
-	*result = omb_rtu_next_frame(data, length, paused, &frame_length);
+	*result = omb_rtu_next_request(data, length, line, unit, &used, &request);
 	if (*result != OMB_OK) {
-		return *result == OMB_PENDING ? 0 : length;
+		return used;
 	}
-	if (omb_rtu_request_check(data, frame_length, unit, &request, &request_length) != OMB_OK) {
-		return frame_length; /* For or from another unit. */
-	}
-	access.unit = data[0];
-	if (access.unit == OMB_RTU_BROADCAST) {
-		/* Every slave carries it out, and nobody replies. */
-		omb_server_reply(callbacks, &access, request, request_length,
-				 &reply[OMB_RTU_HEADER_LENGTH], OMB_PDU_MAX);
-		return frame_length;
-	}
-	if (length > frame_length) {
-		return frame_length; /* The master has moved on and expects no reply. */
-	}
-	if (!paused) {
-		return 0;
-	}
-	*reply_length = omb_server_reply(callbacks, &access, request, request_length,
+	access.unit = request.unit;
+	*reply_length = omb_server_reply(callbacks, &access, request.pdu, request.pdu_length,
 					 &reply[OMB_RTU_HEADER_LENGTH], OMB_PDU_MAX);
-	*reply_length = omb_rtu_frame_finish(reply, OMB_RTU_FRAME_MAX, unit, OMB_RTU_UNIT_MAX,
-					     *reply_length);
-	return frame_length;
+	if (request.unit == OMB_RTU_BROADCAST) {
+		*reply_length = 0; /* Every slave carries it out, and nobody replies. */
+	} else {
+		*reply_length = omb_rtu_frame_finish(reply, OMB_RTU_FRAME_MAX, unit,
+						     OMB_RTU_UNIT_MAX, *reply_length);
+	}
+	return used;
 }
 ```
 
-- Call it again until it returns 0 or the buffer is empty, and call it once more with `paused` when the line falls silent.
-- `paused` is true when the line was silent after the last byte for longer than your system can delay a part of a frame. That is at least 3.5 characters, and about 20 ms for a USB adapter.
-- **After a result other than `OMB_OK` and `OMB_PENDING`, drop everything until the next pause**, also the bytes that are still to come. Nobody knows where the next frame starts.
+- Call it after each read with `OMB_RTU_ACTIVE`, and again when the line has been silent: with `OMB_RTU_SILENT` after 3.5 characters, and with `OMB_RTU_PAUSED` after a time that is also longer than your system can delay a part of a frame, about 20 ms for a USB adapter. A request is carried out only when the line is silent behind it.
+- **Never pass `OMB_RTU_PAUSED` too early.** Data inside a frame can look like a write, and this time keeps the slave from carrying it out. If your system adds no delay, both times are the same: pass only `OMB_RTU_PAUSED`.
+- **After a result other than `OMB_OK` and `OMB_PENDING`, drop everything that arrives before the next pause**, because nobody knows where the next frame starts. If the line was already `OMB_RTU_PAUSED`, drop nothing: the next byte starts a new frame.
+- Call it within the time that the master waits after a broadcast, usually 100 ms. A broadcast with other bytes behind it is dropped, and the master does not notice.
 - Discard the echo of your own bytes. The reply to code 6 equals its request, so a slave that reads its echo writes again.
-- A function code that is not public has no known length. Its frame ends only at a pause.
+- A function code that is not public has no known length. Its frame ends only at a pause, and a request right behind it is lost. This also holds for 43/13 and for code 8 with sub-function 0.
 
 ## Threads
 

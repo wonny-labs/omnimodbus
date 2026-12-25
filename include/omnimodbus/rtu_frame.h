@@ -42,33 +42,6 @@ extern "C" {
 size_t omb_rtu_frame_finish(uint8_t *frame, size_t size, uint8_t unit, uint8_t unit_max,
 			    size_t pdu_length);
 
-/* Finds the end of the first frame in the received bytes of a line. A slave needs this, because the
- * system may deliver frames in pieces, or a frame together with earlier traffic of other units,
- * without the silence between them. The function code gives the possible lengths, as a request, a
- * reply or an exception, and the frame is the shortest of them with a good CRC.
- *
- * paused says that the line was silent after the last of these bytes, for longer than the system
- * can delay a piece of a frame.
- *
- * OMB_OK: the first *frame_length bytes are a frame. Any bytes behind it belong to the next one.
- * OMB_PENDING: more bytes or a pause decide. Never with paused, unless length is 0.
- * OMB_ERROR_CHECKSUM: the bytes are damaged, or do not begin at the start of a frame.
- * OMB_ERROR_MALFORMED: the pause came inside a frame.
- * OMB_ERROR_FRAME_TOO_LONG: more bytes than a frame can have.
- *
- * *frame_length is 0 unless the result is OMB_OK. After an error, nobody knows where the next
- * frame starts: drop all bytes up to the next pause, also those that are still to come. Do not look
- * for a good frame further behind: one in 65536 places passes the CRC by chance, and the result
- * could be a write that nobody sent.
- *
- * The library knows the lengths of all public function codes (APS 5.1), also of those that
- * omb_server_reply() does not serve, with two exceptions: 43/13, and code 8, sub-function 0, unless
- * it has 2 bytes of data. A frame of one of these, or of a code that is not public, ends only at a
- * pause, and all bytes up to there must be this one frame. If a request came right behind it, both
- * are lost, and the master must repeat the request. */
-enum omb_result omb_rtu_next_frame(const uint8_t *data, size_t length, bool paused,
-				   size_t *frame_length);
-
 /* Master: checks a received frame against the unit of the request. *pdu and *pdu_length give the
  * PDU for OMB_OK, and NULL and 0 otherwise.
  *
@@ -90,18 +63,61 @@ enum omb_result omb_rtu_next_frame(const uint8_t *data, size_t length, bool paus
 enum omb_result omb_rtu_reply_check(const uint8_t *frame, size_t length, uint8_t unit,
 				    const uint8_t **pdu, size_t *pdu_length);
 
-/* Slave: checks a received frame against the unit of this slave. *pdu and *pdu_length give the
- * request for omb_server_reply() for OMB_OK, and NULL and 0 otherwise. The results are those of
- * omb_rtu_reply_check(); a slave sends nothing for any of them but OMB_OK.
+/* How long the line has been silent after the last received byte. */
+enum omb_rtu_line {
+	OMB_RTU_ACTIVE, /* shorter than the others, or not known */
+	OMB_RTU_SILENT, /* 3.5 characters, which end a frame (MSL 2.5.1.1) */
+	OMB_RTU_PAUSED, /* also longer than the system can delay a piece of a frame */
+};
+
+/* A request for a slave. */
+struct omb_rtu_request {
+	uint8_t unit; /* of this slave, or OMB_RTU_BROADCAST: carry it out and send no reply */
+	const uint8_t *pdu; /* inside the received bytes */
+	size_t pdu_length;
+};
+
+/* Slave: finds the request for this unit in the received bytes of a line. The system may deliver a
+ * frame in pieces, or together with earlier traffic of other units, and hide the silence between
+ * them. So this function finds the end of each frame from its function code and its CRC.
  *
- * A broadcast write (codes 5, 6, 15 and 16) is for every slave and gives OMB_OK too. Then frame[0]
- * is OMB_RTU_BROADCAST: carry it out and discard the reply. Any other broadcast gives
- * OMB_ERROR_UNIT_MISMATCH. With the unit OMB_RTU_BROADCAST, only broadcasts pass.
+ * Call it after each receive, with all bytes that are not used up, and again when the line gets
+ * OMB_RTU_SILENT and OMB_RTU_PAUSED, before any later byte. If the system does not delay bytes, or
+ * a slower reply does no harm, leave out OMB_RTU_SILENT. *used is the number of bytes to remove
+ * from the front, after the request is carried out. A buffer of 8 bytes more than OMB_RTU_FRAME_MAX
+ * always has free space after that.
  *
- * On a line with several slaves, a reply of another slave has that slave's unit, so it never
- * passes. The echo of the own reply does: discard it. */
-enum omb_result omb_rtu_request_check(const uint8_t *frame, size_t length, uint8_t unit,
-				      const uint8_t **pdu, size_t *pdu_length);
+ * OMB_OK: *request is for this unit, or is a broadcast write (codes 5, 6, 15 and 16). Never with
+ * OMB_RTU_ACTIVE.
+ * OMB_PENDING: no request yet. With OMB_RTU_PAUSED, there was none and all bytes are used up.
+ * OMB_ERROR_CHECKSUM: the bytes are damaged, or do not begin at the start of a frame.
+ * OMB_ERROR_MALFORMED: the pause came inside a frame.
+ * OMB_ERROR_FRAME_TOO_LONG: more bytes than a frame can have.
+ *
+ * After an error, all bytes are used up. If the line was OMB_RTU_PAUSED, the next byte starts a new
+ * frame. If not, nobody knows where the next frame starts: drop everything that arrives before the
+ * next pause.
+ *
+ * Bytes inside another frame can look like a request, even like a write. Three rules keep them from
+ * being carried out:
+ *   - A frame does not end while a longer one is possible for its function code, as a request or as
+ *     a reply. The longest one with a good CRC counts.
+ *   - A request counts only when the line is silent behind it. If more bytes follow, it is dropped:
+ *     its master has moved on. This also holds for a broadcast, which no master repeats. So call
+ *     this function within the time that the master waits after a broadcast (MSL 2.4.1: 100 to
+ *     200 ms).
+ *   - After an error, nothing counts before the next pause.
+ * What remains is a line that pauses inside a frame, so that the bytes between two pauses are whole
+ * frames, and a damaged frame whose bytes up to a silence are whole frames.
+ *
+ * The library knows the lengths of all public function codes (APS 5.1), except 43/13 and code 8,
+ * sub-function 0, whose data have any length. A frame of these two, or of a code that is not
+ * public, ends only at a pause, and all bytes before it must be this one frame. If a request came
+ * right behind it, both are lost, and the master must repeat the request.
+ *
+ * Discard the echo of the own reply: for codes 5, 6 and 22 it equals the request. */
+enum omb_result omb_rtu_next_request(const uint8_t *data, size_t length, enum omb_rtu_line line,
+				     uint8_t unit, size_t *used, struct omb_rtu_request *request);
 
 #ifdef __cplusplus
 }

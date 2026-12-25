@@ -55,16 +55,12 @@ static size_t make_frame(uint8_t *frame, uint8_t unit, const uint8_t *pdu, size_
 	return length + 2U;
 }
 
-typedef enum omb_result (*check_function)(const uint8_t *frame, size_t length, uint8_t unit,
-					  const uint8_t **pdu, size_t *pdu_length);
-
-static enum omb_result check_with(check_function function, const uint8_t *frame, size_t length,
-				  uint8_t unit)
+static enum omb_result check(const uint8_t *frame, size_t length, uint8_t unit)
 {
 	const uint8_t *copy = guarded_copy(&frame_block, frame, length);
 	const uint8_t *pdu = frame;
 	size_t pdu_length = 99U;
-	enum omb_result result = function(copy, length, unit, &pdu, &pdu_length);
+	enum omb_result result = omb_rtu_reply_check(copy, length, unit, &pdu, &pdu_length);
 
 	if (result == OMB_OK) {
 		CHECK(pdu == &copy[1]);
@@ -76,14 +72,30 @@ static enum omb_result check_with(check_function function, const uint8_t *frame,
 	return result;
 }
 
-static enum omb_result check(const uint8_t *frame, size_t length, uint8_t unit)
+/* The result for a slave of this unit, and the bytes that it may remove. */
+static enum omb_result next(const uint8_t *data, size_t length, enum omb_rtu_line line,
+			    uint8_t unit, size_t *used)
 {
-	return check_with(omb_rtu_reply_check, frame, length, unit);
-}
+	const uint8_t *copy = guarded_copy(&frame_block, data, length);
+	struct omb_rtu_request request = {99U, data, 99U};
+	enum omb_result result =
+		omb_rtu_next_request(copy, length, line, unit, used, &request);
 
-static enum omb_result check_request(const uint8_t *frame, size_t length, uint8_t unit)
-{
-	return check_with(omb_rtu_request_check, frame, length, unit);
+	CHECK(*used <= length);
+	if (result == OMB_OK) {
+		CHECK(line != OMB_RTU_ACTIVE);
+		CHECK_INT(*used, length);
+		/* The last frame of the bytes, whose CRC follows the PDU. */
+		CHECK(request.pdu + request.pdu_length + 2U == copy + length);
+		CHECK_INT(request.unit, request.pdu[-1]);
+		CHECK(request.unit == unit || request.unit == 0U);
+	} else {
+		CHECK(request.pdu == NULL);
+		CHECK_INT(request.pdu_length, 0);
+		CHECK(result == OMB_PENDING || *used == length);
+		CHECK(line != OMB_RTU_PAUSED || *used == length);
+	}
+	return result;
 }
 
 static void the_crc_matches_an_independent_value(void)
@@ -238,150 +250,180 @@ static void a_slave_takes_the_requests_for_its_unit(void)
 	const uint8_t pdu[] = {0x03, 0x02, 0x10, 0x00, 0x03};
 	uint8_t frame[8];
 	size_t length = make_frame(frame, 17U, pdu, sizeof(pdu));
+	size_t used;
 
 	for (unsigned int unit = 0U; unit <= 255U; unit++) {
-		CHECK_INT(check_request(frame, length, (uint8_t)unit),
-			  unit == 17U ? OMB_OK : OMB_ERROR_UNIT_MISMATCH);
+		CHECK_INT(next(frame, length, OMB_RTU_PAUSED, (uint8_t)unit, &used),
+			  unit == 17U ? OMB_OK : OMB_PENDING);
 	}
 }
 
 static void a_slave_takes_only_writes_as_a_broadcast(void)
 {
 	for (unsigned int code = 0U; code <= 0xFFU; code++) {
-		const uint8_t pdu[] = {(uint8_t)code, 0x00, 0x29, 0x00, 0x01};
+		/* As long as this code needs: 2 coils, 1 register, or 5 bytes. */
+		uint8_t pdu[8] = {(uint8_t)code, 0x00, 0x29, 0x00, 0x01, 0x02, 0x12, 0x34};
 		bool write = code == 5U || code == 6U || code == 15U || code == 16U;
-		uint8_t frame[8];
-		size_t length = make_frame(frame, 0U, pdu, sizeof(pdu));
+		uint8_t frame[11];
+		size_t length =
+			make_frame(frame, 0U, pdu, code == 15U || code == 16U ? 8U : 5U);
+		size_t used;
 
-		CHECK_INT(check_request(frame, length, 17U),
-			  write ? OMB_OK : OMB_ERROR_UNIT_MISMATCH);
-		CHECK_INT(check_request(frame, length, 0U),
-			  write ? OMB_OK : OMB_ERROR_UNIT_MISMATCH);
+		CHECK((next(frame, length, OMB_RTU_PAUSED, 17U, &used) == OMB_OK) == write);
+		CHECK((next(frame, length, OMB_RTU_PAUSED, 0U, &used) == OMB_OK) == write);
 	}
 }
 
-static void a_slave_refuses_damaged_frames(void)
+/* A request waits for the pause, and is dropped when other bytes come first. */
+static void a_request_counts_only_at_a_pause(void)
 {
-	static uint8_t too_long[OMB_RTU_FRAME_MAX + 1U] = {0x11, 0x03};
 	const uint8_t pdu[] = {0x06, 0x00, 0x29, 0x9B, 0x02};
-	uint8_t frame[8];
-	size_t length = make_frame(frame, 17U, pdu, sizeof(pdu));
 
-	for (size_t part = 0U; part < length; part++) {
-		CHECK_INT(check_request(frame, part, 17U),
-			  part < 4U ? OMB_ERROR_MALFORMED : OMB_ERROR_CHECKSUM);
+	for (unsigned int unit = 0U; unit <= 17U; unit += 17U) {
+		uint8_t bytes[17] = {0};
+		size_t length = make_frame(bytes, (uint8_t)unit, pdu, sizeof(pdu));
+		size_t used;
+
+		CHECK_INT(next(bytes, length, OMB_RTU_ACTIVE, 17U, &used), OMB_PENDING);
+		CHECK_INT(used, 0);
+		CHECK_INT(next(bytes, length, OMB_RTU_PAUSED, 17U, &used), OMB_OK);
+		CHECK_INT(next(bytes, length + 1U, OMB_RTU_ACTIVE, 17U, &used), OMB_PENDING);
+		CHECK_INT(used, length);
+		CHECK_INT(next(bytes, length + 1U, OMB_RTU_PAUSED, 17U, &used),
+			  OMB_ERROR_MALFORMED);
+		/* Two of them: only the last one counts, which next() checks. */
+		(void)make_frame(&bytes[length], (uint8_t)unit, pdu, sizeof(pdu));
+		CHECK_INT(next(bytes, 2U * length, OMB_RTU_PAUSED, 17U, &used), OMB_OK);
 	}
-	for (size_t bit = 0U; bit < 8U * length; bit++) {
-		frame[bit / 8U] ^= (uint8_t)(1U << (bit % 8U));
-		CHECK_INT(check_request(frame, length, 17U), OMB_ERROR_CHECKSUM);
-		frame[bit / 8U] ^= (uint8_t)(1U << (bit % 8U));
-	}
-	CHECK_INT(check_request(too_long, sizeof(too_long), 17U), OMB_ERROR_FRAME_TOO_LONG);
 }
 
-/* The result for these bytes; any other result than OMB_OK must give the length 0. */
-static enum omb_result next(const uint8_t *data, size_t length, bool paused, size_t *frame_length)
+/* 3.5 characters of silence are enough when no longer frame can start with these bytes. */
+static void a_request_that_can_go_on_waits_longer(void)
 {
-	size_t found = 999U;
-	enum omb_result result = omb_rtu_next_frame(
-		guarded_copy(&frame_block, data, length), length, paused, &found);
+	static const struct {
+		size_t length;
+		enum omb_result silent;
+		uint8_t pdu[8];
+	} requests[] = {
+		{5, OMB_OK, {0x06, 0x00, 0x29, 0x9B, 0x02}},
+		{8, OMB_OK, {0x10, 0x00, 0x29, 0x00, 0x01, 0x02, 0x12, 0x34}},
+		/* As a reply, 3 and 4 bytes of data: the frame has 8 and 9 bytes. */
+		{5, OMB_OK, {0x03, 0x03, 0x10, 0x00, 0x03}},
+		{5, OMB_PENDING, {0x03, 0x04, 0x10, 0x00, 0x03}},
+		/* The reply has one byte more. */
+		{1, OMB_PENDING, {0x07}},
+		/* An echo of any length, and a code that is not public. */
+		{5, OMB_PENDING, {0x08, 0x00, 0x00, 0x12, 0x34}},
+		{5, OMB_PENDING, {0x41, 0x00, 0x00, 0x12, 0x34}},
+	};
 
-	CHECK((found > 0U) == (result == OMB_OK));
-	CHECK(found <= length);
-	if (frame_length != NULL) {
-		*frame_length = found;
+	for (size_t i = 0U; i < sizeof(requests) / sizeof(requests[0]); i++) {
+		uint8_t frame[11];
+		size_t length = make_frame(frame, 17U, requests[i].pdu, requests[i].length);
+		size_t used;
+
+		CHECK_INT(next(frame, length, OMB_RTU_ACTIVE, 17U, &used), OMB_PENDING);
+		CHECK_INT(used, 0);
+		CHECK_INT(next(frame, length, OMB_RTU_SILENT, 17U, &used), requests[i].silent);
+		CHECK_INT(used, requests[i].silent == OMB_OK ? length : 0U);
+		CHECK_INT(next(frame, length, OMB_RTU_PAUSED, 17U, &used), OMB_OK);
+		/* Silence inside a frame is no error yet. */
+		CHECK_INT(next(frame, length - 1U, OMB_RTU_SILENT, 17U, &used), OMB_PENDING);
 	}
-	return result;
 }
 
 /* One request and one reply for each public function code (APS 5.1), with our own values. */
 static const struct {
 	size_t length;
+	/* Whether a slave may take it for a request, from its length. */
+	bool request;
 	uint8_t pdu[24];
 } public_messages[] = {
 	/* APS 6.1 to 6.4 */
-	{5, {0x01, 0x00, 0x25, 0x00, 0x15}},
-	{5, {0x01, 0x03, 0xB2, 0x4E, 0x16}},
-	{5, {0x02, 0x01, 0x36, 0x00, 0x14}},
-	{3, {0x02, 0x01, 0x0B}},
-	{5, {0x03, 0x02, 0x10, 0x00, 0x03}},
-	{8, {0x03, 0x06, 0x91, 0xC4, 0x00, 0x00, 0x01, 0x37}},
-	{5, {0x04, 0x00, 0x21, 0x00, 0x01}},
-	{4, {0x04, 0x02, 0x8E, 0x07}},
+	{5, true, {0x01, 0x00, 0x25, 0x00, 0x15}},
+	{5, true, {0x01, 0x03, 0xB2, 0x4E, 0x16}},
+	{5, true, {0x02, 0x01, 0x36, 0x00, 0x14}},
+	{3, false, {0x02, 0x01, 0x0B}},
+	{5, true, {0x03, 0x02, 0x10, 0x00, 0x03}},
+	{8, false, {0x03, 0x06, 0x91, 0xC4, 0x00, 0x00, 0x01, 0x37}},
+	{5, true, {0x04, 0x00, 0x21, 0x00, 0x01}},
+	{4, false, {0x04, 0x02, 0x8E, 0x07}},
 	/* APS 6.5, 6.6: the reply equals the request. */
-	{5, {0x05, 0x00, 0xD5, 0xFF, 0x00}},
-	{5, {0x06, 0x00, 0x29, 0x9B, 0x02}},
+	{5, true, {0x05, 0x00, 0xD5, 0xFF, 0x00}},
+	{5, true, {0x06, 0x00, 0x29, 0x9B, 0x02}},
 	/* APS 6.7 */
-	{1, {0x07}},
-	{2, {0x07, 0x5A}},
-	/* APS 6.8, bus message count, and echo of two bytes */
-	{5, {0x08, 0x00, 0x0B, 0x00, 0x00}},
-	{5, {0x08, 0x00, 0x00, 0x3C, 0xC3}},
+	{1, true, {0x07}},
+	{2, false, {0x07, 0x5A}},
+	/* APS 6.8, bus message count */
+	{5, true, {0x08, 0x00, 0x0B, 0x00, 0x00}},
 	/* APS 6.9 */
-	{1, {0x0B}},
-	{5, {0x0B, 0xFF, 0xFF, 0x02, 0x19}},
+	{1, true, {0x0B}},
+	{5, false, {0x0B, 0xFF, 0xFF, 0x02, 0x19}},
 	/* APS 6.10, with one event */
-	{1, {0x0C}},
-	{9, {0x0C, 0x07, 0x00, 0x00, 0x02, 0x19, 0x01, 0x44, 0x20}},
+	{1, true, {0x0C}},
+	{9, false, {0x0C, 0x07, 0x00, 0x00, 0x02, 0x19, 0x01, 0x44, 0x20}},
 	/* APS 6.11, 6.12 */
-	{8, {0x0F, 0x00, 0x47, 0x00, 0x0B, 0x02, 0xE6, 0x05}},
-	{5, {0x0F, 0x00, 0x47, 0x00, 0x0B}},
-	{10, {0x10, 0x00, 0x29, 0x00, 0x02, 0x04, 0x00, 0xC3, 0x80, 0x01}},
-	{5, {0x10, 0x00, 0x29, 0x00, 0x02}},
+	{8, true, {0x0F, 0x00, 0x47, 0x00, 0x0B, 0x02, 0xE6, 0x05}},
+	{5, false, {0x0F, 0x00, 0x47, 0x00, 0x0B}},
+	{10, true, {0x10, 0x00, 0x29, 0x00, 0x02, 0x04, 0x00, 0xC3, 0x80, 0x01}},
+	{5, false, {0x10, 0x00, 0x29, 0x00, 0x02}},
 	/* APS 6.13 */
-	{1, {0x11}},
-	{6, {0x11, 0x04, 0x2B, 0xFF, 0x07, 0xE3}},
+	{1, true, {0x11}},
+	{6, false, {0x11, 0x04, 0x2B, 0xFF, 0x07, 0xE3}},
 	/* APS 6.14, one group of two registers */
-	{9, {0x14, 0x07, 0x06, 0x00, 0x03, 0x00, 0x11, 0x00, 0x02}},
-	{8, {0x14, 0x06, 0x05, 0x06, 0x12, 0xAB, 0x34, 0xCD}},
+	{9, true, {0x14, 0x07, 0x06, 0x00, 0x03, 0x00, 0x11, 0x00, 0x02}},
+	{8, true, {0x14, 0x06, 0x05, 0x06, 0x12, 0xAB, 0x34, 0xCD}},
 	/* APS 6.15, one register; the reply equals the request. */
-	{11, {0x15, 0x09, 0x06, 0x00, 0x03, 0x00, 0x11, 0x00, 0x01, 0x4D, 0x2E}},
+	{11, true, {0x15, 0x09, 0x06, 0x00, 0x03, 0x00, 0x11, 0x00, 0x01, 0x4D, 0x2E}},
 	/* APS 6.16; the reply equals the request. */
-	{7, {0x16, 0x00, 0x33, 0x00, 0xCC, 0x00, 0x71}},
+	{7, true, {0x16, 0x00, 0x33, 0x00, 0xCC, 0x00, 0x71}},
 	/* APS 6.17 */
-	{16, {0x17, 0, 0x50, 0, 2, 0, 0x62, 0, 3, 6, 0x8A, 1, 0x8A, 2, 0x8A, 3}},
-	{6, {0x17, 0x04, 0x81, 0x23, 0x04, 0x56}},
+	{16, true, {0x17, 0, 0x50, 0, 2, 0, 0x62, 0, 3, 6, 0x8A, 1, 0x8A, 2, 0x8A, 3}},
+	{6, false, {0x17, 0x04, 0x81, 0x23, 0x04, 0x56}},
 	/* APS 6.18, two registers in the queue */
-	{3, {0x18, 0x03, 0xE7}},
-	{9, {0x18, 0x00, 0x06, 0x00, 0x02, 0x0A, 0xF1, 0x0A, 0xF2}},
+	{3, true, {0x18, 0x03, 0xE7}},
+	{9, false, {0x18, 0x00, 0x06, 0x00, 0x02, 0x0A, 0xF1, 0x0A, 0xF2}},
 	/* APS 6.21: no object, one, and two with an empty one */
-	{4, {0x2B, 0x0E, 0x01, 0x00}},
-	{7, {0x2B, 0x0E, 0x01, 0x01, 0x00, 0x00, 0x00}},
-	{12, {0x2B, 0x0E, 0x04, 0x81, 0x00, 0x00, 0x01, 0x02, 0x03, 0x39, 0x2E, 0x34}},
-	{14, {0x2B, 0x0E, 0x01, 0x01, 0xFF, 0x02, 0x02, 0x00, 0x00, 0x01, 0x03, 0x70, 0x71, 0x72}},
+	{4, true, {0x2B, 0x0E, 0x01, 0x00}},
+	{7, false, {0x2B, 0x0E, 0x01, 0x01, 0x00, 0x00, 0x00}},
+	{12, false, {0x2B, 0x0E, 0x04, 0x81, 0x00, 0x00, 0x01, 0x02, 0x03, 0x39, 0x2E, 0x34}},
+	{14, false, {0x2B, 0x0E, 0x01, 0x01, 0xFF, 0x02, 0x02, 0x00, 0x00, 0x01, 0x03, 0x70, 0x71,
+		     0x72}},
 	/* APS 7 */
-	{2, {0x83, 0x02}},
-	{2, {0xAB, 0x01}},
-	{2, {0xC1, 0x01}},
+	{2, false, {0x83, 0x02}},
+	{2, false, {0xAB, 0x01}},
+	{2, false, {0xC1, 0x01}},
 };
 #define PUBLIC_MESSAGES (sizeof(public_messages) / sizeof(public_messages[0]))
 
 static void the_end_of_every_public_message_is_found(void)
 {
-	const uint8_t next_request[] = {0x11, 0x06, 0x00, 0x29, 0x9B, 0x02, 0x00, 0x00};
+	const uint8_t request[] = {0x06, 0x00, 0x29, 0x9B, 0x02};
 	uint8_t bytes[64];
+	size_t used;
 
 	for (size_t i = 0U; i < PUBLIC_MESSAGES; i++) {
 		size_t length =
 			make_frame(bytes, 9U, public_messages[i].pdu, public_messages[i].length);
-		size_t found;
 
 		for (size_t part = 0U; part < length; part++) {
-			CHECK_INT(next(bytes, part, false, NULL), OMB_PENDING);
+			CHECK_INT(next(bytes, part, OMB_RTU_ACTIVE, 17U, &used), OMB_PENDING);
+			CHECK_INT(used, 0);
 			if (part > 0U) {
-				CHECK(next(bytes, part, true, NULL) != OMB_OK);
-				CHECK(next(bytes, part, true, NULL) != OMB_PENDING);
+				enum omb_result result =
+					next(bytes, part, OMB_RTU_PAUSED, 17U, &used);
+
+				/* A shorter length may be whole, but its CRC is wrong. */
+				CHECK(result == OMB_ERROR_MALFORMED ||
+				      result == OMB_ERROR_CHECKSUM);
 			}
 		}
-		memcpy(&bytes[length], next_request, sizeof(next_request));
-		for (size_t behind = 0U; behind <= sizeof(next_request); behind++) {
-			CHECK_INT(next(bytes, length + behind, false, &found), OMB_OK);
-			CHECK_INT(found, length);
-			CHECK_INT(next(bytes, length + behind, true, &found), OMB_OK);
-			CHECK_INT(found, length);
-		}
+		CHECK_INT(next(bytes, length, OMB_RTU_PAUSED, 17U, &used), OMB_PENDING);
+		CHECK_INT(next(bytes, length, OMB_RTU_PAUSED, 9U, &used),
+			  public_messages[i].request ? OMB_OK : OMB_PENDING);
+		length += make_frame(&bytes[length], 17U, request, sizeof(request));
+		CHECK_INT(next(bytes, length, OMB_RTU_PAUSED, 17U, &used), OMB_OK);
 	}
-	CHECK_INT(next(bytes, 0U, true, NULL), OMB_PENDING);
 }
 
 /* 0xFF as the next byte count would make the message longer than a frame can be. */
@@ -395,11 +437,14 @@ static void bytes_behind_the_received_ones_have_no_effect(void)
 
 		for (size_t part = 0U; part < length; part++) {
 			uint8_t bytes[64];
-			size_t found;
+			struct omb_rtu_request request;
+			size_t used;
 
 			memset(bytes, 0xFF, sizeof(bytes));
 			memcpy(bytes, frame, part);
-			CHECK_INT(omb_rtu_next_frame(bytes, part, false, &found), OMB_PENDING);
+			CHECK_INT(omb_rtu_next_request(bytes, part, OMB_RTU_ACTIVE, 17U,
+						       &used, &request),
+				  OMB_PENDING);
 		}
 	}
 }
@@ -407,11 +452,14 @@ static void bytes_behind_the_received_ones_have_no_effect(void)
 /* The sanitizer for undefined behaviour finds an access through NULL. */
 static void no_bytes_need_no_buffer(void)
 {
-	size_t found = 999U;
+	struct omb_rtu_request request;
+	size_t used = 999U;
 
-	CHECK_INT(omb_rtu_next_frame(NULL, 0U, false, &found), OMB_PENDING);
-	CHECK_INT(omb_rtu_next_frame(NULL, 0U, true, &found), OMB_PENDING);
-	CHECK_INT(found, 0);
+	CHECK_INT(omb_rtu_next_request(NULL, 0U, OMB_RTU_ACTIVE, 17U, &used, &request),
+		  OMB_PENDING);
+	CHECK_INT(omb_rtu_next_request(NULL, 0U, OMB_RTU_PAUSED, 17U, &used, &request),
+		  OMB_PENDING);
+	CHECK_INT(used, 0);
 }
 
 static void the_end_of_every_exception_is_found(void)
@@ -419,12 +467,13 @@ static void the_end_of_every_exception_is_found(void)
 	for (unsigned int code = 0x80U; code <= 0xFFU; code++) {
 		const uint8_t pdu[] = {(uint8_t)code, 0x04};
 		uint8_t frame[5];
-		size_t found;
+		size_t used;
 
-		CHECK_INT(next(frame, make_frame(frame, 9U, pdu, 2U), false, &found), OMB_OK);
-		CHECK_INT(found, 5);
+		CHECK_INT(next(frame, make_frame(frame, 9U, pdu, 2U), OMB_RTU_ACTIVE, 9U, &used),
+			  OMB_PENDING);
+		CHECK_INT(used, 5);
 		frame[4] ^= 1U;
-		CHECK_INT(next(frame, 5U, false, NULL), OMB_ERROR_CHECKSUM);
+		CHECK_INT(next(frame, 5U, OMB_RTU_ACTIVE, 9U, &used), OMB_ERROR_CHECKSUM);
 	}
 }
 
@@ -432,10 +481,11 @@ static void a_pause_inside_a_frame_ends_it(void)
 {
 	const uint8_t pdu[] = {0x03, 0x02, 0x10, 0x00, 0x03};
 	uint8_t frame[8];
+	size_t used;
 
 	(void)make_frame(frame, 9U, pdu, sizeof(pdu));
 	for (size_t part = 1U; part < sizeof(frame); part++) {
-		CHECK_INT(next(frame, part, true, NULL), OMB_ERROR_MALFORMED);
+		CHECK_INT(next(frame, part, OMB_RTU_PAUSED, 9U, &used), OMB_ERROR_MALFORMED);
 	}
 }
 
@@ -462,11 +512,15 @@ static void damaged_bytes_are_refused_at_the_longest_possible_length(void)
 
 	for (size_t i = 0U; i < sizeof(damaged) / sizeof(damaged[0]); i++) {
 		uint8_t bytes[16] = {0};
+		size_t used;
 
 		memcpy(bytes, damaged[i].data, sizeof(damaged[i].data));
-		CHECK_INT(next(bytes, damaged[i].longest - 1U, false, NULL), OMB_PENDING);
-		CHECK_INT(next(bytes, damaged[i].longest, false, NULL), OMB_ERROR_CHECKSUM);
-		CHECK_INT(next(bytes, damaged[i].longest, true, NULL), OMB_ERROR_CHECKSUM);
+		CHECK_INT(next(bytes, damaged[i].longest - 1U, OMB_RTU_ACTIVE, 9U, &used),
+			  OMB_PENDING);
+		CHECK_INT(next(bytes, damaged[i].longest, OMB_RTU_ACTIVE, 9U, &used),
+			  OMB_ERROR_CHECKSUM);
+		CHECK_INT(next(bytes, damaged[i].longest, OMB_RTU_PAUSED, 9U, &used),
+			  OMB_ERROR_CHECKSUM);
 	}
 }
 
@@ -479,49 +533,56 @@ static void the_list_of_objects_may_fill_the_longest_frame(void)
 	size_t found;
 
 	CHECK_INT(make_frame(frame, 9U, pdu, sizeof(pdu)), 256);
-	CHECK_INT(next(frame, 255U, false, NULL), OMB_PENDING);
-	CHECK_INT(next(frame, 256U, false, &found), OMB_OK);
+	CHECK_INT(next(frame, 255U, OMB_RTU_ACTIVE, 17U, &found), OMB_PENDING);
+	CHECK_INT(found, 0);
+	CHECK_INT(next(frame, 256U, OMB_RTU_ACTIVE, 17U, &found), OMB_PENDING);
 	CHECK_INT(found, 256);
 	/* One object more than the frame can hold, which the length of the first one shows. */
 	pdu[6] = 2U;
 	CHECK_INT(make_frame(frame, 9U, pdu, sizeof(pdu)), 256);
-	CHECK_INT(next(frame, 9U, false, NULL), OMB_PENDING);
-	CHECK_INT(next(frame, 10U, false, NULL), OMB_ERROR_CHECKSUM);
-	CHECK_INT(next(frame, 256U, false, NULL), OMB_ERROR_CHECKSUM);
+	CHECK_INT(next(frame, 9U, OMB_RTU_ACTIVE, 17U, &found), OMB_PENDING);
+	CHECK_INT(next(frame, 10U, OMB_RTU_ACTIVE, 17U, &found), OMB_ERROR_CHECKSUM);
 }
 
-/* The codes whose length is not known, with a PDU of 6 bytes. */
-static const uint8_t pdus_without_a_length[][6] = {
-	{0x00, 1, 2, 3, 4, 5},
-	{0x09, 1, 2, 3, 4, 5},
-	{0x41, 1, 2, 3, 4, 5},
-	{0x7F, 1, 2, 3, 4, 5},
-	/* Echo of 3 bytes, and the CANopen interface. */
-	{0x08, 0, 0, 3, 4, 5},
-	{0x2B, 0x0D, 2, 3, 4, 5},
+/* The codes whose length is not known. */
+static const struct {
+	size_t length;
+	uint8_t pdu[6];
+} unknown_messages[] = {
+	{6, {0x00, 1, 2, 3, 4, 5}},
+	{6, {0x09, 1, 2, 3, 4, 5}},
+	{6, {0x41, 1, 2, 3, 4, 5}},
+	{6, {0x7F, 1, 2, 3, 4, 5}},
+	/* Echo of no byte, of 2 and of 3 bytes, and the CANopen interface. */
+	{3, {0x08, 0, 0}},
+	{5, {0x08, 0, 0, 3, 4}},
+	{6, {0x08, 0, 0, 3, 4, 5}},
+	{6, {0x2B, 0x0D, 2, 3, 4, 5}},
 };
 
 static void a_message_of_unknown_length_ends_at_a_pause(void)
 {
 	const uint8_t request[] = {0x06, 0x00, 0x29, 0x9B, 0x02};
 	uint8_t bytes[32];
-	size_t found;
+	size_t used;
 
-	for (size_t i = 0U; i < sizeof(pdus_without_a_length) / 6U; i++) {
-		size_t length = make_frame(bytes, 9U, pdus_without_a_length[i], 6U);
+	for (size_t i = 0U; i < sizeof(unknown_messages) / sizeof(unknown_messages[0]); i++) {
+		size_t length = make_frame(bytes, 9U, unknown_messages[i].pdu,
+					   unknown_messages[i].length);
 		size_t both;
 
 		for (size_t part = 0U; part <= length; part++) {
-			CHECK_INT(next(bytes, part, false, NULL), OMB_PENDING);
+			CHECK_INT(next(bytes, part, OMB_RTU_ACTIVE, 9U, &used), OMB_PENDING);
+			CHECK_INT(used, 0);
 		}
-		CHECK_INT(next(bytes, 1U, true, NULL), OMB_ERROR_MALFORMED);
-		CHECK_INT(next(bytes, length - 1U, true, NULL), OMB_ERROR_CHECKSUM);
-		CHECK_INT(next(bytes, length, true, &found), OMB_OK);
-		CHECK_INT(found, length);
+		CHECK_INT(next(bytes, 1U, OMB_RTU_PAUSED, 9U, &used), OMB_ERROR_MALFORMED);
+		CHECK_INT(next(bytes, length - 1U, OMB_RTU_PAUSED, 9U, &used), OMB_ERROR_CHECKSUM);
+		CHECK_INT(next(bytes, length, OMB_RTU_PAUSED, 9U, &used), OMB_OK);
+		CHECK_INT(next(bytes, length, OMB_RTU_PAUSED, 17U, &used), OMB_PENDING);
 		/* A request right behind it makes both unreadable. */
 		both = length + make_frame(&bytes[length], 17U, request, sizeof(request));
-		CHECK_INT(next(bytes, both, false, NULL), OMB_PENDING);
-		CHECK_INT(next(bytes, both, true, NULL), OMB_ERROR_CHECKSUM);
+		CHECK_INT(next(bytes, both, OMB_RTU_ACTIVE, 17U, &used), OMB_PENDING);
+		CHECK_INT(next(bytes, both, OMB_RTU_PAUSED, 17U, &used), OMB_ERROR_CHECKSUM);
 	}
 }
 
@@ -529,46 +590,104 @@ static void a_message_of_unknown_length_has_at_most_256_bytes(void)
 {
 	uint8_t pdu[OMB_PDU_MAX] = {0x41};
 	uint8_t bytes[OMB_RTU_FRAME_MAX + 1U] = {0};
-	size_t found;
+	size_t used;
 
 	CHECK_INT(make_frame(bytes, 9U, pdu, sizeof(pdu)), 256);
-	CHECK_INT(next(bytes, 256U, false, NULL), OMB_PENDING);
-	CHECK_INT(next(bytes, 256U, true, &found), OMB_OK);
-	CHECK_INT(found, 256);
-	CHECK_INT(next(bytes, 257U, false, NULL), OMB_ERROR_FRAME_TOO_LONG);
-	CHECK_INT(next(bytes, 257U, true, NULL), OMB_ERROR_FRAME_TOO_LONG);
+	CHECK_INT(next(bytes, 256U, OMB_RTU_ACTIVE, 9U, &used), OMB_PENDING);
+	CHECK_INT(next(bytes, 256U, OMB_RTU_PAUSED, 9U, &used), OMB_OK);
+	CHECK_INT(next(bytes, 257U, OMB_RTU_ACTIVE, 9U, &used), OMB_ERROR_FRAME_TOO_LONG);
+	CHECK_INT(next(bytes, 257U, OMB_RTU_PAUSED, 9U, &used), OMB_ERROR_FRAME_TOO_LONG);
 }
 
-/* What a slave with unit 17 does with one block after another: the receive buffer of the design. */
+/* A slave as the README describes it, with the receive buffer of the design. */
 struct slave {
+	uint8_t unit;
 	uint8_t buffer[264];
 	size_t length;
-	unsigned int other_units;
+	/* After an error: drop everything until the line pauses. */
+	bool out_of_step;
+	unsigned int errors;
+	/* The requests that the slave carried out, and the last of them. */
 	unsigned int requests;
+	uint8_t request_unit;
+	uint8_t request[OMB_PDU_MAX];
+	size_t request_length;
 };
+
+static void slave_takes_bytes(struct slave *slave, enum omb_rtu_line line)
+{
+	struct omb_rtu_request request;
+	size_t used;
+	enum omb_result result = omb_rtu_next_request(slave->buffer, slave->length, line,
+						      slave->unit, &used, &request);
+
+	if (result == OMB_OK) {
+		slave->requests++;
+		slave->request_unit = request.unit;
+		slave->request_length = request.pdu_length;
+		memcpy(slave->request, request.pdu, request.pdu_length);
+	} else if (result != OMB_PENDING) {
+		slave->errors++;
+		slave->out_of_step = line != OMB_RTU_PAUSED;
+	}
+	slave->length -= used;
+	memmove(slave->buffer, &slave->buffer[used], slave->length);
+}
 
 static void slave_receives(struct slave *slave, const uint8_t *data, size_t length)
 {
-	size_t frame_length;
-
+	if (slave->out_of_step) {
+		return;
+	}
 	CHECK(length <= sizeof(slave->buffer) - slave->length);
 	memcpy(&slave->buffer[slave->length], data, length);
 	slave->length += length;
-	while (next(slave->buffer, slave->length, false, &frame_length) == OMB_OK) {
-		const uint8_t *pdu;
-		size_t pdu_length;
+	slave_takes_bytes(slave, OMB_RTU_ACTIVE);
+}
 
-		if (omb_rtu_request_check(slave->buffer, frame_length, 17U, &pdu, &pdu_length) ==
-		    OMB_OK) {
-			CHECK_INT(pdu_length, 5);
-			CHECK_INT(pdu[0], 6);
-			slave->requests++;
-		} else {
-			slave->other_units++;
-		}
-		slave->length -= frame_length;
-		memmove(slave->buffer, &slave->buffer[frame_length], slave->length);
+static void line_pauses(struct slave *slave)
+{
+	if (slave->out_of_step) {
+		slave->out_of_step = false;
+		return;
 	}
+	slave_takes_bytes(slave, OMB_RTU_PAUSED);
+	CHECK_INT(slave->length, 0);
+}
+
+/* 3.5 characters without a byte: the end of a frame, or a piece that the system delays. */
+static void line_is_silent(struct slave *slave)
+{
+	if (!slave->out_of_step) {
+		slave_takes_bytes(slave, OMB_RTU_SILENT);
+	}
+}
+
+/* The bytes in blocks of this size, and then a pause. If delayed, the line looks silent after each
+ * block. */
+static struct slave slave_after(uint8_t unit, const uint8_t *line, size_t length, size_t block,
+				bool delayed)
+{
+	struct slave slave = {.unit = unit};
+
+	for (size_t start = 0U; start < length; start += block) {
+		slave_receives(&slave, &line[start],
+			       length - start < block ? length - start : block);
+		if (delayed) {
+			line_is_silent(&slave);
+		}
+	}
+	line_pauses(&slave);
+	return slave;
+}
+
+/* The slave must carry out exactly the PDU inside this frame. */
+static void check_carried_out(const struct slave *slave, const uint8_t *frame, size_t length)
+{
+	CHECK_INT(slave->requests, 1);
+	CHECK_INT(slave->request_unit, frame[0]);
+	CHECK_INT(slave->request_length, length - 3U);
+	CHECK_BYTES(slave->request, &frame[1], length - 3U);
 }
 
 /* SER-3: the longest reply of another unit and then a request for this one, in one block, in blocks
@@ -587,18 +706,118 @@ static void a_request_behind_the_reply_of_another_unit_is_found(void)
 	CHECK_INT(length, 255);
 	length += make_frame(&line[length], 17U, request, sizeof(request));
 	CHECK_INT(length, sizeof(line));
-	for (size_t block = 1U; block <= length; block++) {
-		struct slave slave = {0};
+	for (size_t block = 1U; block <= 2U * length; block++) {
+		struct slave slave = slave_after(17U, line, length, (block + 1U) / 2U,
+						 block % 2U == 0U);
 
-		for (size_t start = 0U; start < length; start += block) {
-			size_t left = length - start;
-
-			slave_receives(&slave, &line[start], left < block ? left : block);
-		}
-		CHECK_INT(slave.other_units, 1);
-		CHECK_INT(slave.requests, 1);
-		CHECK_INT(slave.length, 0);
+		check_carried_out(&slave, &line[255], 8U);
+		CHECK_INT(slave.errors, 0);
 	}
+}
+
+/* The first 5 bytes also pass as a reply without registers: byte count 0, and a good CRC. */
+static void a_request_that_starts_like_a_reply_is_answered(void)
+{
+	const uint8_t line[] = {0x03, 0x04, 0x00, 0x83, 0x00, 0x01, 0xC1, 0xC0};
+
+	CHECK_INT(divided_crc(line, 3U), line[3] | (line[4] << 8));
+	for (size_t block = 1U; block <= 2U * sizeof(line); block++) {
+		struct slave slave = slave_after(3U, line, sizeof(line), (block + 1U) / 2U,
+						 block % 2U == 0U);
+
+		check_carried_out(&slave, line, sizeof(line));
+	}
+}
+
+/* Frames of unit 9 whose data hold a broadcast write with a good CRC. Their first 8 bytes also pass
+ * as a frame, so that a reader who takes these goes on with the write. */
+static const uint8_t frames_with_a_write_inside[][19] = {
+	/* Echo of 13 bytes. */
+	{0x09, 0x08, 0x00, 0x00, 0x01, 0x02, 0x61, 0x12, 0x00, 0x06, 0x00, 0x01, 0x00, 0x2A, 0x58,
+	 0x04, 0x00, 0x0A, 0xF0},
+	/* Seven registers; the first 8 bytes are also a request. */
+	{0x09, 0x03, 0x0E, 0x01, 0x00, 0x03, 0x57, 0xAB, 0x00, 0x06, 0x00, 0x01, 0x00, 0x2A, 0x58,
+	 0x04, 0x00, 0x0A, 0xF0},
+};
+
+static void a_write_inside_another_frame_is_not_carried_out(void)
+{
+	for (size_t i = 0U; i < 2U; i++) {
+		const uint8_t *line = frames_with_a_write_inside[i];
+
+		CHECK_INT(divided_crc(line, 6U), line[6] | (line[7] << 8));
+		CHECK_INT(divided_crc(&line[8], 6U), line[14] | (line[15] << 8));
+		CHECK_INT(divided_crc(line, 17U), line[17] | (line[18] << 8));
+		for (size_t block = 1U; block <= 19U; block++) {
+			CHECK_INT(slave_after(17U, line, 19U, block, false).requests, 0);
+			CHECK_INT(slave_after(17U, line, 19U, block, true).requests, 0);
+		}
+		/* Every way to cut it into three pieces. */
+		for (size_t first = 0U; first <= 19U; first++) {
+			for (size_t second = first; second <= 19U; second++) {
+				struct slave slave = {.unit = 17U};
+
+				slave_receives(&slave, line, first);
+				line_is_silent(&slave);
+				slave_receives(&slave, &line[first], second - first);
+				line_is_silent(&slave);
+				slave_receives(&slave, &line[second], 19U - second);
+				line_pauses(&slave);
+				CHECK_INT(slave.requests, 0);
+			}
+		}
+	}
+}
+
+/* The design's test for the restart: what a slave cannot read costs only the time to the pause. */
+static void a_slave_answers_again_after_a_pause(void)
+{
+	const uint8_t pdu[] = {0x03, 0x02, 0x10, 0x00, 0x03};
+	uint8_t request[8];
+
+	(void)make_frame(request, 17U, pdu, sizeof(pdu));
+	/* A request that is cut off after 1 to 7 bytes; a noise byte; damage without a pause. */
+	for (size_t cut = 1U; cut < sizeof(request); cut++) {
+		struct slave slave = {.unit = 17U};
+
+		slave_receives(&slave, request, cut);
+		line_pauses(&slave);
+		CHECK_INT(slave.requests, 0);
+		CHECK_INT(slave.errors, 1);
+		slave_receives(&slave, request, sizeof(request));
+		line_pauses(&slave);
+		check_carried_out(&slave, request, sizeof(request));
+	}
+	for (unsigned int noise = 0U; noise <= 0xFFU; noise++) {
+		const uint8_t byte = (uint8_t)noise;
+		struct slave slave = {.unit = 17U};
+
+		slave_receives(&slave, &byte, 1U);
+		line_pauses(&slave);
+		slave_receives(&slave, request, sizeof(request));
+		line_pauses(&slave);
+		check_carried_out(&slave, request, sizeof(request));
+	}
+}
+
+static void a_slave_drops_everything_from_an_error_to_the_pause(void)
+{
+	const uint8_t pdu[] = {0x06, 0x00, 0x29, 0x9B, 0x02};
+	struct slave slave = {.unit = 17U};
+	uint8_t request[8];
+	uint8_t damaged[8];
+
+	(void)make_frame(request, 17U, pdu, sizeof(pdu));
+	memcpy(damaged, request, sizeof(damaged));
+	damaged[4] ^= 1U;
+	slave_receives(&slave, damaged, sizeof(damaged));
+	CHECK_INT(slave.errors, 1);
+	slave_receives(&slave, request, sizeof(request));
+	line_pauses(&slave);
+	CHECK_INT(slave.requests, 0);
+	slave_receives(&slave, request, sizeof(request));
+	line_pauses(&slave);
+	check_carried_out(&slave, request, sizeof(request));
 }
 
 int main(void)
@@ -617,7 +836,8 @@ int main(void)
 	RUN(a_frame_is_at_most_256_bytes_long);
 	RUN(a_slave_takes_the_requests_for_its_unit);
 	RUN(a_slave_takes_only_writes_as_a_broadcast);
-	RUN(a_slave_refuses_damaged_frames);
+	RUN(a_request_counts_only_at_a_pause);
+	RUN(a_request_that_can_go_on_waits_longer);
 	RUN(the_end_of_every_public_message_is_found);
 	RUN(bytes_behind_the_received_ones_have_no_effect);
 	RUN(no_bytes_need_no_buffer);
@@ -628,5 +848,9 @@ int main(void)
 	RUN(a_message_of_unknown_length_ends_at_a_pause);
 	RUN(a_message_of_unknown_length_has_at_most_256_bytes);
 	RUN(a_request_behind_the_reply_of_another_unit_is_found);
+	RUN(a_request_that_starts_like_a_reply_is_answered);
+	RUN(a_write_inside_another_frame_is_not_carried_out);
+	RUN(a_slave_answers_again_after_a_pause);
+	RUN(a_slave_drops_everything_from_an_error_to_the_pause);
 	return check_result();
 }

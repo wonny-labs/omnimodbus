@@ -104,7 +104,7 @@ const char *omb_result_text(enum omb_result result);
 
 /* The functions omb_request_*() build a request PDU and return its length, or 0 when the
  * function code does not fit the call, the quantity or address range is not valid, or the PDU does
- * not fit into size. */
+ * not fit into size. The bits or registers to write must not overlap the PDU. */
 
 /* Codes 1 to 4. */
 size_t omb_request_read(uint8_t *pdu, size_t size, uint8_t function, uint16_t address,

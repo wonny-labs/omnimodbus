@@ -235,7 +235,7 @@ enum omb_result omb_reply_check(const uint8_t *request, size_t request_length,
 
 	*data = NULL;
 	if (request_length == 0U || request_length < request_length_needed(request[0]) ||
-	    reply_length == 0U) {
+	    reply_length == 0U || reply_length > OMB_PDU_MAX) {
 		return OMB_ERROR_MALFORMED;
 	}
 	if (reply[0] == (request[0] | OMB_EXCEPTION_FLAG)) {

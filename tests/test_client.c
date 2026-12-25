@@ -329,6 +329,23 @@ static void a_server_id_has_at_least_one_byte(void)
 	CHECK(data != NULL && data[0] == 0xFF);
 }
 
+/* The device chooses the byte count, so only the limit of a PDU stops 252 to 255. */
+static void a_reply_is_at_most_253_bytes_long(void)
+{
+	const struct bytes request = {1, {0x11}};
+	uint8_t reply[257] = {0x11};
+	const uint8_t *data;
+
+	for (size_t length = 253U; length <= sizeof(reply); length++) {
+		reply[1] = (uint8_t)(length - 2U);
+		if (length == 253U) {
+			CHECK_INT(check(&request, reply, length, &data), OMB_OK);
+		} else {
+			CHECK_INT(refused(&request, reply, length), OMB_ERROR_MALFORMED);
+		}
+	}
+}
+
 static void a_reply_of_any_other_length_is_refused(void)
 {
 	for (size_t i = 0U; i < EXAMPLES; i++) {
@@ -491,6 +508,7 @@ int main(void)
 	RUN(replies_in_the_formats_of_the_specification_are_accepted);
 	RUN(the_largest_replies_are_accepted);
 	RUN(a_server_id_has_at_least_one_byte);
+	RUN(a_reply_is_at_most_253_bytes_long);
 	RUN(a_reply_of_any_other_length_is_refused);
 	RUN(a_reply_with_one_wrong_field_is_refused);
 	RUN(a_reply_for_another_quantity_is_refused);

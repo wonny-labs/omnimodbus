@@ -78,8 +78,6 @@ static enum omb_result check_frame(const uint8_t *frame, size_t length)
 /* Longer than a PDU can be. */
 #define LENGTH_IMPOSSIBLE (OMB_PDU_MAX + 1U)
 
-#define DIAGNOSTICS_LENGTH 5U
-
 /* Function codes that the library knows only by their length. */
 enum {
 	READ_EXCEPTION_STATUS = 0x07,
@@ -98,6 +96,15 @@ enum {
 static size_t counted_length(const uint8_t *pdu, size_t length, size_t count_offset)
 {
 	return length > count_offset ? count_offset + 1U + pdu[count_offset] : LENGTH_NEEDS_MORE;
+}
+
+/* APS 6.8.1: the data of sub-function 0 has any length, and that of the others 2 bytes. */
+static size_t diagnostics_length(const uint8_t *pdu, size_t length)
+{
+	if (length < 3U) {
+		return LENGTH_NEEDS_MORE;
+	}
+	return pdu[1] == 0U && pdu[2] == 0U ? LENGTH_UNKNOWN : 5U;
 }
 
 /* APS 6.21: seven bytes, the last one the number of objects, and then for each object its
@@ -133,7 +140,7 @@ static size_t request_length(const uint8_t *pdu, size_t length)
 	case OMB_WRITE_SINGLE_REGISTER:
 		return 5U;
 	case DIAGNOSTICS:
-		return DIAGNOSTICS_LENGTH;
+		return diagnostics_length(pdu, length);
 	case READ_EXCEPTION_STATUS:
 	case GET_COMM_EVENT_COUNTER:
 	case GET_COMM_EVENT_LOG:
@@ -185,7 +192,7 @@ static size_t reply_length(const uint8_t *pdu, size_t length)
 	case OMB_WRITE_MULTIPLE_REGISTERS:
 		return 5U;
 	case DIAGNOSTICS:
-		return DIAGNOSTICS_LENGTH;
+		return diagnostics_length(pdu, length);
 	case READ_EXCEPTION_STATUS:
 		return 2U;
 	case OMB_MASK_WRITE_REGISTER:
@@ -204,10 +211,23 @@ static size_t reply_length(const uint8_t *pdu, size_t length)
 	}
 }
 
-/* APS 6.8.1: the data of sub-function 0 has any length. The other sub-functions have 2 bytes. */
-static bool is_free_echo(const uint8_t *pdu, size_t length)
+enum omb_result omb_rtu_reply_check(const uint8_t *frame, size_t length, uint8_t unit,
+				    const uint8_t **pdu, size_t *pdu_length)
 {
-	return length >= 3U && pdu[0] == DIAGNOSTICS && pdu[1] == 0U && pdu[2] == 0U;
+	/* The CRC first: until it matches, the unit may be wrong too. */
+	enum omb_result result = check_frame(frame, length);
+
+	*pdu = NULL;
+	*pdu_length = 0U;
+	if (result != OMB_OK) {
+		return result;
+	}
+	if (unit == OMB_RTU_BROADCAST || frame[0] != unit) {
+		return OMB_ERROR_UNIT_MISMATCH;
+	}
+	*pdu = &frame[OMB_RTU_HEADER_LENGTH];
+	*pdu_length = length - OMB_RTU_HEADER_LENGTH - OMB_RTU_CRC_LENGTH;
+	return OMB_OK;
 }
 
 /* Whether the received bytes start with a frame whose PDU has this length: OMB_OK, OMB_PENDING when
@@ -226,94 +246,94 @@ static enum omb_result check_front(const uint8_t *data, size_t length, size_t pd
 	return frame_length > length ? OMB_PENDING : check_frame(data, frame_length);
 }
 
-enum omb_result omb_rtu_next_frame(const uint8_t *data, size_t length, bool paused,
-				   size_t *frame_length)
+/* Finds the end of the frame at the front of at least one byte. OMB_PENDING: only without a pause,
+ * and never from OMB_RTU_FRAME_MAX + 1 bytes on. */
+static enum omb_result find_frame(const uint8_t *data, size_t length, bool paused,
+				  size_t *frame_length)
 {
-	const uint8_t *pdu;
-	size_t pdu_bytes;
-	enum omb_result result;
-	bool more = false;
+	const uint8_t *pdu = &data[OMB_RTU_HEADER_LENGTH];
 	size_t lengths[2];
+	size_t longest = 0U;
+	bool open = false;
 
-	*frame_length = 0U;
-	if (length <= OMB_RTU_HEADER_LENGTH) {
-		return paused && length > 0U ? OMB_ERROR_MALFORMED : OMB_PENDING;
+	if (length == OMB_RTU_HEADER_LENGTH) {
+		return paused ? OMB_ERROR_MALFORMED : OMB_PENDING;
 	}
-	pdu = &data[OMB_RTU_HEADER_LENGTH];
-	pdu_bytes = length - OMB_RTU_HEADER_LENGTH;
-	lengths[0] = request_length(pdu, pdu_bytes);
-	lengths[1] = reply_length(pdu, pdu_bytes);
-	/* The shorter one first, so that the result does not depend on how the bytes arrived. */
-	if (lengths[0] > lengths[1]) {
-		size_t shorter = lengths[1];
-
-		lengths[1] = lengths[0];
-		lengths[0] = shorter;
-	}
-	for (size_t i = 0U; i < 2U; i++) {
-		result = check_front(data, length, lengths[i]);
-		if (result == OMB_OK) {
-			*frame_length =
-				OMB_RTU_HEADER_LENGTH + lengths[i] + OMB_RTU_CRC_LENGTH;
-			return OMB_OK;
-		}
-		more = more || result == OMB_PENDING;
-	}
-	if (lengths[0] == LENGTH_UNKNOWN || is_free_echo(pdu, pdu_bytes)) {
+	lengths[0] = request_length(pdu, length - OMB_RTU_HEADER_LENGTH);
+	lengths[1] = reply_length(pdu, length - OMB_RTU_HEADER_LENGTH);
+	if (lengths[1] == LENGTH_UNKNOWN) {
 		if (!paused && length <= OMB_RTU_FRAME_MAX) {
 			return OMB_PENDING;
 		}
-		result = check_frame(data, length);
-		*frame_length = result == OMB_OK ? length : 0U;
-		return result;
+		*frame_length = length;
+		return check_frame(data, length);
 	}
-	if (!more) {
-		return OMB_ERROR_CHECKSUM;
+	for (size_t i = 0U; i < 2U; i++) {
+		enum omb_result result = check_front(data, length, lengths[i]);
+
+		if (result == OMB_OK && lengths[i] > longest) {
+			longest = lengths[i];
+		}
+		open = open || result == OMB_PENDING;
 	}
-	return paused ? OMB_ERROR_MALFORMED : OMB_PENDING;
+	/* A shorter length can pass the CRC too, for some addresses in every request. So it must
+	 * not end a frame that may be longer. */
+	if (open && !paused) {
+		return OMB_PENDING;
+	}
+	if (longest > 0U) {
+		*frame_length = OMB_RTU_HEADER_LENGTH + longest + OMB_RTU_CRC_LENGTH;
+		return OMB_OK;
+	}
+	return open ? OMB_ERROR_MALFORMED : OMB_ERROR_CHECKSUM;
 }
 
-static void get_pdu(const uint8_t *frame, size_t length, const uint8_t **pdu, size_t *pdu_length)
+/* Whether a good frame is a request that this slave carries out. */
+static bool is_request_for(const uint8_t *frame, size_t frame_length, uint8_t unit)
 {
-	*pdu = &frame[OMB_RTU_HEADER_LENGTH];
-	*pdu_length = length - OMB_RTU_HEADER_LENGTH - OMB_RTU_CRC_LENGTH;
+	const uint8_t *pdu = &frame[OMB_RTU_HEADER_LENGTH];
+	size_t pdu_length = frame_length - OMB_RTU_HEADER_LENGTH - OMB_RTU_CRC_LENGTH;
+	size_t expected = request_length(pdu, pdu_length);
+
+	if ((pdu[0] & OMB_EXCEPTION_FLAG) != 0U ||
+	    (expected != LENGTH_UNKNOWN && expected != pdu_length)) {
+		return false;
+	}
+	return frame[0] == OMB_RTU_BROADCAST ? is_write_request(pdu[0]) : frame[0] == unit;
 }
 
-enum omb_result omb_rtu_reply_check(const uint8_t *frame, size_t length, uint8_t unit,
-				    const uint8_t **pdu, size_t *pdu_length)
+enum omb_result omb_rtu_next_request(const uint8_t *data, size_t length, enum omb_rtu_line line,
+				     uint8_t unit, size_t *used, struct omb_rtu_request *request)
 {
-	/* The CRC first: until it matches, the unit may be wrong too. */
-	enum omb_result result = check_frame(frame, length);
+	bool paused = line == OMB_RTU_PAUSED;
 
-	*pdu = NULL;
-	*pdu_length = 0U;
-	if (result != OMB_OK) {
-		return result;
-	}
-	if (unit == OMB_RTU_BROADCAST || frame[0] != unit) {
-		return OMB_ERROR_UNIT_MISMATCH;
-	}
-	get_pdu(frame, length, pdu, pdu_length);
-	return OMB_OK;
-}
+	*used = 0U;
+	*request = (struct omb_rtu_request){0};
+	while (*used < length) {
+		const uint8_t *frame = &data[*used];
+		size_t left = length - *used;
+		size_t frame_length = 0U;
+		enum omb_result result = find_frame(frame, left, paused, &frame_length);
 
-enum omb_result omb_rtu_request_check(const uint8_t *frame, size_t length, uint8_t unit,
-				      const uint8_t **pdu, size_t *pdu_length)
-{
-	enum omb_result result = check_frame(frame, length);
-	bool for_this_unit;
-
-	*pdu = NULL;
-	*pdu_length = 0U;
-	if (result != OMB_OK) {
-		return result;
+		if (result == OMB_PENDING) {
+			return OMB_PENDING;
+		}
+		if (result != OMB_OK) {
+			*used = length;
+			return result;
+		}
+		if (frame_length == left && is_request_for(frame, frame_length, unit)) {
+			if (line == OMB_RTU_ACTIVE) {
+				return OMB_PENDING;
+			}
+			request->unit = frame[0];
+			request->pdu = &frame[OMB_RTU_HEADER_LENGTH];
+			request->pdu_length =
+				frame_length - OMB_RTU_HEADER_LENGTH - OMB_RTU_CRC_LENGTH;
+			*used = length;
+			return OMB_OK;
+		}
+		*used += frame_length;
 	}
-	for_this_unit = frame[0] == OMB_RTU_BROADCAST
-				? is_write_request(frame[OMB_RTU_HEADER_LENGTH])
-				: frame[0] == unit;
-	if (!for_this_unit) {
-		return OMB_ERROR_UNIT_MISMATCH;
-	}
-	get_pdu(frame, length, pdu, pdu_length);
-	return OMB_OK;
+	return OMB_PENDING;
 }
