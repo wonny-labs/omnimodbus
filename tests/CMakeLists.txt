@@ -1,0 +1,20 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+set(CMAKE_C_EXTENSIONS OFF)
+
+# PUBLIC, so that the test programs get the same options as the library.
+target_compile_options(omnimodbus PUBLIC -Wall -Wextra -Wpedantic -Werror)
+if(OMNIMODBUS_SANITIZERS)
+  # No recovery: a finding ends the test with an error instead of a message only.
+  target_compile_options(omnimodbus PUBLIC -g -fno-omit-frame-pointer
+    -fsanitize=${OMNIMODBUS_SANITIZERS} -fno-sanitize-recover=all)
+  target_link_options(omnimodbus PUBLIC -fsanitize=${OMNIMODBUS_SANITIZERS})
+endif()
+# A value cut to fewer bits is how a length check goes wrong, so it must not happen silently.
+target_compile_options(omnimodbus PRIVATE -Wconversion -Wshadow)
+
+foreach(name IN ITEMS client server tcp_frame rtu_frame random rtu_random)
+  add_executable(test_${name} test_${name}.c)
+  target_link_libraries(test_${name} PRIVATE omnimodbus)
+  add_test(NAME ${name} COMMAND test_${name})
+endforeach()

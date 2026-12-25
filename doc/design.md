@@ -1,0 +1,591 @@
+# Design of omnimodbus
+
+For the engineer who reviews or builds the library. It says how the library meets its [requirements](requirements.md), whose IDs are used here, and in which steps it is built.
+
+Status: **proposed**, 2026-12-25. Owner of this page: the maintainers. One [question for the owner](#11-questions-for-the-owner) is open; it blocks nothing before step 7. The last step needs hardware.
+
+**The decision:** the Modbus logic is a set of state machines that do no input or output and get the time from outside. One small transport interface connects them to Linux, Zephyr or the user's own code. Every operation exists as a *step* that never waits. The easy blocking calls are a loop around that step, so there is only one implementation of the protocol.
+
+Labels: *standard*, *documented but optional* or *project-specific workaround*. *Project-specific* alone means our own choice where the standard leaves the point open; it works around nothing. Numbers are marked *measured* or *estimated*.
+
+## 1. Layers
+
+```
+ application
+   |            client.h   server.h   gateway.h          easy calls and steps
+   |                 |          |
+   |            connection state machines (private)      time limits, order, silence; no I/O
+   |                 |          |
+   |      pdu.h  tcp_frame.h  rtu_frame.h                messages and frames (exists today)
+   |                 |
+   +--------->  transport.h                              receive, send, wait, time
+                     |
+        +------------+---------------+----------------+
+      tcp.h     serial_linux.h   serial_zephyr.h   user's own
+```
+
+| Part | Owns | Does not know |
+|---|---|---|
+| Messages and frames | Nothing; the caller's buffers | Time, connections |
+| State machine, one for each connection | Received bytes, reply, time limits, open request | Sockets, ports, threads |
+| Client, server, gateway | The state machines and the caller's settings | How bytes travel |
+| Transport | Socket or port, the clock, waiting, RS-485 direction | Modbus messages |
+
+Reasons:
+
+- **Protocol without I/O** is *documented but optional* ([sans-I/O](https://sans-io.readthedocs.io/how-to-sans-io.html)). Tests feed bytes and a clock and need no network, no threads and no real time.
+- **The state machines stay private.** A user who has another transport implements `transport.h` and keeps the easy calls (PLT-5). Two public ways to do the same would double what we must keep stable.
+- **One socket source serves Linux and Zephyr** (*documented but optional*), because Zephyr offers a subset of the BSD socket calls with the prefix `zsock_`. A private header maps the names, so the application does not need `CONFIG_POSIX_API`.
+
+## 2. Shapes considered
+
+| | A: steps, chosen | B: blocking calls over the user's read and write | C: a library thread for each instance |
+|---|---|---|---|
+| A call waits only when asked (QUA-1) | yes | no | yes |
+| One thread for many connections, none started by the library (QUA-3) | yes | no: a message that stops halfway holds all the others | no |
+| Time limits tested on a simulated clock (QUA-2) | yes | partly | no |
+| RAM for a server with 8 clients, *estimated* | 5 KiB and one stack | 5 KiB and 8 stacks | 5 KiB and one stack of the library |
+| Data functions run in | the caller's thread | the caller's thread | a thread that the caller did not start |
+| Size of the library | largest | smallest | between |
+
+B is the usual shape: libmodbus and nanoMODBUS work this way. It breaks QUA-1 and QUA-3. C is the shape of Zephyr's own stack, which works in a kernel work queue; it breaks QUA-3, and each user has to lock their data.
+
+## 3. Execution model
+
+Offer both forms from one core (*project-specific*):
+
+| Form | Call | Use |
+|---|---|---|
+| Blocking | `omb_read_holding_registers()` and the like; `omb_server_run(server, wait_ms)` | A program or thread that does only this |
+| Step | `omb_client_start()`, `omb_client_step()`, `omb_server_step()` | An event loop, or several instances in one thread |
+
+A blocking call is: start, then step and wait in turn until the result is there. **Recommendation for users:** the blocking form, with one thread for each serial line and one for each TCP server.
+
+- `step` never waits. It takes what has arrived, sends what fits, checks the time limits and returns.
+- A step does a limited amount of work, so that no peer can hold it: at most one new client, and one request for each connection; for a client, one received message. The next step starts with the next connection. What is left makes the next wait return at once.
+- The time is a 64-bit count of microseconds from a clock that never goes back. It does not wrap, so no comparison needs care.
+- Only the lookup of a host name can wait. It happens once, in `omb_tcp_client()`. A reconnect uses the addresses that it found; otherwise a step could wait.
+
+**Names and the heap (QUA-4).** A numeric address is read with `inet_pton()` (*standard*), which needs neither the heap nor a lookup. For a name, Linux uses `getaddrinfo()`, which the requirement allows; the system sets its time limit. On Zephyr, `getaddrinfo()` takes its result from `calloc()`, so the library uses the resolver call below it, `dns_get_addr_info()` (*documented but optional*), with a time limit of 5 s. With offloaded sockets that call does not exist, and only numeric addresses work.
+
+## 4. Public API
+
+Sketches leave out the include guards and the `extern "C"` block that every header has. From 0.1 on, `pdu.h`, `tcp_frame.h` and `rtu_frame.h` change only by additions. The other headers may change with each 0.x release, and the release notes list it.
+
+### Transport
+
+```c
+struct omb_address {
+	uint8_t family;      /* 4 or 6 */
+	uint8_t bytes[16];   /* network byte order; 4 are used for IPv4 */
+	uint16_t port;
+	uint32_t scope;      /* interface of an IPv6 link-local address, else 0 */
+};
+
+struct omb_received {
+	size_t count;           /* may be 0 */
+	/* When the last of these bytes came in. If more bytes wait because size was too small, the
+	 * transport may give the time of the newest byte that it holds. */
+	uint64_t last_byte_us;
+	bool damaged;           /* serial: parity, framing or overrun error in these bytes */
+};
+
+struct omb_transport_ops {
+	uint64_t (*now_us)(void *context);
+	/* Starts or continues to open; OMB_PENDING while it goes on. */
+	enum omb_result (*open)(void *context);
+
+	/* TCP server. accept() takes one new client from the system and tells its address, or
+	 * returns OMB_PENDING when there is none. Then exactly one of the other two follows. */
+	enum omb_result (*accept)(void *context, struct omb_address *peer);
+	void (*assign)(void *context, size_t channel);
+	void (*reject)(void *context);
+
+	/* OMB_ERROR_CLOSED: the peer closed. OMB_ERROR_SYSTEM: the port or socket is gone.
+	 * Damaged bytes are neither. */
+	enum omb_result (*receive)(void *context, size_t channel, uint8_t *data, size_t size,
+				   struct omb_received *received);
+	/* Takes *count bytes. The caller keeps them unchanged until sent() is true. */
+	enum omb_result (*send)(void *context, size_t channel, const uint8_t *data, size_t length,
+				size_t *count);
+	/* TCP: always true. Serial line: the last stop bit has left and the line is released. */
+	bool (*sent)(void *context, size_t channel);
+
+	/* What wait() waits for on this channel: OMB_WANT_RECEIVE, OMB_WANT_SEND, both or 0. */
+	void (*want)(void *context, size_t channel, unsigned int events);
+	void (*wait)(void *context, uint64_t until_us);
+	/* Never waits; bytes that are not sent yet are lost. */
+	void (*close)(void *context, size_t channel);
+};
+
+struct omb_transport {
+	const struct omb_transport_ops *ops;
+	void *context;
+	enum omb_framing framing;   /* OMB_FRAMING_TCP or OMB_FRAMING_RTU */
+	bool knows_arrival;         /* last_byte_us is exact, not the time of the call */
+	uint32_t silence_us;        /* RTU: 3.5 characters */
+	uint32_t piece_gap_us;      /* RTU: the longest delay inside a frame, see section 6 */
+	int system_error;           /* errno value behind the last OMB_ERROR_SYSTEM */
+};
+```
+
+A *channel* is one connection. A client and a serial line use channel 0. A server without interest in a connection, for example while a gateway waits for the serial line, sets `want` to 0. Otherwise bytes that nobody takes would end every wait at once.
+
+The library's transports live in the caller's memory:
+
+```c
+/* tcp.h, Linux and Zephyr */
+enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host, uint16_t port);
+enum omb_result omb_tcp_server(struct omb_tcp *tcp, const char *address, uint16_t port,
+			       struct omb_tcp_slot *slots, size_t slot_count);
+
+/* serial_linux.h; settings: baud, parity, stop bits, RS-232, RS-485 or RTS mode with delays and
+ * function, piece_gap_ms, local_echo */
+enum omb_result omb_serial_linux(struct omb_serial *serial, const char *device,
+				 const struct omb_serial_settings *settings);
+
+/* serial_zephyr.h; settings: the same without RTS, and the GPIOs for driver and receiver enable */
+enum omb_result omb_serial_zephyr(struct omb_serial *serial, const struct device *uart,
+				  const struct omb_serial_settings *settings);
+
+/* Entries for the caller's own poll(). omb_pollfd is struct pollfd or struct zsock_pollfd. */
+size_t omb_tcp_poll_entries(const struct omb_tcp *tcp, omb_pollfd *entries, size_t size);
+size_t omb_serial_poll_entries(const struct omb_serial *serial, omb_pollfd *entries, size_t size);
+```
+
+`struct omb_tcp` and `struct omb_serial` start with a `struct omb_transport`. `omb_tcp_server()` needs one slot for each connection and one for listening.
+
+### Client (TCP client, RTU master)
+
+```c
+struct omb_tcp tcp;
+struct omb_client client = {0}; /* so that close is allowed at any time */
+uint16_t values[2];
+
+result = omb_tcp_client(&tcp, "192.0.2.10", OMB_TCP_PORT);
+/* RTU: result = omb_serial_linux(&serial, "/dev/ttyUSB0", &settings); */
+if (result == OMB_OK) {
+	result = omb_client_open(&client, &tcp.transport, NULL); /* NULL: default settings */
+}
+if (result == OMB_OK) {
+	result = omb_read_holding_registers(&client, OMB_UNIT_TCP, 100, 2, values);
+}
+if (result != OMB_OK) {
+	fprintf(stderr, "%s\n", omb_result_text(result));
+}
+omb_client_close(&client);
+```
+
+The blocking calls take `enum omb_result (struct omb_client *, uint8_t unit, ...)`. `omb_client_open()` only starts to connect and never waits. The first request waits for the connection and reports a failure.
+
+| Codes | Blocking calls, each with client, unit, address, quantity and data |
+|---|---|
+| 1 to 4 | `omb_read_coils`, `omb_read_discrete_inputs`, `omb_read_holding_registers`, `omb_read_input_registers` |
+| 5, 6, 15, 16 | `omb_write_coil`, `omb_write_register`, `omb_write_coils`, `omb_write_registers` |
+| 17, 22, 23 | `omb_report_server_id`, `omb_mask_write_register`, `omb_write_read_registers` |
+| 43/14, 8, 7, 11, 12 | `omb_read_device_id`, `omb_diagnostics`, `omb_read_exception_status`, `omb_read_event_counter`, `omb_read_event_log` |
+| Any other | `omb_raw_request`: a request PDU in, the reply PDU out. The raw PDU also goes out with a chosen transaction identifier |
+
+The step form uses one request structure, which the blocking calls also fill:
+
+```c
+struct omb_request {
+	uint8_t unit;
+	uint8_t function;
+	uint16_t address;
+	uint16_t quantity;
+	uint16_t write_address;             /* code 23 */
+	uint16_t write_quantity;            /* code 23 */
+	uint16_t and_mask;                  /* code 22 */
+	uint16_t or_mask;                   /* code 22 */
+	const uint16_t *write_registers;    /* codes 6, 16, 23 */
+	const uint8_t *write_bits;          /* codes 5, 15 */
+	uint16_t *registers;                /* result of codes 3, 4, 23 */
+	uint8_t *bits;                      /* result of codes 1, 2 */
+	const uint8_t *raw;                 /* a whole request PDU; the fields above are not used */
+	size_t raw_length;
+	uint8_t *reply;                     /* result of a raw request and of all other codes */
+	size_t reply_size;
+	size_t *reply_length;
+	bool set_transaction;               /* TCP: use this identifier, not the next one */
+	uint16_t transaction;
+};
+
+enum omb_result omb_client_start(struct omb_client *client, const struct omb_request *request);
+enum omb_result omb_client_step(struct omb_client *client);   /* OMB_PENDING, or the result */
+uint64_t omb_client_deadline(const struct omb_client *client); /* when to step at the latest */
+```
+
+Code 8 uses `address` for the sub-function, and `raw` when it carries free data. Code 43/14 uses `address` for the kind of access (1 to 4) and `quantity` for the first object. Both put the reply PDU into `reply`.
+
+The arrays in the request belong to the client until the result is there. A second `start` before that returns `OMB_ERROR_BUSY`.
+
+For an own event loop, `omb_tcp_poll_entries()` and `omb_serial_poll_entries()` say what to wait for, and `omb_client_deadline()` or `omb_server_deadline()` until when. This is the same on Linux and Zephyr (API-4).
+
+| Setting | Default | Reason |
+|---|---|---|
+| Time to connect | 5 s | The TCP guide (4.2.2) warns of 75 s when this is left to the system |
+| Time for a reply, from the end of the request to the first byte | 1 s | Serial specification 2.4.1: from 1 s at 9600 baud |
+| Gap inside a TCP reply | off | API-3. On a serial line the transport's `piece_gap` is this limit |
+| Whole TCP reply, first to last byte | 5 s | Ends a reply that trickles in |
+| Wait after a broadcast | 100 ms | The same section: 100 to 200 ms |
+| Retries | 0 | API-6 |
+| Connect again | off | API-5 |
+| Highest unit on a serial line | 247 | API-9: 255 switches the reserved units on |
+
+### Server (TCP server, RTU slave)
+
+```c
+static uint16_t holding[100];
+static struct omb_tables tables = {.holding_registers = {holding, 0, 100}};
+static struct omb_server_connection connections[4];
+static struct omb_tcp_slot slots[5];
+
+struct omb_tcp tcp;
+struct omb_server server = {0};
+const struct omb_server_settings settings = {
+	.callbacks = &omb_table_callbacks,
+	.context = &tables,
+	.connections = connections,
+	.connection_count = 4,
+};
+
+result = omb_tcp_server(&tcp, "0.0.0.0", OMB_TCP_PORT, slots, 5);
+if (result == OMB_OK) {
+	result = omb_server_open(&server, &tcp.transport, &settings);
+}
+while (result == OMB_OK) {
+	result = omb_server_run(&server, 1000);
+}
+omb_server_close(&server);
+```
+
+A slave uses one connection, `omb_serial_linux()` or `omb_serial_zephyr()`, and sets `.unit`. A failure of one client never ends `omb_server_run()`; only a failure of the listening socket or of the serial port does.
+
+**Data functions.** Today's callbacks get only the application's context. They need the unit too (SRV-1), so the first argument becomes a structure. It can grow later without a change of every function (*project-specific*):
+
+```c
+struct omb_access {
+	void *context;
+	uint8_t unit;
+	const struct omb_address *peer;   /* NULL on a serial line */
+};
+
+uint8_t (*read_registers)(const struct omb_access *access, enum omb_table table,
+			  uint16_t address, uint16_t quantity, uint16_t *registers);
+
+size_t omb_server_reply(const struct omb_server_callbacks *callbacks,
+			const struct omb_access *access, const uint8_t *request,
+			size_t request_length, uint8_t *reply, size_t reply_size);
+```
+
+One more optional function belongs to the callbacks: `other_function` for any other code (FC-7). It gets the request PDU and returns the length of the reply PDU, or 0 for exception 1. The server settings have `begin` and `end` around each request for a lock (SRV-4) and `accept` with the address of a new client (SEC-4). The rules of today's header stay, above all: a write function that refuses has stored nothing.
+
+The ready-made tables check the whole range before they write (SRV-3). Coils are packed eight to a byte, as in the message, and `omb_get_bit()` and `omb_set_bit()` read and write one.
+
+| Setting | Default | Reason |
+|---|---|---|
+| Gap inside a TCP message | off | API-3 |
+| Time for one TCP message, first to last byte | 5 s | SEC-2. A limit for the gap alone would let a client send one byte at a time for minutes |
+| Time to take a reply | 5 s | SEC-2 |
+| Close a connection without requests | off | libmodbus also waits for ever when its limit is 0 |
+| Idle time before a new client may take the place | 60 s | SEC-3 |
+
+### Trace
+
+Client and server settings take a function for API-8:
+
+```c
+struct omb_trace_event {
+	uint64_t time_us;
+	size_t channel;
+	bool sent;                 /* else received */
+	enum omb_result result;    /* OMB_OK, or why received bytes were dropped */
+	const uint8_t *data;       /* the whole frame, valid only during the call */
+	size_t length;
+};
+
+void (*trace)(void *context, const struct omb_trace_event *event);
+```
+
+It runs in the thread that calls `step`, once for each frame: when the transport has taken the last byte of a sent frame, and when a received frame is complete or dropped. It must not call the same client or server. Without it, nothing is written anywhere.
+
+### Results
+
+One type for all calls, `enum omb_result`. It keeps today's rule: 0 is success, 1 to 0x0B is the exception from the other side, and the library's own errors start at 0x100.
+
+| Value | Name | Meaning |
+|---|---|---|
+| 5, 6, 8, 0x0A, 0x0B | `OMB_ACKNOWLEDGE`, `OMB_SERVER_DEVICE_BUSY`, `OMB_MEMORY_PARITY_ERROR`, `OMB_GATEWAY_PATH_UNAVAILABLE`, `OMB_GATEWAY_TARGET_FAILED` | Names for the other exceptions of the specification |
+| 0x100 to 0x106 | as today | Damaged or unexpected message |
+| 0x107 | `OMB_ERROR_TIMEOUT` | A time limit has passed |
+| 0x108 | `OMB_ERROR_CLOSED` | The peer closed the connection |
+| 0x109 | `OMB_ERROR_SYSTEM` | A system call failed; `system_error` in the transport holds the `errno` value |
+| 0x10A | `OMB_ERROR_ARGUMENT` | The call itself is wrong; nothing was sent |
+| 0x10B | `OMB_ERROR_BUSY` | A request is still open |
+| 0x10C | `OMB_ERROR_NOT_SUPPORTED` | The driver cannot do this, for example RS-485 |
+| 0x10D | `OMB_ERROR_HOST` | The host name was not found |
+| 0x10E | `OMB_ERROR_LINE` | Serial line: parity, framing, overrun or a wrong echo |
+| 0x200 | `OMB_PENDING` | Not finished; not an error |
+
+The library does not report errors through `errno`, because an exception from a device is not a system error.
+
+## 5. TCP
+
+**Client states:** closed, connecting, ready, sending, waiting for the reply.
+
+| Event | What the client does | Label |
+|---|---|---|
+| Time-out while it waits for the reply | The connection stays open. The transaction identifier tells a late reply apart (TCP-4). A part of a reply stays in the decoder, so that the rest completes it later | *standard* (TCP guide 4.4.1.3) |
+| Time-out while it sends | Closes the connection. The server has a part of the request, and the next one would continue it | *project-specific* |
+| A reply that began does not end in its time | Closes the connection | *project-specific* |
+| Broken header | Closes the connection, because the start of the next message is unknown | *project-specific* |
+| Before it sends on a connection that was idle | Receives first. It drops late replies and notices a server that has closed in the meantime. With "connect again" on, it connects before it sends, and this is no retry | *project-specific* |
+
+With "connect again" on, a request opens the connection once. A request that was already sent is repeated only if the caller set retries.
+
+**Server, for each connection:** receive one message, answer it, send the whole reply, and only then receive again. One step answers at most one request for each connection. Requests that arrive together wait in the system's buffer (TCP-3). A client that does not read its replies stops only itself.
+
+To need no second buffer, the server asks the system for exactly the bytes that are missing in the current message. This costs two receive calls for each message in place of one (*project-specific*). Today's decoder does not tell how many bytes are missing, so it gets `omb_tcp_decoder_missing()`.
+
+**New clients.** One for each step, in this order:
+
+1. `accept` takes the client from the system. A client that gave up in the meantime is no error.
+2. The application sees its address and may refuse it. A refused client is closed here and never costs a good client its place (SEC-4).
+3. If a connection is free, the client gets it. If not, the server closes the connection that was idle longest, provided it was idle for the set time. Otherwise it closes the new client (SEC-3).
+
+Closing the oldest unused connection is *standard* (TCP guide 4.2.1); the minimum time is *project-specific*. If the system has no descriptor or memory left for a new client, the server goes on with its connections and looks for new clients again after 100 ms, then after twice the time, up to 1 s. Without the pause, the waiting client would end every wait at once.
+
+**Socket options:** no delay, keep-alive and address reuse, as the TCP guide recommends (4.3.2, *standard*). Zephyr 3.7 has the last two only with their own options. A failure to set one of the three is not an error.
+
+**Unit:** a TCP server answers every unit, also 0, because the address of a directly connected device has no meaning on TCP (TCP guide 4.4.1.2). The data functions see the unit and can refuse it.
+
+**IPv6:** a server listens on one address of one family. The library switches IPv4 off on an IPv6 socket, and a failure to do so is an error (*project-specific*). Otherwise IPv4 clients would show up with an IPv6 form of their address, and a filter by address could miss them. A device that needs both opens two servers.
+
+## 6. Serial line
+
+### The end of a frame
+
+The specification ends a frame after 3.5 characters of silence. A program sees the silence only through the system, which can hide it or invent one:
+
+| Effect | Cause | Result without a counter-measure |
+|---|---|---|
+| A frame arrives in pieces | A USB adapter holds bytes for up to 16 ms; a UART reports bytes only when its hardware buffer has filled to a level | The first piece looks like a complete, damaged frame |
+| Frames arrive together | The same delay, while the master already polls the next unit | A slave sees another unit's exchange and its own request as one damaged frame |
+
+The state machine therefore uses two times. `silence` is 3.5 characters, or 1.75 ms above 19200 baud (*standard*). `piece_gap` is the longest delay that this transport can add: equal to `silence` on Zephyr and 20 ms on Linux by default, both settable (*project-specific*).
+
+**Receiving, slave.** The buffer has 264 bytes: the largest frame, 256, and the 8 bytes of a short request behind it. The slave never asks the transport for more bytes than are free.
+
+1. After each `receive`, it takes complete frames from the front. The function code gives the possible lengths, for a request, a reply or an exception. A frame is complete when one of these lengths has a valid checksum. The bytes behind it move to the front and stay.
+2. A frame of another unit is dropped. A broadcast write is carried out at once.
+3. A request for this unit is held until `silence` has passed without another byte, and then answered. If another byte comes first, the request is dropped: its master has moved on.
+4. If the bytes at the front reach the longest possible length without a valid checksum, are reported as damaged, or fill the buffer, they are dropped. The slave is then *out of step*: it drops everything until a pause of `piece_gap`, because it no longer knows where a frame starts. If a pause of `piece_gap` passes while the bytes at the front are not a complete frame, they are dropped, and the next byte starts a new frame.
+5. For a function code that the library does not know, the length is unknown. The frame ends at a pause of `piece_gap`, and everything received must be one frame with a valid checksum.
+
+- This is a *project-specific workaround* for SER-3. The rejected alternative is to search for a valid frame at any place in the buffer. By chance, one in 65536 places passes the checksum, and the result could be a write that nobody sent.
+- **Known limit:** a frame with an unknown code that arrives together with a request for this unit makes both unreadable. The master repeats its request. "Unknown" means outside the public codes of the specification; the library knows the lengths of all public codes, also of those that it does not serve, except code 8 with free data.
+- Test for the size: a reply of 255 bytes from another unit and a request of 8 bytes for this unit, in one block, in blocks of every size, and in single bytes.
+- Test for the restart: one noise byte, or a request that is cut off, then a pause, then a good request, which is answered.
+- Gaps of more than 1.5 characters are accepted (requirements, decision 5).
+
+**Receiving, master.** The end of a reply:
+
+| Request | The reply is complete when |
+|---|---|
+| Any | 5 bytes are an exception with a valid checksum |
+| 1 to 6, 8, 11, 15, 16, 22, 23, 7 | The length that follows from the request is there |
+| 12, 17, 20, 21, 24 | The length from its own byte count is there |
+| 43/14 | The list of objects has ended: each object has its own length |
+| Raw, with one of these codes | As above |
+| Raw, with another code | TCP: the header says it. Serial line: a pause of `piece_gap`, and everything received is one frame with a valid checksum from this unit |
+
+A reply that ends before its length, by a pause of `piece_gap`, is damaged.
+
+### Sending
+
+A slave replies at the earliest 3.5 characters after the request. A master keeps the same silence before each request and discards what it received before (*standard*). After a damaged reply it stays quiet until the time for the reply is over (SER-8). After a time-out, a very late reply to the same function and length can still pass for the next one: RTU has no identifier, so the time for a reply must be longer than the slowest device needs.
+
+**Too late to reply.** A slave whose program was busy elsewhere finds an old request. A reply now would collide with other traffic. The slave therefore drops a request whose last byte came in more than 500 ms (settable) ago. If the data functions themselves took longer, it carries out the request but does not reply. This is *project-specific* and not yet a requirement ([question 1](#11-questions-for-the-owner)).
+
+- On Zephyr, the interrupt handler notes the time of each byte, so the age is exact.
+- Linux does not tell when a byte came in. There the slave asks to be stepped at least every 250 ms, also on a quiet line, and drops what it finds after a longer pause. `omb_server_run()` does this by itself; an own event loop gets it from the deadline. The price is four wake-ups each second.
+
+**Echo.** Some RS-485 circuits return the sent bytes. The reply to code 6 equals its request, so a slave would write again and reply to itself for ever. With the setting `local_echo`, the state machine compares what comes in after sending with what it sent, byte by byte, and drops it when it is the same (SER-7).
+
+- At the first different byte, a master ends the request with `OMB_ERROR_LINE` and stays quiet as after a damaged reply; a slave is out of step. This shows a collision or a broken line.
+- If the setting is on but the line does not echo, a normal reply is taken for a wrong echo or, for codes 5 and 6, for the echo itself. The master then reports an error for every request, so the wrong setting is found at the first try.
+- On Zephyr, `local_echo` together with a GPIO for the receiver enable is an argument error: the receiver is off while the slave sends, so no echo can come.
+- The setting is off by default: the library cannot tell an echo from a master that repeats the same write.
+
+### Linux
+
+| Topic | Choice | Label |
+|---|---|---|
+| Port | Raw mode, non-blocking, `poll()`. `VTIME` counts in steps of 0.1 s and is of no use here | *standard* |
+| Other baud rates | The `termios2` interface of the kernel, in a source file of its own, because its header conflicts with `<termios.h>` | *documented but optional* |
+| Damaged characters | `INPCK` and `PARMRK`: the system replaces a damaged character by three bytes, 0xFF 0x00 and the character, and doubles a good 0xFF. The transport removes all three bytes and reports `damaged`, and makes one 0xFF of two, also when they are split between two reads. Without the marks, a damaged character reads as 0 and would pass if a 0 was sent | *standard* (POSIX) |
+| RS-485 | The kernel switches the direction (`TIOCSRS485`). If the driver refuses, opening fails with a clear result | *standard* |
+| RTS by the library or by the caller's function (API-7) | For drivers without RS-485 support. The delay of the system adds to the switching time, so the documentation recommends the kernel's way | *project-specific workaround*, as in libmodbus |
+
+`tcdrain()` waits until everything is sent, so the library does not use it. It computes the end of sending from length and baud rate, and then asks the driver whether its buffers are empty. `close` first discards what is not sent (`tcflush()`), because closing a terminal can otherwise wait for its output.
+
+### Zephyr
+
+**Receiving** uses the interrupt-driven UART API (*documented but optional*; the asynchronous API can follow as an option). The interrupt handler stores each byte in a ring of 264 bytes in the caller's `struct omb_serial`, notes the time, and restarts a kernel timer of 3.5 characters. It asks `uart_err_check()` for parity, framing and overrun errors and marks the bytes as damaged; so does a full ring. The interrupt handler also wakes the thread when the ring is half full. Test: a reply of 255 bytes from another unit, then a write request of 209 bytes for this unit. A driver without `uart_err_check()` leaves this to the checksum, and the documentation says so.
+
+**Waking the thread.** When the timer ends, it gives a semaphore and submits a work item. The work item writes to a kernel event descriptor (`zvfs_eventfd`), which `zsock_poll()` accepts like a socket. The descriptor is non-blocking. `receive` clears it before it reads the ring, so a byte that arrives in between wakes the thread again. So one call waits for sockets and serial lines together (API-4, QUA-3; *documented but optional*). The descriptor is written from the system work queue, because nothing states that it may be written from an interrupt. A build without own event loops leaves the descriptor out and waits on the semaphore. The time of the last byte comes from the interrupt handler, so a slow work queue delays a reply but does not falsify the silence.
+
+**Sending** has its own storage, the state machine's reply or request buffer. The interrupt handler reads from it directly, and nobody changes it until `sent()` is true.
+
+1. The thread switches the receiver off and the driver on, waits for nothing, enables the transmit interrupt, and starts the timer for the calculated end of the frame.
+2. The interrupt handler fills the UART. After the last byte it disables the transmit interrupt and starts a timer for the characters that can still be inside: the calculated end of the frame, at least one character ahead.
+3. When the timer ends, it enables the transmit interrupt and starts again for one character. The handler then asks `uart_irq_tx_complete()`, which may only be called there. If the line is not idle, the handler disables the transmit interrupt before it starts the timer anew. The timer runs whenever the transmit interrupt is enabled; if it ends before the handler has run, this counts as a try. After ten tries the library releases the line and reports a system error, so a broken UART cannot hold the line.
+4. When the line is idle, the handler stops the timer, releases the driver, enables the receiver, marks the frame as sent and wakes the thread. The release after ten tries does the same. If the driver does not offer `uart_irq_tx_complete()`, the release comes two characters after the calculated end.
+
+This timed release is a *project-specific workaround*. The release depends neither on an interrupt "transmission complete", which not every UART has, nor on an interrupt that fires without a pause. It comes at most one character and one kernel tick late. The next frame may start only 3.5 characters after this one, so it is not cut. The GPIOs must be usable in an interrupt; a pin on an I2C expander is not.
+
+**Closing**, in this order: mark the object as closed under the spinlock (the interrupt handler, the timer and the work item check this mark under the same lock and then do nothing); disable the receive and the transmit interrupt; stop the timer; cancel the work item; release the driver; remove the handler; close the event descriptor. Cancelling can wait only for the library's own work item, which never blocks.
+
+**RS-485 by the UART driver** is chosen with `UART_CFG_FLOW_CTRL_RS485` (*documented but optional*). All calls are `uart_*`, `gpio_*`, `zsock_*`, `zvfs_*`, `dns_*` and `k_*` (PLT-3).
+
+## 7. Gateway
+
+```c
+enum omb_result omb_gateway_open(struct omb_gateway *gateway, struct omb_transport *tcp,
+				 struct omb_transport *serial,
+				 const struct omb_gateway_settings *settings);
+enum omb_result omb_gateway_step(struct omb_gateway *gateway);
+enum omb_result omb_gateway_run(struct omb_gateway *gateway, uint32_t wait_ms);
+uint64_t omb_gateway_deadline(const struct omb_gateway *gateway);
+void omb_gateway_close(struct omb_gateway *gateway);
+```
+
+A gateway is a TCP server and an RTU master in one object. Each TCP connection holds at most one request, in its own receive buffer, so the gateway needs no queue (*project-specific*). It takes the connections in turn, which keeps one busy client from blocking the others. `omb_gateway_run()` waits for both sides with one poll call and works with the library's own transports; other transports use the step form.
+
+The exceptions 0x0A and 0x0B for these cases are *standard* (application specification, 7; the exact cases are not verified). The other choices in the table are *project-specific*.
+
+| Case | Reply to the TCP client |
+|---|---|
+| The unit is 0 or above the highest unit, or the serial port has failed | Exception 0x0A |
+| No reply in time, or a damaged one | Exception 0x0B |
+| The device answers with an exception | That exception |
+| The client has gone before its request was sent | None; the request is dropped |
+
+After exception 0x0B for a write, the device may still have carried it out. The gateway does not repeat it, and the documentation says so. A unit of 0 is not forwarded, because nobody would answer and the client could not know whether the write arrived.
+
+## 8. Threads and memory
+
+**Threads.** The library has no lock and no changeable global data (QUA-5). One object belongs to one thread at a time. To share a serial line between threads, the application puts its own lock around the blocking calls. Data functions run in the thread that calls `run` or `step`; `begin` and `end` are the place for the lock of the data. On Zephyr the interrupt handlers and the thread share the ring and the send state inside the transport, protected by a spinlock.
+
+| Part, on a 32-bit CPU | Size | Source |
+|---|---|---|
+| TCP connection of a server: message 268, reply 260, state 80 bytes | 0.6 KiB | *estimated* |
+| Serial line on Linux: received 264, own frame 256, state 100 bytes | 0.6 KiB | *estimated* |
+| Serial line on Zephyr: received 264, own frame 256, interrupt ring 264, state 80, kernel objects and settings 140 bytes | 1.0 KiB | *estimated* |
+| Client: request 260, reply 268, state and settings 100 bytes | 0.6 KiB | *estimated* |
+| Stack of today's `modbus_server_reply()` at its deepest, without the callbacks | 0.7 KiB | *measured* on a 64-bit Arm host with Clang `-Os`, only a hint for a board |
+| Code of today's codec | 4 KiB | *measured*, the same |
+
+All are inside QUA-6, but the serial line on Zephyr only just. Step 8 measures it. If it is too large, the state machine reads the frames directly in the interrupt ring, which saves 264 bytes. Lengths and offsets are checked at compile time on the 32-bit build. `omb_tcp_client()` stores up to four addresses of a host name in 24 bytes each and frees the system's list at once.
+
+The build leaves out roles and transports by source file: `OMNIMODBUS_CLIENT`, `_SERVER`, `_TCP`, `_SERIAL` in CMake and `CONFIG_OMNIMODBUS_...` in Kconfig (ROL-3).
+
+## 9. When something goes wrong
+
+The promise: no input from outside makes a step wait or stops another connection, and an exception to a write means that the data is unchanged. One case is outside the promise: code 23, when the application's read function first allows a read and then refuses the same read after the write. The write then stays although the client gets an exception. The ready-made tables never do this. The new parts have no code yet, so these cases were gone through **by hand**. Each becomes a test on the simulated transport.
+
+| Case | What happens |
+|---|---|
+| The peer accepts the connection and stays silent | The time for the reply ends the request; the connection stays |
+| The peer closes in the middle of a reply | Result "connection closed"; the next request connects again only if that is on |
+| A client sends one byte each second | Its connection is closed 5 s after the first byte |
+| A client sends requests and never reads | Its reply cannot be sent; closed after 5 s. The others go on |
+| The time ends in the middle of sending a request | The connection is closed; the next request needs a new one |
+| A refused address connects again and again | Each one is closed after its address is read. One for each step, so the others go on |
+| No descriptor is left for a new client | The server pauses accepting; its connections go on |
+| The network is down at every reconnect | One try for each request, each with its time limit |
+| The application stops for a while and then steps again | TCP: requests are answered late, which is harmless. Slave: old requests are dropped (section 6) |
+| A damaged frame, then a good request, without a visible gap | Everything is dropped until a pause; the master times out and repeats |
+| More bytes than the interrupt ring holds | The bytes are marked as damaged; the slave is out of step until a pause |
+| A parity error in a character that was 0 | The frame is dropped, although its checksum fits |
+| The program closes a serial line while it sends | The frame is cut, the line is released, and close does not wait |
+| The device restarts | Nothing is stored, so nothing can be damaged |
+
+### Traps for the implementation
+
+- **Zephyr, number of sockets:** one poll call takes 3 entries by default (`NET_SOCKETS_POLL_MAX` in 3.7, `ZVFS_POLL_MAX` later). A server with 4 clients needs 5. `omb_tcp_server()` returns an error when the slots exceed the limit. The network stack has limits of its own: `NET_MAX_CONTEXTS` (6 in 3.7) and `NET_MAX_CONN` (4, or 8 with IPv4 and IPv6). A server with 4 clients needs 6 contexts: the listening one, the clients, and one for a new client that will be refused. Each serial line with an event descriptor needs one entry in the poll call and one in `ZVFS_EVENTFD_MAX`, which is 1 by default. The documentation and the example configuration name all four.
+- **Zephyr, clock:** a kernel tick can be 10 ms on simulators and old drivers. The silence is rounded up to a tick, so replies get slower but no frame is cut. Real boards need at least 2000 ticks per second for 1.75 ms.
+- **Zephyr, hardware buffer:** if a UART interrupts only every 8 characters, 3.5 characters of silence appear inside a frame. `piece_gap` must then be larger. Only a board shows this.
+- **Zephyr 3.7, simulator:** its serial port on a pseudo terminal does not state support for interrupts; the one of the main branch does. On 3.7 the emulated UART runs the tests, and the serial examples are only built.
+- **Linux:** send with `MSG_NOSIGNAL`; otherwise a closed connection ends the program.
+
+## 10. Tests and steps
+
+| Level | What | Where |
+|---|---|---|
+| Unit | Simulated transport and clock: short reads and writes, delays, closed connections, errors from every operation | Host; each step |
+| Same tests on Zephyr | Zephyr's simulator and its emulated UART. It offers the interrupt-driven API, but calls the handler from a work queue: there are no real interrupts and no baud timing. This is a known limit until the bench run, and the release notes say so | 3.7 and the newest release |
+| Fuzzing | Message decoder, request and reply check, row of RTU frames, and whole connections with random times. libFuzzer gets only bug fixes today, so the targets keep to its plain entry function, which other fuzzers also accept | Linux with Clang |
+| Interop | Against the libmodbus package and pymodbus, each in its own process. Our helper programs use only the public documentation of libmodbus and are not installed. The serial tests use a pair of pseudo terminals, which show no timing and no parity | Linux |
+| Build checks | Names, heap calls, writable data, vendor headers, sizes, stack, licence lines | Linux and Zephyr |
+| Bench | RS-485 direction, silence, adapters | Hardware, before 1.0 |
+
+### Examples
+
+Eight programs in `examples/`: `tcp_server`, `tcp_client`, `rtu_master` and `rtu_slave`, each for Linux and for Zephyr (EXA-1, EXA-2). The Modbus part is the same source on both; only opening the port differs.
+
+- **Linux:** address, port, device, baud rate and unit come from the command line. The README shows how to run a pair on one PC: TCP over `127.0.0.1`, and serial over two pseudo terminals.
+- **Zephyr:** the same values come from Kconfig and the devicetree. Each example runs in Zephyr's simulator against the Linux example of the other role, with numeric addresses. An overlay shows the wiring of a real RS-485 board.
+- The test run starts each pair and compares the values, so an example cannot go stale.
+
+### Steps
+
+Each step ends with its tests, its example and its part of the README, and is usable alone. Sizes are lines of code and tests, *estimated*. A requirement stands at the step that completes it.
+
+These hold for all code and are checked in every step: PLT-1, PLT-3, PLT-4, PLT-6, QUA-1, QUA-2, QUA-4, QUA-5, QUA-7, SEC-1, LIC-1, LIC-2, LIC-3.
+
+| Step | Content | Needs | Completes | Lines |
+|---|---|---|---|---|
+| 1 | Rename today's code to omnimodbus and `omb_`; own test values; licence lines; trademark note. No change in behaviour | – | – | mechanical |
+| 2 | Codec: client side of 17, 22 and 23; `struct omb_access`; `other_function`; number conversion; names and texts for results; `omb_tcp_decoder_missing()`; lengths of RTU frames and slave side of RTU framing; highest unit as an argument of `omb_rtu_frame_finish()` | 1 | API-10: tests also run on a big-endian CPU in the emulator QEMU | 800 + 1000 |
+| 3 | `transport.h`, simulated transport, TCP client on Linux; example; first interop test and fuzz targets | 2 | TCP-4, API-1, API-5, API-6 | 1000 + 1200 |
+| 4 | TCP server and ready-made tables on Linux; example; how to report a vulnerability. **First release, 0.1** | 3 | TCP-2, TCP-3, API-3, SRV-1, SRV-2, SRV-3, SRV-4, QUA-3, SEC-2, SEC-3, SEC-4, SEC-5, SEC-6, SEC-8 | 800 + 1200 |
+| 5 | TCP client and server on Zephyr; examples | 4 | TCP-1 | 300 + 400 |
+| 6 | RTU master on Linux with kernel RS-485; example | 3 | SER-8 | 700 + 900 |
+| 7 | RTU slave on Linux; example | 4, 6 | ROL-2, SER-3, SER-5, SER-7, FC-1, FC-7, API-2, API-8 | 400 + 900 |
+| 8 | RTU master and slave on Zephyr; examples; build options for roles | 5, 7 | ROL-1, ROL-3, SER-2, SER-4, API-4, PLT-2, QUA-6, EXA-1, EXA-2 | 600 + 600 |
+| 9 | Units 248 to 255; RTS by the library or the caller; table "libmodbus call, our call" | 7 | API-9 | 250 + 300 |
+| 10 | Gateway | 5, 7 | SRV-5, PLT-5 | 350 + 500 |
+| 11 | Device identification (43/14) | 4 | FC-2 | 300 + 400 |
+| 12 | Codes 8, 7, 11 and 12 with the counters of the line | 7 | FC-3, FC-4 | 400 + 500 |
+| 13 | Bench runs, long fuzzing, second interop partner. **Release 1.0** | all | SER-1, SER-6, API-7, QUA-8, QUA-9 | small |
+
+SER-1, SER-6 and API-7 wait for the bench, because pseudo terminals have neither a baud rate nor parity nor a direction signal. The baud rates of SER-1 need two real adapters, or one adapter and one board.
+
+**First target, 2026-12-31:** the features of libmodbus on Linux and Zephyr, as a 0.x release. These are steps 1 to 10. Zephyr is part of this target, not an extra. If time runs short, this is left out first, in this order: the gateway (step 10), then step 9. Not left out: a role, a platform, the examples, and the tests of a step. Steps 11 to 13 come after the target.
+
+After 1.0, each with its own page: ASCII (SER-9), several open requests (TCP-5), codes 20, 21 and 24 (FC-5), TLS (SEC-7). TLS fits behind `transport.h`; Zephyr has TLS sockets. Whether they give access to the role in the client's certificate, which Modbus Security needs, is not verified.
+
+**Cost to undo.** Before 1.0, `transport.h`, client and server can change with a 0.x release. After 1.0 the hard parts are `transport.h`, `struct omb_access` and the values of `enum omb_result`. A reason to decide again: a second system without a clock or without a way to wait for several sources.
+
+## 11. Questions for the owner
+
+| No. | Question | Recommendation | Another answer changes |
+|---|---|---|---|
+| 1 | May we add the requirement SER-10: a slave does not answer a request that is older than a settable time (section 6)? | **Yes, add it.** A late reply disturbs the traffic of all units on the line | Step 7: the rule is left out, and the application must take care of it |
+
+**Hardware.** Step 13 needs hardware and the owner's word before each use of a board: two USB RS-485 adapters for Linux, at least one with an FTDI chip, and one Zephyr board with a free UART and an RS-485 driver. Without them SER-1, SER-6, API-7 and QUA-9 stay open, and 1.0 cannot be released. The 0.x releases do not need them.
+
+## 12. Sources
+
+Besides the [sources of the requirements](requirements.md#9-sources), read on 2026-12-25:
+
+- TCP guide V1.0b, 4.2 to 4.4; serial specification V1.02, 2.4 and 2.5
+- POSIX: [terminal interface](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap11.html), [tcdrain](https://pubs.opengroup.org/onlinepubs/9799919799/functions/tcdrain.html)
+- Zephyr: [uart.h](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/include/zephyr/drivers/uart.h), [socket.h](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/include/zephyr/net/socket.h) and [socket options](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/subsys/net/lib/sockets/Kconfig) of 3.7.0, [poll options](https://github.com/zephyrproject-rtos/zephyr/blob/main/lib/os/zvfs/Kconfig) of the main branch, [clocks](https://docs.zephyrproject.org/latest/kernel/services/timing/clocks.html), [emulated UART](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/drivers/serial/Kconfig.emul)
+- [libFuzzer](https://llvm.org/docs/LibFuzzer.html)
+- Zephyr 3.7.0, sockets and names: [setsockopt](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/subsys/net/lib/sockets/sockets.c) (it sets "no delay", although a comment in `socket.h` says that the option is ignored), [getaddrinfo](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/subsys/net/lib/sockets/getaddrinfo.c), [resolver](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/include/zephyr/net/dns_resolve.h), [network limits](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/subsys/net/ip/Kconfig)
+- Zephyr, waiting: [event descriptor](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/include/zephyr/zvfs/eventfd.h), [work queues](https://docs.zephyrproject.org/3.7.0/kernel/services/threads/workqueue.html), [timers](https://docs.zephyrproject.org/3.7.0/kernel/services/timing/timers.html), simulator UART of [3.7](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/drivers/serial/Kconfig.native_posix) and of the [main branch](https://github.com/zephyrproject-rtos/zephyr/blob/main/drivers/serial/Kconfig.native_pty)
+- POSIX: [accept](https://pubs.opengroup.org/onlinepubs/9799919799/functions/accept.html)
+- Not verified: whether Zephyr's resolver itself uses the heap (step 5 checks it with a build that has none); whether closing a Linux terminal waits for its output with every driver; that `termios2` and the query for an empty transmit buffer work with every Linux serial driver; that all UART drivers of the boards in question support the interrupt-driven API

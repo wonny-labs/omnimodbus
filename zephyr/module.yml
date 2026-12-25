@@ -1,0 +1,8 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+name: omnimodbus
+build:
+  cmake: zephyr
+  kconfig: zephyr/Kconfig
+tests:
+  - tests/zephyr

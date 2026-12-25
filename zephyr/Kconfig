@@ -1,0 +1,9 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+
+config OMNIMODBUS
+	bool "Modbus protocol library"
+	help
+	  Builds and checks Modbus requests and replies, and their frames on TCP and on a serial
+	  line. It opens no socket or port and has no thread. The API is in include/omnimodbus/.
+	  It does not use Zephyr's own Modbus stack (CONFIG_MODBUS), and both can be in one image.
