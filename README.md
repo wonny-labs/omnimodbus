@@ -2,10 +2,18 @@
 
 omnimodbus is a C library for Modbus, for developers of a Modbus client or server on TCP, or of a master or slave on a serial line. This page says what the library does and how to build, use and test it.
 
-The library turns bytes into Modbus requests and replies, and back. It opens no socket and no serial port, has no thread, allocates no memory and never waits: your code does all of that. It needs only a C99 compiler and `memcpy()`, `memcmp()` and `memset()`, and it also works as a Zephyr module.
+There are two ways to use it:
+
+- **The client calls for TCP**, on Linux: one call for each request. Other roles and Zephyr follow in later releases.
+- **The codec**, for all other cases: it turns bytes into Modbus requests and replies, and back. Your code does the input and output. This part needs only a C99 compiler and `memcpy()`, `memcmp()` and `memset()`, and it also works as a Zephyr module.
+
+The library starts no thread and allocates no memory; only the lookup of a host name by the C library may use the heap. A call waits only if you use its blocking form. Modbus has no login and no encryption, so use it only on a protected network.
 
 | Header | Contents |
 |---|---|
+| [`client.h`](include/omnimodbus/client.h) | The client: blocking calls, and steps for your own event loop |
+| [`tcp.h`](include/omnimodbus/tcp.h) | TCP connections for the client, on POSIX sockets |
+| [`transport.h`](include/omnimodbus/transport.h) | The interface between the client and its connection. Implement it to use another medium |
 | [`pdu.h`](include/omnimodbus/pdu.h) | The protocol data unit (PDU), the part of a message that is the same on TCP and on a serial line: build a request, check a reply, answer a request. Also the results of all calls and their texts |
 | [`tcp_frame.h`](include/omnimodbus/tcp_frame.h) | Frames on TCP: write the header, and collect the frames from the received bytes of one connection |
 | [`rtu_frame.h`](include/omnimodbus/rtu_frame.h) | Frames on a serial line in RTU (remote terminal unit) mode, for master and slave: add the unit and the checksum, check a received reply, and find the request in the received bytes |
@@ -21,6 +29,26 @@ The headers hold the full contract of each function. ASCII mode is not supported
 | 17 (report server ID), 22 (mask write register), 23 (read and write registers) | yes | yes |
 | Any other from 1 to 127 | no | by your callback `other_function`; without it, answered with exception 1 |
 
+## Try it on Linux
+
+This also works in WSL 2, for example with Ubuntu 22.04 or later. It needs GCC, make and CMake 3.20 or later:
+
+```sh
+sudo apt install build-essential cmake
+sh scripts/test-linux.sh
+```
+
+The script builds everything into `build-linux/`, runs all tests, and shows the client example against a small test server on `127.0.0.1`. It needs no root and installs nothing. It says `All tests passed.` at the end; after a failure, it names the step and returns an error. With `-s`, it also looks for memory errors and undefined behaviour. If you install `libmodbus-dev` first, it also tests the client against libmodbus.
+
+Then try the client by hand, with the test server in a second terminal:
+
+```sh
+build-linux/tests/omnimodbus_tcp_peer -p 1502
+build-linux/examples/omnimodbus_tcp_client -p 1502 -a 10 127.0.0.1 11 22 33
+```
+
+The client writes the three values to the holding registers 10 to 12, reads them back and prints them. Without values, it only reads. With the address of a real device and without `-p`, it uses port 502. **Values change the registers of the device.**
+
 ## Add it to a build
 
 **CMake, without Zephyr.** Add the folder and link the target:
@@ -32,9 +60,77 @@ target_link_libraries(my_program PRIVATE omnimodbus::omnimodbus)
 
 **Zephyr.** Add the folder as a module, in the west manifest or with `-DZEPHYR_EXTRA_MODULES=<absolute path>`, and set `CONFIG_OMNIMODBUS=y`. The library does not use Zephyr's own Modbus stack (`CONFIG_MODBUS`); the two have different names, so that one image can hold both.
 
+In a Zephyr build, only the codec is there so far.
+
 ## TCP client
 
-Build the PDU behind the space for the header, then finish the frame in place:
+```c
+#include <omnimodbus/client.h>
+#include <omnimodbus/tcp.h>
+#include <stdio.h>
+
+int main(void)
+{
+	struct omb_tcp tcp;
+	struct omb_client client = {0};
+	uint16_t values[2];
+	enum omb_result result = omb_tcp_client(&tcp, "192.0.2.10", OMB_TCP_PORT);
+
+	if (result == OMB_OK) {
+		result = omb_client_open(&client, &tcp.transport, NULL);
+	}
+	if (result == OMB_OK) {
+		result = omb_read_holding_registers(&client, OMB_UNIT_TCP, 100, 2, values);
+	}
+	if (result == OMB_OK) {
+		printf("%u %u\n", values[0], values[1]);
+	} else {
+		fprintf(stderr, "%s\n", omb_result_text(result));
+	}
+	omb_client_close(&client);
+	return result == OMB_OK ? 0 : 1;
+}
+```
+
+Set both structures up once, and make as many calls as you like before the close. [`examples/tcp_client`](examples/tcp_client) is a whole program with a command line.
+
+- **Unit:** `OMB_UNIT_TCP` for a device that is connected directly by TCP. Behind a gateway, use the unit of the device.
+- **Time limits:** by default, 5 s to connect and 1 s for the reply. `struct omb_client_settings` has all of them.
+- **An error does not tell whether a write was carried out**, because the reply may have been lost. Only after `OMB_ERROR_ARGUMENT`, `OMB_ERROR_BUSY` and an exception was it not. Two exceptions are different: after 5 the server is still working on it, and after 0x0B a gateway got no reply from the device. So the client repeats no request unless you set `retries`.
+- **After a time-out**, go on with the next call. The client drops the late reply.
+- **After `OMB_ERROR_CLOSED`**, close the client and open it again. Or set `reconnect`; then each request that finds the connection closed tries once to connect again.
+- **Other function codes:** `omb_raw_request()` sends any request PDU.
+
+**Your own event loop.** `omb_client_step()` never waits, so one thread can run many clients:
+
+```c
+#include <omnimodbus/client.h>
+#include <omnimodbus/tcp.h>
+
+/* Runs one request. Add the descriptors of your program to entries. */
+enum omb_result run(struct omb_client *client, struct omb_tcp *tcp,
+		    const struct omb_request *request)
+{
+	enum omb_result result = omb_client_start(client, request);
+
+	if (result != OMB_OK) {
+		return result;
+	}
+	while ((result = omb_client_step(client)) == OMB_PENDING) {
+		omb_pollfd entries[1];
+		size_t count = omb_tcp_poll_entries(tcp, entries, 1);
+		uint64_t now = tcp->transport.ops->now_us(tcp->transport.context);
+		uint64_t deadline = omb_client_deadline(client);
+
+		poll(entries, count, deadline > now ? (int)((deadline - now) / 1000 + 1) : 0);
+	}
+	return result;
+}
+```
+
+## TCP client with your own connection
+
+If you do not use `client.h`, build the PDU behind the space for the header, then finish the frame in place:
 
 ```c
 #include <omnimodbus/tcp_frame.h>
@@ -183,7 +279,7 @@ size_t take_request(const struct omb_server_callbacks *callbacks, void *context,
 
 ## Threads
 
-The library has no global or static variables that change. You can use any number of clients, servers and connections at the same time, in any threads, without a lock, as long as each call has its own buffers and decoder.
+The library has no global or static variables that change. You can use any number of clients, servers and connections at the same time, in any threads, without a lock, as long as each call has its own buffers and decoder. One `struct omb_client`, with its `struct omb_tcp`, belongs to one thread at a time.
 
 The library takes no lock, so your code protects what threads share:
 
@@ -206,6 +302,17 @@ To find memory errors and undefined behaviour, build them with sanitizers. If Ad
 cmake -S . -B build-sanitizers -DOMNIMODBUS_SANITIZERS=address,undefined
 cmake --build build-sanitizers
 ctest --test-dir build-sanitizers --output-on-failure
+```
+
+If CMake finds libmodbus, the tests include one against it; for a copy in an unusual place, add `-DCMAKE_PREFIX_PATH=<its folder>`. The tests use the network only on `127.0.0.1` and `::1`.
+
+The programs `omnimodbus_fuzz_*` are fuzz targets. The normal test run gives each a fixed row of random inputs. For real fuzzing, build them with libFuzzer, which needs Clang on Linux, and start one:
+
+```sh
+cmake -S . -B build-fuzz -DCMAKE_C_COMPILER=clang -DOMNIMODBUS_LIBFUZZER=ON \
+      -DOMNIMODBUS_SANITIZERS=address,undefined
+cmake --build build-fuzz
+build-fuzz/tests/omnimodbus_fuzz_tcp_client -max_total_time=60
 ```
 
 The names of the tests start with `omnimodbus.`. `tests/zephyr` only builds the library with Zephyr, alone and together with Zephyr's own Modbus stack. Run it with twister, Zephyr's test runner.

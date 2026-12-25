@@ -111,7 +111,8 @@ struct omb_transport_ops {
 	/* TCP: always true. Serial line: the last stop bit has left and the line is released. */
 	bool (*sent)(void *context, size_t channel);
 
-	/* What wait() waits for on this channel: OMB_WANT_RECEIVE, OMB_WANT_SEND, both or 0. */
+	/* What wait() waits for on this channel: OMB_WANT_RECEIVE, OMB_WANT_SEND, both or 0. While
+	 * open() is pending, the transport itself knows what it waits for. */
 	void (*want)(void *context, size_t channel, unsigned int events);
 	void (*wait)(void *context, uint64_t until_us);
 	/* Never waits; bytes that are not sent yet are lost. */
@@ -176,7 +177,7 @@ if (result != OMB_OK) {
 omb_client_close(&client);
 ```
 
-The blocking calls take `enum omb_result (struct omb_client *, uint8_t unit, ...)`. `omb_client_open()` only starts to connect and never waits. The first request waits for the connection and reports a failure.
+The blocking calls take `enum omb_result (struct omb_client *, uint8_t unit, ...)`. `omb_client_open()` only starts to connect and never waits. The first request waits for the connection and reports a failure. The time to connect starts with this request, because nobody waited before.
 
 | Codes | Blocking calls, each with client, unit, address, quantity and data |
 |---|---|
@@ -202,9 +203,9 @@ struct omb_request {
 	const uint8_t *write_bits;          /* codes 5, 15 */
 	uint16_t *registers;                /* result of codes 3, 4, 23 */
 	uint8_t *bits;                      /* result of codes 1, 2 */
-	const uint8_t *raw;                 /* a whole request PDU; the fields above are not used */
+	const uint8_t *raw;                 /* a whole request PDU; of the fields above, only unit is used */
 	size_t raw_length;
-	uint8_t *reply;                     /* result of a raw request and of all other codes */
+	uint8_t *reply;                     /* result of a raw request and of all other codes; OMB_PDU_MAX bytes */
 	size_t reply_size;
 	size_t *reply_length;
 	bool set_transaction;               /* TCP: use this identifier, not the next one */
@@ -216,16 +217,18 @@ enum omb_result omb_client_step(struct omb_client *client);   /* OMB_PENDING, or
 uint64_t omb_client_deadline(const struct omb_client *client); /* when to step at the latest */
 ```
 
-Code 8 uses `address` for the sub-function, and `raw` when it carries free data. Code 43/14 uses `address` for the kind of access (1 to 4) and `quantity` for the first object. Both put the reply PDU into `reply`.
+Code 8 uses `address` for the sub-function, and `raw` when it carries free data. Code 43/14 uses `address` for the kind of access (1 to 4) and `quantity` for the first object. Both put the reply PDU into `reply`. Code 17 puts only its data there. A `reply` with less than `OMB_PDU_MAX` bytes is an argument error, because a reply that does not fit would show only after the request was carried out (*project-specific*).
 
 The arrays in the request belong to the client until the result is there. A second `start` before that returns `OMB_ERROR_BUSY`.
 
-For an own event loop, `omb_tcp_poll_entries()` and `omb_serial_poll_entries()` say what to wait for, and `omb_client_deadline()` or `omb_server_deadline()` until when. This is the same on Linux and Zephyr (API-4).
+For an own event loop, `omb_tcp_poll_entries()` and `omb_serial_poll_entries()` say what to wait for. They leave out a connection without a wanted event, because `poll()` reports its end all the same (*standard*, POSIX). `omb_client_deadline()` or `omb_server_deadline()` says until when. This is the same on Linux and Zephyr (API-4).
+
+In the settings, 0 means the default.
 
 | Setting | Default | Reason |
 |---|---|---|
 | Time to connect | 5 s | The TCP guide (4.2.2) warns of 75 s when this is left to the system |
-| Time for a reply, from the end of the request to the first byte | 1 s | Serial specification 2.4.1: from 1 s at 9600 baud |
+| Time for a reply, from the end of the request to the first byte. A TCP server has the same time to take the request | 1 s | Serial specification 2.4.1: from 1 s at 9600 baud |
 | Gap inside a TCP reply | off | API-3. On a serial line the transport's `piece_gap` is this limit |
 | Whole TCP reply, first to last byte | 5 s | Ends a reply that trickles in |
 | Wait after a broadcast | 100 ms | The same section: 100 to 200 ms |
@@ -300,7 +303,8 @@ struct omb_trace_event {
 	uint64_t time_us;
 	size_t channel;
 	bool sent;                 /* else received */
-	enum omb_result result;    /* OMB_OK, or why received bytes were dropped */
+	enum omb_result result;    /* OMB_OK, or why received bytes were dropped; OMB_ERROR_TIMEOUT for
+	                            * a whole TCP frame that belongs to no open request */
 	const uint8_t *data;       /* the whole frame, valid only during the call */
 	size_t length;
 };
@@ -319,7 +323,7 @@ One type for all calls, `enum omb_result`. It keeps today's rule: 0 is success, 
 | 5, 6, 8, 0x0A, 0x0B | `OMB_ACKNOWLEDGE`, `OMB_SERVER_DEVICE_BUSY`, `OMB_MEMORY_PARITY_ERROR`, `OMB_GATEWAY_PATH_UNAVAILABLE`, `OMB_GATEWAY_TARGET_FAILED` | Names for the other exceptions of the specification |
 | 0x100 to 0x106 | as today | Damaged or unexpected message |
 | 0x107 | `OMB_ERROR_TIMEOUT` | A time limit has passed |
-| 0x108 | `OMB_ERROR_CLOSED` | The peer closed the connection |
+| 0x108 | `OMB_ERROR_CLOSED` | The peer closed the connection, or there is none any more |
 | 0x109 | `OMB_ERROR_SYSTEM` | A system call failed; `system_error` in the transport holds the `errno` value |
 | 0x10A | `OMB_ERROR_ARGUMENT` | The call itself is wrong; nothing was sent |
 | 0x10B | `OMB_ERROR_BUSY` | A request is still open |
@@ -342,7 +346,9 @@ The library does not report errors through `errno`, because an exception from a 
 | Broken header | Closes the connection, because the start of the next message is unknown | *project-specific* |
 | Before it sends on a connection that was idle | Receives first. It drops late replies and notices a server that has closed in the meantime. With "connect again" on, it connects before it sends, and this is no retry | *project-specific* |
 
-With "connect again" on, a request opens the connection once. A request that was already sent is repeated only if the caller set retries.
+With "connect again" on, a request opens the connection once, also when it is repeated. A request that was already sent is repeated only if the caller set retries. The repetition has a new transaction identifier.
+
+If a host name has several addresses, one attempt to connect tries them in turn. An address that does not answer uses up the time of the attempt, so the next attempt starts with the next address (*project-specific*).
 
 **Server, for each connection:** receive one message, answer it, send the whole reply, and only then receive again. One step answers at most one request for each connection. Requests that arrive together wait in the system's buffer (TCP-3). A client that does not read its replies stops only itself.
 
@@ -589,5 +595,5 @@ Besides the [sources of the requirements](requirements.md#9-sources), read on 20
 - [libFuzzer](https://llvm.org/docs/LibFuzzer.html)
 - Zephyr 3.7.0, sockets and names: [setsockopt](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/subsys/net/lib/sockets/sockets.c) (it sets "no delay", although a comment in `socket.h` says that the option is ignored), [getaddrinfo](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/subsys/net/lib/sockets/getaddrinfo.c), [resolver](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/include/zephyr/net/dns_resolve.h), [network limits](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/subsys/net/ip/Kconfig)
 - Zephyr, waiting: [event descriptor](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/include/zephyr/zvfs/eventfd.h), [work queues](https://docs.zephyrproject.org/3.7.0/kernel/services/threads/workqueue.html), [timers](https://docs.zephyrproject.org/3.7.0/kernel/services/timing/timers.html), simulator UART of [3.7](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/drivers/serial/Kconfig.native_posix) and of the [main branch](https://github.com/zephyrproject-rtos/zephyr/blob/main/drivers/serial/Kconfig.native_pty)
-- POSIX: [accept](https://pubs.opengroup.org/onlinepubs/9799919799/functions/accept.html)
+- POSIX: [accept](https://pubs.opengroup.org/onlinepubs/9799919799/functions/accept.html), [connect](https://pubs.opengroup.org/onlinepubs/9799919799/functions/connect.html), [poll](https://pubs.opengroup.org/onlinepubs/9799919799/functions/poll.html), [send](https://pubs.opengroup.org/onlinepubs/9799919799/functions/send.html)
 - Not verified: whether Zephyr's resolver itself uses the heap (step 5 checks it with a build that has none); whether closing a Linux terminal waits for its output with every driver; that `termios2` and the query for an empty transmit buffer work with every Linux serial driver; that all UART drivers of the boards in question support the interrupt-driven API
