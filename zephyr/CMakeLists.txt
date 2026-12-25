@@ -3,7 +3,9 @@
 if(CONFIG_OMNIMODBUS)
   zephyr_library_named(omnimodbus)
   zephyr_library_sources(
+    ../src/convert.c
     ../src/pdu.c
+    ../src/result.c
     ../src/rtu_frame.c
     ../src/tcp_frame.c
   )

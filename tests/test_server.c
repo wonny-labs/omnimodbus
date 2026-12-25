@@ -14,6 +14,7 @@ static struct fake_server server;
 static struct guarded request_block;
 static struct guarded reply_block;
 static uint8_t *reply;
+static const struct omb_address peer = {4U, {192, 0, 2, 7}, 50123U, 0U};
 
 static void reset(void)
 {
@@ -30,9 +31,11 @@ static void fail_call(unsigned int call, uint8_t code)
 static size_t handle_with(const struct omb_server_callbacks *callbacks, const uint8_t *request,
 			  size_t length)
 {
+	const struct omb_access access = {.context = &server, .unit = 17U, .peer = &peer};
+
 	reply = guarded_space(&reply_block, OMB_PDU_MAX);
 	memset(reply, 0xEE, OMB_PDU_MAX);
-	return omb_server_reply(callbacks, &server,
+	return omb_server_reply(callbacks, &access,
 				guarded_copy(&request_block, request, length), length, reply,
 				OMB_PDU_MAX);
 }
@@ -568,13 +571,13 @@ static void each_callback_of_codes_22_and_23_can_refuse(void)
 }
 
 /* A table that ends at address 9, as a callback of an application checks it. */
-static uint8_t read_ten_registers(void *context, enum omb_table table, uint16_t address,
-				  uint16_t quantity, uint16_t *registers)
+static uint8_t read_ten_registers(const struct omb_access *access, enum omb_table table,
+				  uint16_t address, uint16_t quantity, uint16_t *registers)
 {
 	if ((uint32_t)address + quantity > 10U) {
 		return OMB_ILLEGAL_DATA_ADDRESS;
 	}
-	return fake_read_registers(context, table, address, quantity, registers);
+	return fake_read_registers(access, table, address, quantity, registers);
 }
 
 /* APS 6.17, figure 27: exception 2 comes before the write. */
@@ -609,10 +612,10 @@ struct refused_write {
 	uint16_t quantity;
 };
 
-static uint8_t refuse_registers(void *context, uint16_t address, uint16_t quantity,
-				const uint16_t *registers)
+static uint8_t refuse_registers(const struct omb_access *access, uint16_t address,
+				uint16_t quantity, const uint16_t *registers)
 {
-	struct refused_write *write = context;
+	struct refused_write *write = access->context;
 
 	(void)address;
 	(void)registers;
@@ -627,11 +630,12 @@ static void a_refused_block_write_is_one_call(void)
 	const struct omb_server_callbacks callbacks = {.write_registers = refuse_registers};
 	const uint8_t expected[] = {0x90, 0x01};
 	struct refused_write write = {0};
+	const struct omb_access access = {.context = &write};
 	uint8_t request[300];
 	size_t length = make_request(request, 16U, 0U, OMB_WRITE_REGISTERS_MAX);
 
 	reply = guarded_space(&reply_block, OMB_PDU_MAX);
-	CHECK_INT(omb_server_reply(&callbacks, &write, request, length, reply, OMB_PDU_MAX),
+	CHECK_INT(omb_server_reply(&callbacks, &access, request, length, reply, OMB_PDU_MAX),
 		  sizeof(expected));
 	CHECK_BYTES(reply, expected, sizeof(expected));
 	CHECK_INT(write.calls, 1);
@@ -639,10 +643,10 @@ static void a_refused_block_write_is_one_call(void)
 }
 
 /* Callbacks that report success and forget to fill the buffer. */
-static uint8_t forget_bits(void *context, enum omb_table table, uint16_t address,
+static uint8_t forget_bits(const struct omb_access *access, enum omb_table table, uint16_t address,
 			   uint16_t quantity, uint8_t *bits)
 {
-	(void)context;
+	(void)access;
 	(void)table;
 	(void)address;
 	(void)quantity;
@@ -650,10 +654,10 @@ static uint8_t forget_bits(void *context, enum omb_table table, uint16_t address
 	return 0U;
 }
 
-static uint8_t forget_registers(void *context, enum omb_table table, uint16_t address,
-				uint16_t quantity, uint16_t *registers)
+static uint8_t forget_registers(const struct omb_access *access, enum omb_table table,
+				uint16_t address, uint16_t quantity, uint16_t *registers)
 {
-	(void)context;
+	(void)access;
 	(void)table;
 	(void)address;
 	(void)quantity;
@@ -661,9 +665,9 @@ static uint8_t forget_registers(void *context, enum omb_table table, uint16_t ad
 	return 0U;
 }
 
-static size_t forget_server_id(void *context, uint8_t *data, size_t size)
+static size_t forget_server_id(const struct omb_access *access, uint8_t *data, size_t size)
 {
-	(void)context;
+	(void)access;
 	(void)data;
 	return size;
 }
@@ -700,13 +704,176 @@ static void a_buffer_that_a_callback_leaves_is_zero(void)
 	CHECK_INT(server.registers[0][0], 0);
 }
 
+static void every_callback_sees_the_unit_and_the_peer(void)
+{
+	static const struct {
+		size_t length;
+		uint8_t data[12];
+	} requests[] = {
+		{5, {0x01, 0, 0, 0, 1}},
+		{5, {0x02, 0, 0, 0, 1}},
+		{5, {0x03, 0, 0, 0, 1}},
+		{5, {0x04, 0, 0, 0, 1}},
+		{5, {0x05, 0, 0, 0xFF, 0}},
+		{5, {0x06, 0, 0, 0, 1}},
+		{7, {0x0F, 0, 0, 0, 1, 1, 1}},
+		{8, {0x10, 0, 0, 0, 1, 2, 0, 1}},
+		{1, {0x11}},
+		{7, {0x16, 0, 0, 0, 0, 0, 1}},
+		{12, {0x17, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, 1}},
+	};
+
+	for (size_t i = 0U; i < sizeof(requests) / sizeof(requests[0]); i++) {
+		reset();
+		(void)handle(requests[i].data, requests[i].length);
+		CHECK_INT(server.unit, 17);
+		CHECK(server.peer == &peer);
+	}
+}
+
+/* What other_function does and what it received. */
+struct own_function {
+	unsigned int calls;
+	uint8_t unit;
+	uint8_t request[OMB_PDU_MAX];
+	size_t request_length;
+	size_t reply_size;
+	/* Written into the reply, up to its size, and returned. */
+	uint8_t reply[OMB_PDU_MAX];
+	size_t reply_length;
+};
+
+static size_t serve_own_function(const struct omb_access *access, const uint8_t *request,
+				 size_t request_length, uint8_t *data, size_t size)
+{
+	struct own_function *own = access->context;
+
+	own->calls++;
+	own->unit = access->unit;
+	memcpy(own->request, request, request_length);
+	own->request_length = request_length;
+	own->reply_size = size;
+	memcpy(data, own->reply, own->reply_length < size ? own->reply_length : size);
+	return own->reply_length;
+}
+
+static size_t handle_own(struct own_function *own, const uint8_t *request, size_t length)
+{
+	const struct omb_server_callbacks callbacks = {.other_function = serve_own_function};
+	const struct omb_access access = {.context = own, .unit = 9U};
+
+	reply = guarded_space(&reply_block, OMB_PDU_MAX);
+	memset(reply, 0xEE, OMB_PDU_MAX);
+	return omb_server_reply(&callbacks, &access, guarded_copy(&request_block, request, length),
+				length, reply, OMB_PDU_MAX);
+}
+
+static void the_application_serves_other_function_codes(void)
+{
+	const uint8_t request[] = {0x41, 0x12, 0x34, 0x56};
+	struct own_function own = {.reply = {0x41, 0x77, 0x88}, .reply_length = 3U};
+
+	CHECK_INT(handle_own(&own, request, sizeof(request)), 3);
+	CHECK_BYTES(reply, own.reply, 3U);
+	CHECK_INT(own.calls, 1);
+	CHECK_INT(own.unit, 9);
+	CHECK_INT(own.request_length, sizeof(request));
+	CHECK_BYTES(own.request, request, sizeof(request));
+	CHECK_INT(own.reply_size, OMB_PDU_MAX);
+
+	own.reply_length = OMB_PDU_MAX;
+	CHECK_INT(handle_own(&own, request, 1U), OMB_PDU_MAX);
+	CHECK_BYTES(reply, own.reply, OMB_PDU_MAX);
+}
+
+/* 0 and the codes from 0x80 are no function codes of a request (APS 4.1), and a code that the
+ * library knows stays with its own callback. */
+static void only_other_valid_function_codes_reach_the_application(void)
+{
+	for (unsigned int code = 0U; code <= 0xFFU; code++) {
+		const uint8_t request[] = {(uint8_t)code, 0x00, 0x00, 0x00, 0x01};
+		bool known = (code >= 1U && code <= 6U) || (code >= 15U && code <= 17U) ||
+			     code == 22U || code == 23U;
+		bool other = !known && code >= 1U && code <= 0x7FU;
+		struct own_function own = {.reply = {(uint8_t)code}, .reply_length = 1U};
+
+		CHECK_INT(handle_own(&own, request, sizeof(request)), other ? 1 : 2);
+		CHECK_INT(own.calls, other ? 1 : 0);
+		CHECK_INT(reply[0], other ? code : (code | 0x80U));
+		if (!other) {
+			CHECK_INT(reply[1], 1);
+		}
+	}
+}
+
+static void the_application_refuses_other_function_codes(void)
+{
+	const uint8_t request[] = {0x41};
+	struct own_function own = {0};
+
+	CHECK_INT(handle_own(&own, request, 1U), 2);
+	CHECK_INT(reply[0], 0xC1);
+	CHECK_INT(reply[1], 1);
+	for (size_t code = 0U; code < CALLBACK_CODES; code++) {
+		own.reply[0] = 0xC1;
+		own.reply[1] = callback_codes[code].returned;
+		own.reply_length = 2U;
+		CHECK_INT(handle_own(&own, request, 1U), 2);
+		CHECK_INT(reply[0], 0xC1);
+		/* 0 is no exception code, so a reply with it is a fault of the server. */
+		CHECK_INT(reply[1],
+			  callback_codes[code].returned == 0U ? 4 : callback_codes[code].sent);
+	}
+}
+
+static void a_wrong_reply_of_the_application_gives_exception_4(void)
+{
+	static const struct {
+		size_t length;
+		uint8_t data[3];
+	} replies[] = {
+		{OMB_PDU_MAX + 1U, {0x41}}, {SIZE_MAX, {0x41}}, {3U, {0x42, 1, 2}},
+		{1U, {0xC1}},               {3U, {0xC1, 2, 0}}, {2U, {0xC2, 2}},
+	};
+	const uint8_t request[] = {0x41};
+
+	for (size_t i = 0U; i < sizeof(replies) / sizeof(replies[0]); i++) {
+		struct own_function own = {.reply_length = replies[i].length};
+
+		memcpy(own.reply, replies[i].data, sizeof(replies[i].data));
+		CHECK_INT(handle_own(&own, request, 1U), 2);
+		CHECK_INT(reply[0], 0xC1);
+		CHECK_INT(reply[1], 4);
+	}
+}
+
+static size_t forget_own_function(const struct omb_access *access, const uint8_t *request,
+				  size_t request_length, uint8_t *data, size_t size)
+{
+	(void)access;
+	(void)request_length;
+	data[0] = request[0];
+	return size;
+}
+
+static void a_reply_that_the_application_leaves_is_zero(void)
+{
+	static const uint8_t zeros[OMB_PDU_MAX];
+	const struct omb_server_callbacks callbacks = {.other_function = forget_own_function};
+	const uint8_t request[] = {0x41};
+
+	CHECK_INT(handle_with(&callbacks, request, 1U), OMB_PDU_MAX);
+	CHECK_BYTES(&reply[1], zeros, OMB_PDU_MAX - 1U);
+}
+
 static void a_small_reply_buffer_stops_the_request(void)
 {
 	const uint8_t request[] = {0x06, 0x00, 0x29, 0x9B, 0x02};
+	const struct omb_access access = {.context = &server};
 	uint8_t small[OMB_PDU_MAX - 1U];
 
 	reset();
-	CHECK_INT(omb_server_reply(&fake_callbacks, &server, request, sizeof(request), small,
+	CHECK_INT(omb_server_reply(&fake_callbacks, &access, request, sizeof(request), small,
 				   sizeof(small)),
 		  0);
 	CHECK_INT(server.writes, 0);
@@ -737,6 +904,12 @@ int main(void)
 	RUN(unused_bits_of_the_client_do_not_reach_the_table);
 	RUN(a_refused_block_write_is_one_call);
 	RUN(a_buffer_that_a_callback_leaves_is_zero);
+	RUN(every_callback_sees_the_unit_and_the_peer);
+	RUN(the_application_serves_other_function_codes);
+	RUN(only_other_valid_function_codes_reach_the_application);
+	RUN(the_application_refuses_other_function_codes);
+	RUN(a_wrong_reply_of_the_application_gives_exception_4);
+	RUN(a_reply_that_the_application_leaves_is_zero);
 	RUN(a_small_reply_buffer_stops_the_request);
 	return check_result();
 }

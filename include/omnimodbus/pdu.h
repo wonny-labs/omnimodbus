@@ -47,17 +47,23 @@ enum omb_function {
 	OMB_READ_WRITE_REGISTERS = 0x17,
 };
 
-/* What a check of received bytes found. Applications may store these values, so they are fixed.
+/* The result of a call. Applications may store these values, so they are fixed.
  *
- * An exception code of a server is a result as it is, from 1 to 0x0B, also those without a name
- * here. It is one byte on the line, so the errors that this library finds start above one byte and
- * never equal an exception code. Do not store a result in 8 bits. */
+ * An exception code of a server is a result as it is, from 1 to 0x0B, also 7 and 9, which have no
+ * name here because APS 7 does not define them. It is one byte on the line, so the errors that this
+ * library finds start above one byte and never equal an exception code. Do not store a result in
+ * 8 bits. */
 enum omb_result {
 	OMB_OK = 0x00,
 	OMB_ILLEGAL_FUNCTION = 0x01,
 	OMB_ILLEGAL_DATA_ADDRESS = 0x02,
 	OMB_ILLEGAL_DATA_VALUE = 0x03,
 	OMB_SERVER_DEVICE_FAILURE = 0x04,
+	OMB_ACKNOWLEDGE = 0x05,
+	OMB_SERVER_DEVICE_BUSY = 0x06,
+	OMB_MEMORY_PARITY_ERROR = 0x08,
+	OMB_GATEWAY_PATH_UNAVAILABLE = 0x0A,
+	OMB_GATEWAY_TARGET_FAILED = 0x0B,
 	/* The length or contents do not fit the request, or are too short for a frame. */
 	OMB_ERROR_MALFORMED = 0x100,
 	/* The reply has the function code of another request. */
@@ -70,9 +76,31 @@ enum omb_result {
 	OMB_ERROR_FRAME_TOO_LONG = 0x104,
 	/* Serial line: the CRC does not match. */
 	OMB_ERROR_CHECKSUM = 0x105,
-	/* Serial line: the frame is not from the unit of the request. */
+	/* Serial line: the frame is not from the unit of the request, or not for this unit. */
 	OMB_ERROR_UNIT_MISMATCH = 0x106,
+	/* A time limit has passed. */
+	OMB_ERROR_TIMEOUT = 0x107,
+	/* The peer closed the connection. */
+	OMB_ERROR_CLOSED = 0x108,
+	/* A system call failed. */
+	OMB_ERROR_SYSTEM = 0x109,
+	/* The call itself is wrong, and nothing was sent. */
+	OMB_ERROR_ARGUMENT = 0x10A,
+	/* A request is still open. */
+	OMB_ERROR_BUSY = 0x10B,
+	/* The driver cannot do this. */
+	OMB_ERROR_NOT_SUPPORTED = 0x10C,
+	/* The host name was not found. */
+	OMB_ERROR_HOST = 0x10D,
+	/* Serial line: parity, framing, overrun or a wrong echo. */
+	OMB_ERROR_LINE = 0x10E,
+	/* Not finished yet, and not an error. */
+	OMB_PENDING = 0x200,
 };
+
+/* A short English text for a result, for a log or a message. Never NULL: a value that is no result
+ * gives "unknown result". The words may change in a later release; compare results, not texts. */
+const char *omb_result_text(enum omb_result result);
 
 /* The functions omb_request_*() build a request PDU and return its length, or 0 when the
  * function code does not fit the call, the quantity or address range is not valid, or the PDU does
@@ -90,10 +118,27 @@ size_t omb_request_write_coils(uint8_t *pdu, size_t size, uint8_t function, uint
 size_t omb_request_write_registers(uint8_t *pdu, size_t size, uint8_t function, uint16_t address,
 				   uint16_t quantity, const uint16_t *registers);
 
-/* Checks a reply PDU against the request PDU that was sent, one that omb_request_*() built. For
- * a successful read, *data points to the values inside the reply, exactly as many as the request
- * asks for; otherwise it is NULL. Copy coils with omb_copy_bits(), because a device may set the
- * unused bits. An exception reply returns its exception code. */
+/* Code 17. */
+size_t omb_request_report_server_id(uint8_t *pdu, size_t size);
+
+/* Code 22. The server keeps the bits of the register that are set in and_mask and takes the others
+ * from or_mask: (register AND and_mask) OR (or_mask AND NOT and_mask). */
+size_t omb_request_mask_write_register(uint8_t *pdu, size_t size, uint16_t address,
+				       uint16_t and_mask, uint16_t or_mask);
+
+/* Code 23. The server writes first and then reads. The write takes 1 to
+ * OMB_READ_WRITE_REGISTERS_MAX registers, the read 1 to OMB_READ_REGISTERS_MAX. */
+size_t omb_request_write_read_registers(uint8_t *pdu, size_t size, uint16_t write_address,
+					uint16_t write_quantity, const uint16_t *registers,
+					uint16_t read_address, uint16_t read_quantity);
+
+/* Checks a reply PDU against the request PDU that was sent, one that omb_request_*() built.
+ *
+ * For a successful read (codes 1 to 4, 17 and 23), *data points to the values inside the reply;
+ * otherwise it is NULL. They are exactly as many as the request asks for. For code 17, they are the
+ * reply_length - 2 bytes, at least 1, of the server ID, the run indicator and any additional data;
+ * how they divide depends on the device (APS 6.13). Copy coils with omb_copy_bits(), because a
+ * device may set the unused bits. An exception reply returns its exception code. */
 enum omb_result omb_reply_check(const uint8_t *request, size_t request_length,
 				const uint8_t *reply, size_t reply_length,
 				const uint8_t **data);
@@ -111,14 +156,31 @@ enum omb_table {
 	OMB_INPUT_REGISTERS,
 };
 
-/* The data of a server. Each call has a quantity of at least 1, stays inside the quantities above
+/* The address of a TCP client. */
+struct omb_address {
+	uint8_t family;    /* 4 or 6 */
+	uint8_t bytes[16]; /* network byte order; 4 are used for IPv4 */
+	uint16_t port;
+	uint32_t scope; /* interface of an IPv6 link-local address, else 0 */
+};
+
+/* Who asks for data, for the callbacks of a server. Members may be added at the end in a later
+ * release, so initialise it with zeros and by member name. */
+struct omb_access {
+	void *context; /* of the application */
+	uint8_t unit;  /* from the frame of the request; 0 is a broadcast on a serial line */
+	const struct omb_address *peer; /* NULL on a serial line */
+};
+
+/* The data of a server. Each callback gets the omb_access that the caller gave to
+ * omb_server_reply(). Each call has a quantity of at least 1, stays inside the quantities above
  * and inside the addresses 0 to 65535. A caller whose table has fewer addresses refuses the others
  * itself.
  *
  * A callback may be NULL. The client then gets exception 1 (illegal function) for every function
  * code that needs it: read_bits for codes 1 and 2, read_registers for 3 and 4, write_coils for 5
- * and 15, write_registers for 6 and 16, report_server_id for 17, and both read_registers and
- * write_registers for 22 and 23.
+ * and 15, write_registers for 6 and 16, report_server_id for 17, both read_registers and
+ * write_registers for 22 and 23, and other_function for every code that is not in this list.
  *
  * The read and write callbacks return a Modbus exception code:
  *   0            the access is done; a read has filled the whole buffer
@@ -137,17 +199,25 @@ enum omb_table {
  *
  * The unused bits of the last byte are zero in write_coils and are ignored in read_bits. */
 struct omb_server_callbacks {
-	uint8_t (*read_bits)(void *context, enum omb_table table, uint16_t address,
-			     uint16_t quantity, uint8_t *bits);
-	uint8_t (*read_registers)(void *context, enum omb_table table, uint16_t address,
-				  uint16_t quantity, uint16_t *registers);
-	uint8_t (*write_coils)(void *context, uint16_t address, uint16_t quantity,
+	uint8_t (*read_bits)(const struct omb_access *access, enum omb_table table,
+			     uint16_t address, uint16_t quantity, uint8_t *bits);
+	uint8_t (*read_registers)(const struct omb_access *access, enum omb_table table,
+				  uint16_t address, uint16_t quantity, uint16_t *registers);
+	uint8_t (*write_coils)(const struct omb_access *access, uint16_t address, uint16_t quantity,
 			       const uint8_t *bits);
-	uint8_t (*write_registers)(void *context, uint16_t address, uint16_t quantity,
-				   const uint16_t *registers);
+	uint8_t (*write_registers)(const struct omb_access *access, uint16_t address,
+				   uint16_t quantity, const uint16_t *registers);
 	/* Writes the server ID, the run indicator (0x00 or 0xFF) and any additional data (APS 6.13)
 	 * and returns their length, 1 to size; any other length gives exception 4. */
-	size_t (*report_server_id)(void *context, uint8_t *data, size_t size);
+	size_t (*report_server_id)(const struct omb_access *access, uint8_t *data, size_t size);
+	/* Serves the function codes from 1 to 0x7F that are not in the list above. It gets the
+	 * whole request PDU, checks its length itself, writes the whole reply PDU, which starts
+	 * with the function code, and returns its length, or 0 for exception 1. To refuse with
+	 * another exception, it writes the function code with OMB_EXCEPTION_FLAG and an exception
+	 * code from 1 to 0x0B, and returns 2. The client gets exception 4 for any other exception
+	 * code, and for a reply that is longer than reply_size or has another function code. */
+	size_t (*other_function)(const struct omb_access *access, const uint8_t *request,
+				 size_t request_length, uint8_t *reply, size_t reply_size);
 };
 
 /* Carries out one request PDU and returns the length of the reply PDU, which may be an exception
@@ -156,7 +226,8 @@ struct omb_server_callbacks {
  *
  * Codes 22 and 23 read and write in several callbacks: a caller whose tables have other users holds
  * its lock during the whole call, which never waits. */
-size_t omb_server_reply(const struct omb_server_callbacks *callbacks, void *context,
+size_t omb_server_reply(const struct omb_server_callbacks *callbacks,
+			const struct omb_access *access,
 			const uint8_t *request, size_t request_length, uint8_t *reply,
 			size_t reply_size);
 

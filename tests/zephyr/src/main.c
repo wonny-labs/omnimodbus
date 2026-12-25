@@ -8,6 +8,7 @@
 #include <zephyr/modbus/modbus.h>
 #endif
 
+#include <omnimodbus/convert.h>
 #include <omnimodbus/pdu.h>
 #include <omnimodbus/rtu_frame.h>
 #include <omnimodbus/tcp_frame.h>
@@ -19,7 +20,9 @@ int main(void)
 					 OMB_READ_HOLDING_REGISTERS, 0U, 1U);
 
 	length = omb_tcp_frame_finish(frame, sizeof(frame), 1U, 1U, length);
-	length += omb_rtu_frame_finish(frame, sizeof(frame), 1U, 1U);
+	length += omb_rtu_frame_finish(frame, sizeof(frame), 1U, OMB_RTU_UNIT_MAX, 1U);
+	length += omb_result_text(OMB_OK)[0] != 0 ? 1U : 0U;
+	length += omb_get_bit(frame, 0U) ? 1U : 0U;
 #ifdef CONFIG_MODBUS
 	/* The name of no interface, so this only links the stack. */
 	length += modbus_iface_get_by_name("none") < 0 ? 0U : 1U;

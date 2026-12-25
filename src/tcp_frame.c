@@ -53,10 +53,30 @@ static bool collect(struct omb_tcp_decoder *decoder, size_t target, const uint8_
 	return count == missing;
 }
 
+/* The bytes of a frame after its length field, or 0 when the header is broken. The buffer must hold
+ * the header up to the length field. */
+static size_t bytes_after_length_field(const struct omb_tcp_decoder *decoder,
+				       enum omb_result *result)
+{
+	size_t length_field = get_u16(&decoder->buffer[4]);
+
+	if (get_u16(&decoder->buffer[2]) != 0U) {
+		*result = OMB_ERROR_PROTOCOL_ID;
+		return 0U;
+	}
+	if (length_field <= UNIT_LENGTH || length_field > UNIT_LENGTH + OMB_PDU_MAX) {
+		*result = OMB_ERROR_LENGTH_FIELD;
+		return 0U;
+	}
+	*result = OMB_OK;
+	return length_field;
+}
+
 enum omb_result omb_tcp_decode(struct omb_tcp_decoder *decoder, const uint8_t **data,
 			       size_t *length, struct omb_tcp_frame *frame)
 {
 	const uint8_t *buffer = decoder->buffer;
+	enum omb_result result;
 	size_t length_field;
 
 	*frame = (struct omb_tcp_frame){0};
@@ -68,12 +88,9 @@ enum omb_result omb_tcp_decode(struct omb_tcp_decoder *decoder, const uint8_t **
 		return OMB_OK;
 	}
 	/* A broken header stays in the buffer, so each later call ends here again. */
-	if (get_u16(&buffer[2]) != 0U) {
-		return OMB_ERROR_PROTOCOL_ID;
-	}
-	length_field = get_u16(&buffer[4]);
-	if (length_field <= UNIT_LENGTH || length_field > UNIT_LENGTH + OMB_PDU_MAX) {
-		return OMB_ERROR_LENGTH_FIELD;
+	length_field = bytes_after_length_field(decoder, &result);
+	if (result != OMB_OK) {
+		return result;
 	}
 	if (!collect(decoder, LENGTH_FIELD_END + length_field, data, length)) {
 		return OMB_OK;
@@ -84,6 +101,21 @@ enum omb_result omb_tcp_decode(struct omb_tcp_decoder *decoder, const uint8_t **
 	frame->pdu = &buffer[OMB_TCP_HEADER_LENGTH];
 	frame->pdu_length = length_field - UNIT_LENGTH;
 	return OMB_OK;
+}
+
+size_t omb_tcp_decoder_missing(const struct omb_tcp_decoder *decoder)
+{
+	enum omb_result result;
+	size_t rest;
+
+	if (decoder->returned) {
+		return LENGTH_FIELD_END;
+	}
+	if (decoder->length < LENGTH_FIELD_END) {
+		return LENGTH_FIELD_END - decoder->length;
+	}
+	rest = bytes_after_length_field(decoder, &result);
+	return result == OMB_OK ? LENGTH_FIELD_END + rest - decoder->length : 0U;
 }
 
 bool omb_tcp_reply_matches(const struct omb_tcp_frame *reply, uint16_t transaction)

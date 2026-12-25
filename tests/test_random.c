@@ -194,6 +194,7 @@ static size_t random_request(uint8_t *request)
 static void the_server_answers_random_requests_by_the_rules(void)
 {
 	static const uint8_t id[] = {0x01, 0xFF};
+	const struct omb_access access = {.context = &server, .unit = 1U};
 	uint8_t request[OMB_PDU_MAX] = {0};
 	unsigned long results[5] = {0};
 
@@ -204,7 +205,7 @@ static void the_server_answers_random_requests_by_the_rules(void)
 		const uint8_t *copy = guarded_copy(&request_block, request, length);
 		uint8_t *reply = guarded_space(&reply_block, OMB_PDU_MAX);
 		unsigned int calls = server.reads + server.writes;
-		size_t reply_length = omb_server_reply(&fake_callbacks, &server, copy, length,
+		size_t reply_length = omb_server_reply(&fake_callbacks, &access, copy, length,
 						       reply, OMB_PDU_MAX);
 		const uint8_t *data;
 		unsigned int exception;
@@ -221,13 +222,11 @@ static void the_server_answers_random_requests_by_the_rules(void)
 			CHECK_INT(reply[0], request[0] | 0x80);
 			CHECK_INT(reply[1], exception);
 			CHECK_INT(server.reads + server.writes, calls);
-		} else if (request[0] <= 16U) {
+		} else {
 			/* The client must accept every reply of the server. */
+			CHECK(reply_length <= OMB_PDU_MAX);
 			CHECK_INT(omb_reply_check(copy, length, reply, reply_length, &data),
 				  OMB_OK);
-		} else {
-			CHECK_INT(reply[0], request[0]);
-			CHECK(reply_length <= OMB_PDU_MAX);
 		}
 		print_failed_input(i, "request", request, length);
 		print_failed_input(i, "reply", reply,
@@ -241,7 +240,7 @@ static void the_server_answers_random_requests_by_the_rules(void)
 
 static size_t random_client_request(uint8_t *request)
 {
-	static const uint8_t functions[] = {1, 2, 3, 4, 5, 6, 15, 16};
+	static const uint8_t functions[] = {1, 2, 3, 4, 5, 6, 15, 16, 17, 22, 23};
 	static uint16_t values[OMB_WRITE_REGISTERS_MAX];
 	uint8_t function = functions[random_below(sizeof(functions))];
 	unsigned int max = max_quantity(function);
@@ -252,6 +251,18 @@ static size_t random_client_request(uint8_t *request)
 		return omb_request_read(request, OMB_PDU_MAX, function, address, quantity);
 	}
 	values[0] = (uint16_t)random_below(65536U);
+	if (function == 17U) {
+		return omb_request_report_server_id(request, OMB_PDU_MAX);
+	}
+	if (function == 22U) {
+		return omb_request_mask_write_register(request, OMB_PDU_MAX, address, values[0],
+						       (uint16_t)random_below(65536U));
+	}
+	if (function == 23U) {
+		return omb_request_write_read_registers(
+			request, OMB_PDU_MAX, (uint16_t)random_below(65536U - 121U),
+			(uint16_t)(1U + random_below(121U)), values, address, quantity);
+	}
 	if (function == 5U || function == 15U) {
 		return omb_request_write_coils(request, OMB_PDU_MAX, function, address,
 					       quantity, (const uint8_t *)values);
@@ -260,12 +271,18 @@ static size_t random_client_request(uint8_t *request)
 					   values);
 }
 
+/* Whether the good reply to a request starts with a byte count. */
+static bool replies_with_values(uint8_t function)
+{
+	return function <= 4U || function == 17U || function == 23U;
+}
+
 /* The result for a reply, from the reply that the request asks for. */
 static unsigned int expected_result(const uint8_t *request, const uint8_t *reply, size_t length)
 {
 	uint8_t function = request[0];
-	unsigned int quantity = field(&request[3]);
-	size_t bytes = function <= 2U ? (quantity + 7U) / 8U : 2U * quantity;
+	size_t echoed = function == 22U ? 7U : 5U;
+	size_t bytes;
 
 	if (length == 0U) {
 		return OMB_ERROR_MALFORMED;
@@ -277,13 +294,22 @@ static unsigned int expected_result(const uint8_t *request, const uint8_t *reply
 	if (reply[0] != function) {
 		return OMB_ERROR_FUNCTION_MISMATCH;
 	}
-	if (function <= 4U) {
+	if (function == 17U) {
+		return length >= 3U && length == 2U + reply[1] ? OMB_OK : OMB_ERROR_MALFORMED;
+	}
+	if (replies_with_values(function)) {
+		bytes = function <= 2U ? (field(&request[3]) + 7U) / 8U : 2U * field(&request[3]);
 		return length == bytes + 2U && reply[1] == bytes ? OMB_OK : OMB_ERROR_MALFORMED;
 	}
-	return length == 5U && field(&reply[1]) == field(&request[1]) &&
-			       field(&reply[3]) == field(&request[3])
-		       ? OMB_OK
-		       : OMB_ERROR_MALFORMED;
+	if (length != echoed) {
+		return OMB_ERROR_MALFORMED;
+	}
+	for (size_t i = 0U; i < echoed; i++) {
+		if (reply[i] != request[i]) {
+			return OMB_ERROR_MALFORMED;
+		}
+	}
+	return OMB_OK;
 }
 
 static size_t random_reply(uint8_t *reply, const uint8_t *request)
@@ -298,15 +324,19 @@ static size_t random_reply(uint8_t *reply, const uint8_t *request)
 		reply[0] = request[0] | 0x80U;
 		reply[1] = (uint8_t)random_below(14U);
 		length = 2U;
-	} else if (request[0] <= 4U) {
+	} else if (request[0] == 17U) {
+		reply[0] = request[0];
+		reply[1] = (uint8_t)random_below(252U);
+		length = 2U + (size_t)reply[1];
+	} else if (replies_with_values(request[0])) {
 		unsigned int quantity = field(&request[3]);
 
 		reply[0] = request[0];
 		reply[1] = (uint8_t)(request[0] <= 2U ? (quantity + 7U) / 8U : 2U * quantity);
 		length = 2U + (size_t)reply[1];
 	} else {
-		memcpy(reply, request, 5U);
-		length = 5U;
+		length = request[0] == 22U ? 7U : 5U;
+		memcpy(reply, request, length);
 	}
 	if (one_in(4U)) {
 		reply[random_below(5U)] ^= (uint8_t)(1U << random_below(8U));
@@ -334,7 +364,8 @@ static void random_replies_are_checked_by_the_rules(void)
 
 		CHECK(request_length > 0U);
 		CHECK_INT(result, expected_result(request, reply, length));
-		CHECK(data == (result == OMB_OK && request[0] <= 4U ? &copy[2] : NULL));
+		CHECK(data ==
+		      (result == OMB_OK && replies_with_values(request[0]) ? &copy[2] : NULL));
 		accepted += result == OMB_OK ? 1U : 0U;
 		print_failed_input(i, "request", request, request_length);
 		print_failed_input(i, "reply", reply, length);
@@ -418,7 +449,12 @@ static void random_streams_give_the_frames_they_hold(void)
 					start += 7U + frame.pdu_length;
 					frames++;
 				} else {
+					size_t held = received - start;
+
 					CHECK_INT(part, 0);
+					CHECK_INT(omb_tcp_decoder_missing(&decoder),
+						  held < 6U ? 6U - held
+							    : 6U + field(&header[4]) - held);
 				}
 			}
 		}

@@ -236,6 +236,94 @@ static void a_broken_second_header_keeps_the_first_frame(void)
 	CHECK(frame.pdu == NULL);
 }
 
+/* Gives the decoder bytes that must not complete a frame. */
+static void decode_part(struct omb_tcp_decoder *decoder, const uint8_t *part, size_t length)
+{
+	struct omb_tcp_frame frame;
+
+	CHECK_INT(omb_tcp_decode(decoder, &part, &length, &frame), OMB_OK);
+	CHECK(frame.pdu == NULL);
+}
+
+static void the_decoder_tells_how_many_bytes_are_missing(void)
+{
+	struct omb_tcp_decoder decoder = {0};
+	struct received received = {0};
+
+	/* Up to the length field, then the unit and the PDU. */
+	CHECK_INT(omb_tcp_decoder_missing(&decoder), 6);
+	decode_part(&decoder, two_frames, 1U);
+	CHECK_INT(omb_tcp_decoder_missing(&decoder), 5);
+	decode_part(&decoder, &two_frames[1], 4U);
+	CHECK_INT(omb_tcp_decoder_missing(&decoder), 1);
+	decode_part(&decoder, &two_frames[5], 1U);
+	CHECK_INT(omb_tcp_decoder_missing(&decoder), 6);
+	decode_part(&decoder, &two_frames[6], 5U);
+	CHECK_INT(omb_tcp_decoder_missing(&decoder), 1);
+	receive(&decoder, &received, &two_frames[11], 1U);
+	CHECK_INT(received.frames, 1);
+	/* The next frame, although the buffer still holds this one. */
+	CHECK_INT(omb_tcp_decoder_missing(&decoder), 6);
+	decode_part(&decoder, &two_frames[12], 6U);
+	CHECK_INT(omb_tcp_decoder_missing(&decoder), 2);
+}
+
+static void missing_bytes_never_reach_into_the_next_frame(void)
+{
+	struct omb_tcp_decoder decoder = {0};
+	struct received received = {0};
+	size_t position = 0U;
+	unsigned int calls = 0U;
+
+	while (position < sizeof(two_frames) && calls < 10U) {
+		size_t count = omb_tcp_decoder_missing(&decoder);
+
+		calls++;
+		CHECK(count >= 1U && count <= sizeof(two_frames) - position);
+		if (count == 0U || count > sizeof(two_frames) - position) {
+			return;
+		}
+		receive(&decoder, &received, &two_frames[position], count);
+		position += count;
+		/* Each frame ends with the bytes that were asked for. */
+		CHECK_INT(received.frames, calls / 2U);
+	}
+	CHECK_INT(received.frames, 2);
+	CHECK_INT(calls, 4);
+}
+
+static void the_longest_frame_misses_254_bytes_after_its_length(void)
+{
+	const uint8_t header[] = {0x3A, 0x7C, 0x00, 0x00, 0x00, 0xFE};
+	struct omb_tcp_decoder decoder = {0};
+
+	decode_part(&decoder, header, sizeof(header));
+	CHECK_INT(omb_tcp_decoder_missing(&decoder), 254);
+}
+
+static void nothing_is_missing_after_a_broken_header(void)
+{
+	static const uint8_t headers[][6] = {
+		{0x3A, 0x7C, 0x00, 0x01, 0x00, 0x06},
+		{0x3A, 0x7C, 0x00, 0x00, 0x00, 0x01},
+		{0x3A, 0x7C, 0x00, 0x00, 0x00, 0xFF},
+		{0x3A, 0x7C, 0x00, 0x00, 0xFF, 0xFF},
+	};
+
+	for (size_t i = 0U; i < sizeof(headers) / sizeof(headers[0]); i++) {
+		struct omb_tcp_decoder decoder = {0};
+		struct omb_tcp_frame frame;
+		const uint8_t *data = headers[i];
+		size_t length = 5U;
+
+		CHECK_INT(omb_tcp_decode(&decoder, &data, &length, &frame), OMB_OK);
+		CHECK_INT(omb_tcp_decoder_missing(&decoder), 1);
+		length = 1U;
+		CHECK(omb_tcp_decode(&decoder, &data, &length, &frame) != OMB_OK);
+		CHECK_INT(omb_tcp_decoder_missing(&decoder), 0);
+	}
+}
+
 static void a_reply_must_have_the_transaction_of_the_request(void)
 {
 	struct omb_tcp_frame reply = reply_of(0x3A7C, 7U);
@@ -295,6 +383,10 @@ int main(void)
 	RUN(another_protocol_breaks_the_stream);
 	RUN(a_broken_header_is_found_without_waiting_for_more);
 	RUN(a_broken_second_header_keeps_the_first_frame);
+	RUN(the_decoder_tells_how_many_bytes_are_missing);
+	RUN(missing_bytes_never_reach_into_the_next_frame);
+	RUN(the_longest_frame_misses_254_bytes_after_its_length);
+	RUN(nothing_is_missing_after_a_broken_header);
 	RUN(a_reply_must_have_the_transaction_of_the_request);
 	RUN(a_reply_may_have_any_unit);
 	RUN(a_frame_without_a_pdu_matches_no_request);

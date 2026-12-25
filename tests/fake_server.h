@@ -22,7 +22,19 @@ struct fake_server {
 	uint8_t failing_code;
 	const uint8_t *server_id;
 	size_t server_id_length;
+	/* What the last callback saw of the request. */
+	uint8_t unit;
+	const struct omb_address *peer;
 };
+
+static struct fake_server *fake_server_of(const struct omb_access *access)
+{
+	struct fake_server *server = access->context;
+
+	server->unit = access->unit;
+	server->peer = access->peer;
+	return server;
+}
 
 static uint8_t fake_call_code(struct fake_server *server, unsigned int *count, uint16_t address,
 			      uint16_t quantity, uint16_t max)
@@ -33,10 +45,10 @@ static uint8_t fake_call_code(struct fake_server *server, unsigned int *count, u
 	return server->reads + server->writes == server->failing_call ? server->failing_code : 0U;
 }
 
-static uint8_t fake_read_bits(void *context, enum omb_table table, uint16_t address,
-			      uint16_t quantity, uint8_t *bits)
+static uint8_t fake_read_bits(const struct omb_access *access, enum omb_table table,
+			      uint16_t address, uint16_t quantity, uint8_t *bits)
 {
-	struct fake_server *server = context;
+	struct fake_server *server = fake_server_of(access);
 
 	CHECK(table == OMB_COILS || table == OMB_DISCRETE_INPUTS);
 	/* Sets the unused bits too, which the module must clear. */
@@ -49,10 +61,10 @@ static uint8_t fake_read_bits(void *context, enum omb_table table, uint16_t addr
 	return fake_call_code(server, &server->reads, address, quantity, OMB_READ_BITS_MAX);
 }
 
-static uint8_t fake_read_registers(void *context, enum omb_table table, uint16_t address,
-				   uint16_t quantity, uint16_t *registers)
+static uint8_t fake_read_registers(const struct omb_access *access, enum omb_table table,
+				   uint16_t address, uint16_t quantity, uint16_t *registers)
 {
-	struct fake_server *server = context;
+	struct fake_server *server = fake_server_of(access);
 
 	CHECK(table == OMB_HOLDING_REGISTERS || table == OMB_INPUT_REGISTERS);
 	memcpy(registers, &server->registers[table - OMB_HOLDING_REGISTERS][address],
@@ -60,10 +72,10 @@ static uint8_t fake_read_registers(void *context, enum omb_table table, uint16_t
 	return fake_call_code(server, &server->reads, address, quantity, OMB_READ_REGISTERS_MAX);
 }
 
-static uint8_t fake_write_coils(void *context, uint16_t address, uint16_t quantity,
-				const uint8_t *bits)
+static uint8_t fake_write_coils(const struct omb_access *access, uint16_t address,
+				uint16_t quantity, const uint8_t *bits)
 {
-	struct fake_server *server = context;
+	struct fake_server *server = fake_server_of(access);
 	uint8_t code =
 		fake_call_code(server, &server->writes, address, quantity, OMB_WRITE_BITS_MAX);
 
@@ -77,10 +89,10 @@ static uint8_t fake_write_coils(void *context, uint16_t address, uint16_t quanti
 	return 0U;
 }
 
-static uint8_t fake_write_registers(void *context, uint16_t address, uint16_t quantity,
-				    const uint16_t *registers)
+static uint8_t fake_write_registers(const struct omb_access *access, uint16_t address,
+				    uint16_t quantity, const uint16_t *registers)
 {
-	struct fake_server *server = context;
+	struct fake_server *server = fake_server_of(access);
 	uint8_t code = fake_call_code(server, &server->writes, address, quantity,
 				      OMB_WRITE_REGISTERS_MAX);
 
@@ -91,9 +103,9 @@ static uint8_t fake_write_registers(void *context, uint16_t address, uint16_t qu
 	return 0U;
 }
 
-static size_t fake_report_server_id(void *context, uint8_t *data, size_t size)
+static size_t fake_report_server_id(const struct omb_access *access, uint8_t *data, size_t size)
 {
-	struct fake_server *server = context;
+	struct fake_server *server = fake_server_of(access);
 
 	CHECK_INT(size, OMB_PDU_MAX - 2U);
 	if (server->server_id_length > 0U && server->server_id_length <= size) {

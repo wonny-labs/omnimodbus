@@ -14,7 +14,9 @@ option(OMNIMODBUS_BUILD_TESTS "Build the tests of the Modbus library" ${omnimodb
 set(OMNIMODBUS_SANITIZERS "" CACHE STRING "Sanitizers for library and tests, as for -fsanitize=")
 
 add_library(omnimodbus STATIC
+  src/convert.c
   src/pdu.c
+  src/result.c
   src/rtu_frame.c
   src/tcp_frame.c
 )

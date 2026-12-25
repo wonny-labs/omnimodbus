@@ -13,8 +13,9 @@ endif()
 # A value cut to fewer bits is how a length check goes wrong, so it must not happen silently.
 target_compile_options(omnimodbus PRIVATE -Wconversion -Wshadow)
 
-foreach(name IN ITEMS client server tcp_frame rtu_frame random rtu_random)
-  add_executable(test_${name} test_${name}.c)
-  target_link_libraries(test_${name} PRIVATE omnimodbus)
-  add_test(NAME ${name} COMMAND test_${name})
+# Target names are global in CMake, so these must not clash with the targets of a parent project.
+foreach(name IN ITEMS client convert result server tcp_frame rtu_frame random rtu_random)
+  add_executable(omnimodbus_test_${name} test_${name}.c)
+  target_link_libraries(omnimodbus_test_${name} PRIVATE omnimodbus)
+  add_test(NAME omnimodbus.${name} COMMAND omnimodbus_test_${name})
 endforeach()

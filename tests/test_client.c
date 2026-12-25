@@ -40,9 +40,26 @@ static const struct exchange examples[] = {
 	/* APS 6.12 */
 	{{10, {0x10, 0x00, 0x29, 0x00, 0x02, 0x04, 0x00, 0xC3, 0x80, 0x01}},
 	 {5, {0x10, 0x00, 0x29, 0x00, 0x02}}},
+	/* APS 6.13 */
+	{{1, {0x11}}, {6, {0x11, 0x04, 0x2B, 0xFF, 0x07, 0xE3}}},
+	/* APS 6.16 */
+	{{7, {0x16, 0x00, 0x33, 0x00, 0xCC, 0x00, 0x71}},
+	 {7, {0x16, 0x00, 0x33, 0x00, 0xCC, 0x00, 0x71}}},
+	/* APS 6.17, reads two registers from register 81 and writes three from register 99 */
+	{{16, {0x17, 0x00, 0x50, 0x00, 0x02, 0x00, 0x62, 0x00, 0x03, 0x06, 0x8A, 0x01, 0x8A, 0x02,
+	       0x8A, 0x03}},
+	 {6, {0x17, 0x04, 0x81, 0x23, 0x04, 0x56}}},
 };
 
 #define EXAMPLES (sizeof(examples) / sizeof(examples[0]))
+
+/* The replies with a byte count and values; the others repeat a part of the request. */
+static bool is_read(const struct exchange *example)
+{
+	uint8_t function = example->request.data[0];
+
+	return function <= 4U || function == 17U || function == 23U;
+}
 
 static struct guarded request_block;
 static struct guarded reply_block;
@@ -72,30 +89,13 @@ static void check_request(const uint8_t *pdu, size_t length, const struct bytes 
 	CHECK_BYTES(pdu, expected->data, expected->length);
 }
 
-static void the_result_codes_keep_their_values(void)
-{
-	/* Literals, because applications compare with these numbers. */
-	CHECK_INT(OMB_OK, 0x00);
-	CHECK_INT(OMB_ILLEGAL_FUNCTION, 0x01);
-	CHECK_INT(OMB_ILLEGAL_DATA_ADDRESS, 0x02);
-	CHECK_INT(OMB_ILLEGAL_DATA_VALUE, 0x03);
-	CHECK_INT(OMB_SERVER_DEVICE_FAILURE, 0x04);
-	/* Above one byte, so that no exception code equals them. */
-	CHECK_INT(OMB_ERROR_MALFORMED, 0x100);
-	CHECK_INT(OMB_ERROR_FUNCTION_MISMATCH, 0x101);
-	CHECK_INT(OMB_ERROR_PROTOCOL_ID, 0x102);
-	CHECK_INT(OMB_ERROR_LENGTH_FIELD, 0x103);
-	CHECK_INT(OMB_ERROR_FRAME_TOO_LONG, 0x104);
-	CHECK_INT(OMB_ERROR_CHECKSUM, 0x105);
-	CHECK_INT(OMB_ERROR_UNIT_MISMATCH, 0x106);
-}
-
 static void requests_have_the_formats_of_the_specification(void)
 {
 	const uint8_t coil_on[] = {0x01};
 	const uint8_t coils[] = {0xE6, 0x05};
 	const uint16_t one_register[] = {0x9B02};
 	const uint16_t two_registers[] = {0x00C3, 0x8001};
+	const uint16_t three_registers[] = {0x8A01, 0x8A02, 0x8A03};
 	uint8_t pdu[OMB_PDU_MAX] = {0};
 
 	check_request(pdu, omb_request_read(pdu, sizeof(pdu), 1, 0x25, 0x15),
@@ -113,6 +113,13 @@ static void requests_have_the_formats_of_the_specification(void)
 	check_request(pdu,
 		      omb_request_write_registers(pdu, sizeof(pdu), 16, 0x29, 2, two_registers),
 		      &examples[7].request);
+	check_request(pdu, omb_request_report_server_id(pdu, sizeof(pdu)), &examples[8].request);
+	check_request(pdu, omb_request_mask_write_register(pdu, sizeof(pdu), 0x33, 0xCC, 0x71),
+		      &examples[9].request);
+	check_request(pdu,
+		      omb_request_write_read_registers(pdu, sizeof(pdu), 0x62, 3, three_registers,
+						       0x50, 2),
+		      &examples[10].request);
 }
 
 static void single_coil_off_is_zero(void)
@@ -181,6 +188,38 @@ static void each_quantity_limit_is_kept(void)
 	CHECK_INT(request_length(1, 0, 0xFFFF), 0);
 }
 
+/* The length of a code 23 request, with values from a block that ends after them. */
+static size_t write_read_length(uint16_t write_address, uint16_t write_quantity,
+				uint16_t read_address, uint16_t read_quantity)
+{
+	uint8_t pdu[OMB_PDU_MAX];
+	void *values = guarded_space(&values_block, write_quantity * sizeof(uint16_t));
+
+	memset(values, 0xFF, write_quantity * sizeof(uint16_t));
+	return omb_request_write_read_registers(pdu, sizeof(pdu), write_address, write_quantity,
+						values, read_address, read_quantity);
+}
+
+static void each_quantity_limit_of_write_read_is_kept(void)
+{
+	CHECK_INT(write_read_length(0, 1, 0, 1), 12);
+	CHECK_INT(write_read_length(0, 121, 0, 125), 252);
+	CHECK_INT(write_read_length(0, 0, 0, 1), 0);
+	CHECK_INT(write_read_length(0, 122, 0, 1), 0);
+	CHECK_INT(write_read_length(0, 1, 0, 0), 0);
+	CHECK_INT(write_read_length(0, 1, 0, 126), 0);
+}
+
+static void a_write_read_stays_inside_65536_addresses(void)
+{
+	CHECK_INT(write_read_length(0xFFFF, 1, 0xFFFF, 1), 12);
+	CHECK_INT(write_read_length(0xFFFF, 2, 0, 1), 0);
+	CHECK_INT(write_read_length(0, 1, 0xFFFF, 2), 0);
+	CHECK_INT(write_read_length(0xFFFF - 120, 121, 0xFFFF - 124, 125), 252);
+	CHECK_INT(write_read_length(0xFFFF - 119, 121, 0, 1), 0);
+	CHECK_INT(write_read_length(0, 1, 0xFFFF - 123, 125), 0);
+}
+
 static void a_request_stays_inside_65536_addresses(void)
 {
 	static const uint8_t functions[] = {1, 2, 3, 4, 15, 16};
@@ -218,7 +257,7 @@ static void a_request_needs_a_buffer_of_its_length(void)
 	const uint8_t coils[] = {0xE6, 0x05};
 	const uint16_t registers[] = {0x00C3, 0x8001};
 
-	for (size_t size = 0U; size <= 12U; size++) {
+	for (size_t size = 0U; size <= 16U; size++) {
 		uint8_t *pdu = guarded_space(&request_block, size);
 
 		CHECK_INT(omb_request_read(pdu, size, 3, 0, 1), size >= 5U ? 5 : 0);
@@ -230,6 +269,10 @@ static void a_request_needs_a_buffer_of_its_length(void)
 			  size >= 5U ? 5 : 0);
 		CHECK_INT(omb_request_write_registers(pdu, size, 16, 0, 2, registers),
 			  size >= 10U ? 10 : 0);
+		CHECK_INT(omb_request_report_server_id(pdu, size), size >= 1U ? 1 : 0);
+		CHECK_INT(omb_request_mask_write_register(pdu, size, 0, 0, 0), size >= 7U ? 7 : 0);
+		CHECK_INT(omb_request_write_read_registers(pdu, size, 0, 2, registers, 0, 1),
+			  size >= 14U ? 14 : 0);
 	}
 }
 
@@ -241,7 +284,7 @@ static void replies_in_the_formats_of_the_specification_are_accepted(void)
 
 		CHECK_INT(check(&examples[i].request, reply->data, reply->length, &data),
 			  OMB_OK);
-		if (examples[i].request.data[0] <= 4U) {
+		if (is_read(&examples[i])) {
 			CHECK(data != NULL &&
 			      memcmp(data, &reply->data[2], reply->length - 2U) == 0);
 		} else {
@@ -254,6 +297,8 @@ static void the_largest_replies_are_accepted(void)
 {
 	const struct bytes coils = {5, {0x01, 0x00, 0x00, 0x07, 0xD0}};
 	const struct bytes registers = {5, {0x03, 0x00, 0x00, 0x00, 0x7D}};
+	const struct bytes server_id = {1, {0x11}};
+	const struct bytes write_read = {12, {0x17, 0, 0, 0, 0x7D, 0, 0, 0, 1, 2, 0, 1}};
 	uint8_t reply[OMB_PDU_MAX] = {0x01, 250};
 	const uint8_t *data;
 
@@ -262,6 +307,26 @@ static void the_largest_replies_are_accepted(void)
 	reply[0] = 0x03;
 	CHECK_INT(check(&registers, reply, 252U, &data), OMB_OK);
 	CHECK(data != NULL);
+	reply[0] = 0x17;
+	CHECK_INT(check(&write_read, reply, 252U, &data), OMB_OK);
+	CHECK(data != NULL);
+	reply[0] = 0x11;
+	reply[1] = 251;
+	CHECK_INT(check(&server_id, reply, OMB_PDU_MAX, &data), OMB_OK);
+	CHECK(data != NULL);
+}
+
+/* The device chooses the length, so only the byte count tells whether the reply is whole. */
+static void a_server_id_has_at_least_one_byte(void)
+{
+	const struct bytes request = {1, {0x11}};
+	const uint8_t nothing[] = {0x11, 0x00};
+	const uint8_t one_byte[] = {0x11, 0x01, 0xFF};
+	const uint8_t *data;
+
+	CHECK_INT(refused(&request, nothing, 2U), OMB_ERROR_MALFORMED);
+	CHECK_INT(check(&request, one_byte, 3U, &data), OMB_OK);
+	CHECK(data != NULL && data[0] == 0xFF);
 }
 
 static void a_reply_of_any_other_length_is_refused(void)
@@ -282,9 +347,9 @@ static void a_reply_with_one_wrong_field_is_refused(void)
 {
 	for (size_t i = 0U; i < EXAMPLES; i++) {
 		const struct bytes *reply = &examples[i].reply;
-		/* Function and byte count of a read; function, address and quantity or value of a
-		 * write. */
-		size_t fields = examples[i].request.data[0] <= 4U ? 2U : 5U;
+		/* Function and byte count of a read; the whole reply to a write, which repeats
+		 * bytes of the request. */
+		size_t fields = is_read(&examples[i]) ? 2U : reply->length;
 
 		for (size_t field = 0U; field < fields; field++) {
 			for (unsigned int bit = 0U; bit < 8U; bit++) {
@@ -348,13 +413,22 @@ static void an_exception_reply_must_match_too(void)
 
 static void a_reply_to_no_client_request_is_refused(void)
 {
-	const struct bytes short_request = {4, {0x03, 0x02, 0x10, 0x00}};
 	const struct bytes empty_request = {0, {0}};
-	const struct bytes mask_write = {7, {0x16, 0x00, 0x33, 0x00, 0xCC, 0x00, 0x71}};
+	const struct bytes other_function = {5, {0x07, 0x00, 0x00, 0x00, 0x01}};
 
-	CHECK_INT(refused(&short_request, examples[2].reply.data, 8U), OMB_ERROR_MALFORMED);
+	/* A request that ends before the fields that the check needs. */
+	for (size_t i = 0U; i < EXAMPLES; i++) {
+		const struct bytes *reply = &examples[i].reply;
+		struct bytes request = examples[i].request;
+		size_t needed = request.data[0] == 17U ? 1U : request.data[0] == 22U ? 7U : 5U;
+
+		for (request.length = 1U; request.length < needed; request.length++) {
+			CHECK_INT(refused(&request, reply->data, reply->length),
+				  OMB_ERROR_MALFORMED);
+		}
+	}
 	CHECK_INT(refused(&empty_request, examples[2].reply.data, 8U), OMB_ERROR_MALFORMED);
-	CHECK_INT(refused(&mask_write, mask_write.data, 7U), OMB_ERROR_MALFORMED);
+	CHECK_INT(refused(&other_function, other_function.data, 5U), OMB_ERROR_MALFORMED);
 }
 
 static void copied_bits_end_at_the_quantity(void)
@@ -405,16 +479,18 @@ static void registers_are_high_byte_first(void)
 
 int main(void)
 {
-	RUN(the_result_codes_keep_their_values);
 	RUN(requests_have_the_formats_of_the_specification);
 	RUN(single_coil_off_is_zero);
 	RUN(unused_bits_of_a_request_are_zero);
 	RUN(each_quantity_limit_is_kept);
+	RUN(each_quantity_limit_of_write_read_is_kept);
+	RUN(a_write_read_stays_inside_65536_addresses);
 	RUN(a_request_stays_inside_65536_addresses);
 	RUN(a_function_code_of_another_call_is_refused);
 	RUN(a_request_needs_a_buffer_of_its_length);
 	RUN(replies_in_the_formats_of_the_specification_are_accepted);
 	RUN(the_largest_replies_are_accepted);
+	RUN(a_server_id_has_at_least_one_byte);
 	RUN(a_reply_of_any_other_length_is_refused);
 	RUN(a_reply_with_one_wrong_field_is_refused);
 	RUN(a_reply_for_another_quantity_is_refused);

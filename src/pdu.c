@@ -19,6 +19,7 @@
 
 /* Function code and two 16-bit fields: a read request, a single write, and the reply to a write. */
 #define SHORT_PDU_LENGTH         5U
+#define MASK_WRITE_LENGTH        7U
 /* Up to and including the byte count, before the values. */
 #define WRITE_HEADER_LENGTH      6U
 #define READ_WRITE_HEADER_LENGTH 10U
@@ -161,6 +162,71 @@ size_t omb_request_write_registers(uint8_t *pdu, size_t size, uint8_t function, 
 	return WRITE_HEADER_LENGTH + bytes;
 }
 
+size_t omb_request_report_server_id(uint8_t *pdu, size_t size)
+{
+	if (size < 1U) {
+		return 0U;
+	}
+	pdu[0] = OMB_REPORT_SERVER_ID;
+	return 1U;
+}
+
+size_t omb_request_mask_write_register(uint8_t *pdu, size_t size, uint16_t address,
+				       uint16_t and_mask, uint16_t or_mask)
+{
+	if (size < MASK_WRITE_LENGTH) {
+		return 0U;
+	}
+	(void)put_short_pdu(pdu, OMB_MASK_WRITE_REGISTER, address, and_mask);
+	put_u16(&pdu[5], or_mask);
+	return MASK_WRITE_LENGTH;
+}
+
+size_t omb_request_write_read_registers(uint8_t *pdu, size_t size, uint16_t write_address,
+					uint16_t write_quantity, const uint16_t *registers,
+					uint16_t read_address, uint16_t read_quantity)
+{
+	size_t bytes = 2U * (size_t)write_quantity;
+
+	if (!quantity_is_valid(write_quantity, OMB_READ_WRITE_REGISTERS_MAX) ||
+	    !quantity_is_valid(read_quantity, OMB_READ_REGISTERS_MAX) ||
+	    !range_is_valid(write_address, write_quantity) ||
+	    !range_is_valid(read_address, read_quantity) ||
+	    size < READ_WRITE_HEADER_LENGTH + bytes) {
+		return 0U;
+	}
+	/* The read comes first in the message, although the server writes first. */
+	(void)put_short_pdu(pdu, OMB_READ_WRITE_REGISTERS, read_address, read_quantity);
+	put_u16(&pdu[5], write_address);
+	put_u16(&pdu[7], write_quantity);
+	pdu[9] = (uint8_t)bytes;
+	put_registers(&pdu[READ_WRITE_HEADER_LENGTH], registers, write_quantity);
+	return READ_WRITE_HEADER_LENGTH + bytes;
+}
+
+/* The bytes of a request that omb_reply_check() reads. */
+static size_t request_length_needed(uint8_t function)
+{
+	switch (function) {
+	case OMB_REPORT_SERVER_ID:
+		return 1U;
+	case OMB_MASK_WRITE_REGISTER:
+		return MASK_WRITE_LENGTH;
+	default:
+		return SHORT_PDU_LENGTH;
+	}
+}
+
+/* The reply to a write repeats the first bytes of the request (APS 6.5, 6.6, 6.11, 6.12, 6.16). */
+static enum omb_result check_echo(const uint8_t *request, const uint8_t *reply,
+				  size_t reply_length, size_t length)
+{
+	if (reply_length != length || memcmp(reply, request, length) != 0) {
+		return OMB_ERROR_MALFORMED;
+	}
+	return OMB_OK;
+}
+
 enum omb_result omb_reply_check(const uint8_t *request, size_t request_length,
 				const uint8_t *reply, size_t reply_length,
 				const uint8_t **data)
@@ -168,7 +234,8 @@ enum omb_result omb_reply_check(const uint8_t *request, size_t request_length,
 	size_t bytes;
 
 	*data = NULL;
-	if (request_length < SHORT_PDU_LENGTH || reply_length == 0U) {
+	if (request_length == 0U || request_length < request_length_needed(request[0]) ||
+	    reply_length == 0U) {
 		return OMB_ERROR_MALFORMED;
 	}
 	if (reply[0] == (request[0] | OMB_EXCEPTION_FLAG)) {
@@ -190,18 +257,23 @@ enum omb_result omb_reply_check(const uint8_t *request, size_t request_length,
 		break;
 	case OMB_READ_HOLDING_REGISTERS:
 	case OMB_READ_INPUT_REGISTERS:
+	case OMB_READ_WRITE_REGISTERS:
 		bytes = 2U * (size_t)get_u16(&request[3]);
+		break;
+	case OMB_REPORT_SERVER_ID:
+		/* The device chooses the length, but it sends at least its run indicator. */
+		if (reply_length <= READ_REPLY_HEADER_LENGTH) {
+			return OMB_ERROR_MALFORMED;
+		}
+		bytes = reply_length - READ_REPLY_HEADER_LENGTH;
 		break;
 	case OMB_WRITE_SINGLE_COIL:
 	case OMB_WRITE_SINGLE_REGISTER:
 	case OMB_WRITE_MULTIPLE_COILS:
 	case OMB_WRITE_MULTIPLE_REGISTERS:
-		/* Echoes the address and the value or quantity (APS 6.5, 6.6, 6.11, 6.12). */
-		if (reply_length != SHORT_PDU_LENGTH ||
-		    memcmp(reply, request, SHORT_PDU_LENGTH) != 0) {
-			return OMB_ERROR_MALFORMED;
-		}
-		return OMB_OK;
+		return check_echo(request, reply, reply_length, SHORT_PDU_LENGTH);
+	case OMB_MASK_WRITE_REGISTER:
+		return check_echo(request, reply, reply_length, MASK_WRITE_LENGTH);
 	default:
 		return OMB_ERROR_MALFORMED;
 	}
@@ -219,7 +291,7 @@ enum omb_result omb_reply_check(const uint8_t *request, size_t request_length,
  * fills it, so that a callback that leaves a part of it never sends old memory to the client. */
 struct exchange {
 	const struct omb_server_callbacks *callbacks;
-	void *context;
+	const struct omb_access *access;
 	const uint8_t *request;
 	size_t request_length;
 	uint8_t *reply;
@@ -255,7 +327,7 @@ static enum omb_result serve_read_bits(struct exchange *exchange, enum omb_table
 	bytes = OMB_BITS_TO_BYTES(quantity);
 	memset(bits, 0, bytes);
 	result = callback_result(
-		exchange->callbacks->read_bits(exchange->context, table, address, quantity, bits));
+		exchange->callbacks->read_bits(exchange->access, table, address, quantity, bits));
 	if (result != OMB_OK) {
 		return result;
 	}
@@ -271,7 +343,7 @@ static enum omb_result reply_with_registers(struct exchange *exchange, enum omb_
 {
 	uint16_t registers[OMB_READ_REGISTERS_MAX] = {0};
 	enum omb_result result = callback_result(exchange->callbacks->read_registers(
-		exchange->context, table, address, quantity, registers));
+		exchange->access, table, address, quantity, registers));
 
 	if (result != OMB_OK) {
 		return result;
@@ -289,7 +361,7 @@ static enum omb_result write_registers(const struct exchange *exchange, uint16_t
 	uint16_t registers[OMB_WRITE_REGISTERS_MAX];
 
 	omb_get_registers(registers, data, quantity);
-	return callback_result(exchange->callbacks->write_registers(exchange->context, address,
+	return callback_result(exchange->callbacks->write_registers(exchange->access, address,
 								    quantity, registers));
 }
 
@@ -336,7 +408,7 @@ static enum omb_result serve_write_single_coil(struct exchange *exchange)
 		return OMB_ILLEGAL_DATA_VALUE;
 	}
 	bit = value == COIL_ON ? 1U : 0U;
-	result = callback_result(exchange->callbacks->write_coils(exchange->context,
+	result = callback_result(exchange->callbacks->write_coils(exchange->access,
 								  get_u16(&request[1]), 1U, &bit));
 	if (result != OMB_OK) {
 		return result;
@@ -383,7 +455,7 @@ static enum omb_result serve_write_coils(struct exchange *exchange)
 	}
 	omb_copy_bits(bits, &request[WRITE_HEADER_LENGTH], quantity);
 	result = callback_result(
-		exchange->callbacks->write_coils(exchange->context, address, quantity, bits));
+		exchange->callbacks->write_coils(exchange->access, address, quantity, bits));
 	if (result != OMB_OK) {
 		return result;
 	}
@@ -428,7 +500,7 @@ static enum omb_result serve_report_server_id(struct exchange *exchange)
 		return OMB_ILLEGAL_DATA_VALUE;
 	}
 	memset(data, 0, size);
-	length = exchange->callbacks->report_server_id(exchange->context, data, size);
+	length = exchange->callbacks->report_server_id(exchange->access, data, size);
 	if (length == 0U || length > size) {
 		return OMB_SERVER_DEVICE_FAILURE;
 	}
@@ -447,20 +519,20 @@ static enum omb_result serve_mask_write_register(struct exchange *exchange)
 	uint16_t or_mask;
 	uint16_t value = 0U;
 
-	if (exchange->request_length != 7U) {
+	if (exchange->request_length != MASK_WRITE_LENGTH) {
 		return OMB_ILLEGAL_DATA_VALUE;
 	}
 	address = get_u16(&request[1]);
 	and_mask = get_u16(&request[3]);
 	or_mask = get_u16(&request[5]);
 	result = callback_result(callbacks->read_registers(
-		exchange->context, OMB_HOLDING_REGISTERS, address, 1U, &value));
+		exchange->access, OMB_HOLDING_REGISTERS, address, 1U, &value));
 	if (result != OMB_OK) {
 		return result;
 	}
 	value = (uint16_t)((value & and_mask) | (or_mask & (uint16_t)~and_mask));
 	result =
-		callback_result(callbacks->write_registers(exchange->context, address, 1U, &value));
+		callback_result(callbacks->write_registers(exchange->access, address, 1U, &value));
 	if (result != OMB_OK) {
 		return result;
 	}
@@ -511,6 +583,30 @@ static enum omb_result serve_read_write_registers(struct exchange *exchange)
 				    read_quantity);
 }
 
+/* The callback writes the whole reply, also the function code, and may write an exception reply. */
+static enum omb_result serve_other_function(struct exchange *exchange)
+{
+	uint8_t function = exchange->request[0];
+	uint8_t *reply = exchange->reply;
+	size_t length;
+
+	memset(reply, 0, OMB_PDU_MAX);
+	length = exchange->callbacks->other_function(exchange->access, exchange->request,
+						     exchange->request_length, reply, OMB_PDU_MAX);
+	if (length == 0U) {
+		return OMB_ILLEGAL_FUNCTION;
+	}
+	if (length == EXCEPTION_REPLY_LENGTH && reply[0] == (function | OMB_EXCEPTION_FLAG) &&
+	    reply[1] != 0U) {
+		return callback_result(reply[1]);
+	}
+	if (length > OMB_PDU_MAX || reply[0] != function) {
+		return OMB_SERVER_DEVICE_FAILURE;
+	}
+	exchange->reply_length = length;
+	return OMB_OK;
+}
+
 /* Whether the caller set every callback that the function code needs. */
 static bool has_callbacks(const struct omb_server_callbacks *callbacks, uint8_t function)
 {
@@ -533,7 +629,9 @@ static bool has_callbacks(const struct omb_server_callbacks *callbacks, uint8_t 
 	case OMB_READ_WRITE_REGISTERS:
 		return callbacks->read_registers != NULL && callbacks->write_registers != NULL;
 	default:
-		return false;
+		/* APS 4.1: 0 is not valid, and the codes with the flag are those of exceptions. */
+		return function != 0U && (function & OMB_EXCEPTION_FLAG) == 0U &&
+		       callbacks->other_function != NULL;
 	}
 }
 
@@ -566,17 +664,18 @@ static enum omb_result serve(struct exchange *exchange)
 	case OMB_READ_WRITE_REGISTERS:
 		return serve_read_write_registers(exchange);
 	default:
-		return OMB_ILLEGAL_FUNCTION;
+		return serve_other_function(exchange);
 	}
 }
 
-size_t omb_server_reply(const struct omb_server_callbacks *callbacks, void *context,
+size_t omb_server_reply(const struct omb_server_callbacks *callbacks,
+			const struct omb_access *access,
 			const uint8_t *request, size_t request_length, uint8_t *reply,
 			size_t reply_size)
 {
 	struct exchange exchange = {
 		.callbacks = callbacks,
-		.context = context,
+		.access = access,
 		.request = request,
 		.request_length = request_length,
 		.reply = reply,

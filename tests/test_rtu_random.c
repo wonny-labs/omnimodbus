@@ -155,11 +155,13 @@ static void finish_then_check_gives_the_pdu_back(void)
 			size_t pdu_length;
 
 			memcpy(&frame[1], sent, length);
-			CHECK_INT(omb_rtu_frame_finish(frame, size - 1U, (uint8_t)unit, length),
+			CHECK_INT(omb_rtu_frame_finish(frame, size - 1U, (uint8_t)unit, UNIT_MAX,
+						       length),
 				  0);
 			frame = guarded_space(&frame_block, size);
 			memcpy(&frame[1], sent, length);
-			CHECK_INT(omb_rtu_frame_finish(frame, size, (uint8_t)unit, length),
+			CHECK_INT(omb_rtu_frame_finish(frame, size, (uint8_t)unit, UNIT_MAX,
+						       length),
 				  size);
 			CHECK_INT(omb_rtu_reply_check(frame, size, (uint8_t)unit, &pdu,
 						      &pdu_length),
@@ -171,10 +173,137 @@ static void finish_then_check_gives_the_pdu_back(void)
 	}
 }
 
+/* Messages of the public function codes (APS 6) with a fixed length. */
+static const struct {
+	uint8_t function;
+	uint8_t length;
+} fixed_messages[] = {
+	{0x01, 5}, {0x02, 5}, {0x03, 5}, {0x04, 5}, {0x05, 5}, {0x06, 5}, {0x07, 1}, {0x07, 2},
+	{0x08, 5}, {0x0B, 1}, {0x0B, 5}, {0x0C, 1}, {0x0F, 5}, {0x10, 5}, {0x11, 1}, {0x16, 7},
+	{0x18, 3}, {0x2B, 4}, {0x81, 2}, {0x97, 2}, {0xFF, 2},
+};
+
+/* Messages with a byte count, and its offset. */
+static const struct {
+	uint8_t function;
+	uint8_t count_offset;
+} counted_messages[] = {
+	{0x01, 1}, {0x02, 1}, {0x03, 1}, {0x04, 1}, {0x0C, 1}, {0x0F, 5}, {0x10, 5},
+	{0x11, 1}, {0x14, 1}, {0x15, 1}, {0x17, 1}, {0x17, 9}, {0x18, 2},
+};
+
+/* Builds a message from its parts, so that its length is known without reading it. */
+static size_t random_public_pdu(uint8_t *pdu)
+{
+	uint32_t kind = random_below(8U);
+	size_t length;
+
+	random_bytes(pdu, PDU_MAX);
+	if (kind < 3U) {
+		uint32_t i = random_below(sizeof(fixed_messages) / sizeof(fixed_messages[0]));
+
+		pdu[0] = fixed_messages[i].function;
+		if (pdu[0] == 0x2BU) {
+			pdu[1] = 0x0EU;
+		}
+		return fixed_messages[i].length;
+	}
+	if (kind < 7U) {
+		uint32_t i = random_below(sizeof(counted_messages) / sizeof(counted_messages[0]));
+		uint32_t offset = counted_messages[i].count_offset;
+		uint32_t count = random_below(PDU_MAX - offset);
+
+		pdu[0] = counted_messages[i].function;
+		if (pdu[0] == 0x18U) {
+			pdu[1] = 0U;
+		}
+		pdu[offset] = (uint8_t)count;
+		return offset + 1U + count;
+	}
+	pdu[0] = 0x2BU;
+	pdu[1] = 0x0EU;
+	pdu[6] = 0U;
+	length = 7U;
+	while (length + 2U <= PDU_MAX && random_below(8U) != 0U) {
+		uint32_t left = (uint32_t)(PDU_MAX - length - 2U);
+		uint32_t value = random_below(left < 60U ? left + 1U : 60U);
+
+		pdu[length + 1U] = (uint8_t)value;
+		pdu[6]++;
+		length += 2U + value;
+	}
+	return length;
+}
+
+static bool crc_is_good(const uint8_t *frame, size_t length)
+{
+	uint8_t crc[2];
+
+	second_crc(frame, length - 2U, crc);
+	return frame[length - 2U] == crc[0] && frame[length - 1U] == crc[1];
+}
+
+/* A part of the bytes on a line, as they arrive: a frame, maybe damaged, and what follows it. */
+static void the_end_of_random_frames_is_found(void)
+{
+	uint8_t line[RECEIVED_MAX];
+	unsigned long found_whole = 0U;
+	unsigned long found_by_chance = 0U;
+	unsigned long refused = 0U;
+
+	for (unsigned long i = 0U; i < INPUTS / 4U && check_failures == 0; i++) {
+		size_t length;
+		size_t received;
+		size_t found = 999U;
+		bool damaged = random_below(4U) == 0U;
+		bool paused = random_below(4U) == 0U;
+		enum omb_result result;
+
+		random_bytes(line, sizeof(line));
+		length = FRAME_SIZE(random_public_pdu(&line[1]));
+		second_crc(line, length - 2U, &line[length - 2U]);
+		if (damaged) {
+			line[random_below((uint32_t)length)] ^= (uint8_t)(1U << random_below(8U));
+		}
+		received = random_below(2U) == 0U ? 1U + random_below((uint32_t)length)
+						  : length + random_below((uint32_t)(RECEIVED_MAX -
+										     length + 1U));
+		result = omb_rtu_next_frame(guarded_copy(&frame_block, line, received), received,
+					    paused, &found);
+		if (result == OMB_OK) {
+			CHECK(found >= 4U && found <= 256U && found <= received);
+			CHECK(crc_is_good(line, found));
+			/* A shorter length passes the CRC only by chance. */
+			CHECK(damaged || found <= length);
+			found_whole += found == length ? 1U : 0U;
+			found_by_chance += found == length ? 0U : 1U;
+		} else {
+			CHECK_INT(found, 0);
+			CHECK(damaged || received < length);
+			CHECK(result != OMB_PENDING || (!paused && received <= 256U));
+			CHECK(damaged || paused || result == OMB_PENDING);
+			refused += result != OMB_PENDING ? 1U : 0U;
+		}
+		if (check_failures > 0) {
+			printf("  input %lu, frame of %zu, %zu received:", i, length, received);
+			for (size_t j = 0U; j < received; j++) {
+				printf(" %02X", (unsigned int)line[j]);
+			}
+			printf("\n");
+		}
+	}
+	printf("  ends: %lu found, %lu by chance, %lu refused\n", found_whole, found_by_chance,
+	       refused);
+	CHECK(found_whole > INPUTS / 20U && refused > 1000U);
+	/* About one in 65536 for each length that was tried. */
+	CHECK(found_by_chance < 100U);
+}
+
 int main(void)
 {
 	random_state = 0x2545F4914F6CDD1DULL;
 	RUN(random_frames_agree_with_a_second_reading);
 	RUN(finish_then_check_gives_the_pdu_back);
+	RUN(the_end_of_random_frames_is_found);
 	return check_result();
 }

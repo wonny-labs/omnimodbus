@@ -71,6 +71,13 @@ struct omb_tcp_decoder {
 enum omb_result omb_tcp_decode(struct omb_tcp_decoder *decoder, const uint8_t **data,
 			       size_t *length, struct omb_tcp_frame *frame);
 
+/* How many bytes the decoder still needs, at least 1, before the next step: first the bytes up to
+ * the length field, then the rest of the frame. A caller that receives at most this many bytes and
+ * gives them all to omb_tcp_decode() never takes a byte of the next frame, so it needs no buffer of
+ * its own for what follows. After omb_tcp_decode() returned a frame, the number is that of the next
+ * one. Returns 0 only after a broken header, which no more bytes can repair. */
+size_t omb_tcp_decoder_missing(const struct omb_tcp_decoder *decoder);
+
 /* Whether a reply belongs to the request with this transaction identifier. If not, discard it and
  * go on waiting (MTG 4.4.1.3): it may be the late reply to an earlier request, and the connection
  * is still good. A frame without a PDU is not complete and belongs to no request.
