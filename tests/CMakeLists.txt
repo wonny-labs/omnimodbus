@@ -14,7 +14,9 @@ endif()
 target_compile_options(omnimodbus PRIVATE -Wconversion -Wshadow)
 
 # Target names are global in CMake, so these must not clash with the targets of a parent project.
-foreach(name IN ITEMS client convert result server tcp_frame rtu_frame random rtu_random)
+set(tests client convert random result rtu_frame rtu_random server tcp_client tcp_client_calls
+  tcp_frame)
+foreach(name IN LISTS tests)
   add_executable(omnimodbus_test_${name} test_${name}.c)
   target_link_libraries(omnimodbus_test_${name} PRIVATE omnimodbus)
   add_test(NAME omnimodbus.${name} COMMAND omnimodbus_test_${name})

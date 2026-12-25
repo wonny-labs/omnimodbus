@@ -80,7 +80,7 @@ enum omb_result {
 	OMB_ERROR_UNIT_MISMATCH = 0x106,
 	/* A time limit has passed. */
 	OMB_ERROR_TIMEOUT = 0x107,
-	/* The peer closed the connection. */
+	/* The peer closed the connection, or there is none any more. */
 	OMB_ERROR_CLOSED = 0x108,
 	/* A system call failed. */
 	OMB_ERROR_SYSTEM = 0x109,

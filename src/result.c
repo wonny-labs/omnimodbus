@@ -54,7 +54,7 @@ const char *omb_result_text(enum omb_result result)
 	case OMB_ERROR_TIMEOUT:
 		return "time limit passed";
 	case OMB_ERROR_CLOSED:
-		return "connection closed by the peer";
+		return "connection closed";
 	case OMB_ERROR_SYSTEM:
 		return "system error";
 	case OMB_ERROR_ARGUMENT:
