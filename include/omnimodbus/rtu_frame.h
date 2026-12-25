@@ -107,8 +107,9 @@ struct omb_rtu_request {
  *     this function within the time that the master waits after a broadcast (MSL 2.4.1: 100 to
  *     200 ms).
  *   - After an error, nothing counts before the next pause.
- * What remains is a line that pauses inside a frame, so that the bytes between two pauses are whole
- * frames, and a damaged frame whose bytes up to a silence are whole frames.
+ * What remains is a line that pauses inside a frame, and a damaged frame. The bytes from its start,
+ * or from the last pause, are then carried out if they are whole frames up to a pause, or up to a
+ * silence when the last one cannot be longer.
  *
  * The library knows the lengths of all public function codes (APS 5.1), except 43/13 and code 8,
  * sub-function 0, whose data have any length. A frame of these two, or of a code that is not
