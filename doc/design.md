@@ -2,7 +2,7 @@
 
 For the engineer who reviews or builds the library. It says how the library meets its [requirements](requirements.md), whose IDs are used here, and in which steps it is built.
 
-Status: **proposed**, 2026-12-25. Owner of this page: the maintainers. One [question for the owner](#11-questions-for-the-owner) is open; it blocks nothing before step 7. The last step needs hardware.
+Status: **approved** by the owner on 2026-12-25. Owner of this page: the maintainers. The last step needs hardware.
 
 **The decision:** the Modbus logic is a set of state machines that do no input or output and get the time from outside. One small transport interface connects them to Linux, Zephyr or the user's own code. Every operation exists as a *step* that never waits. The easy blocking calls are a loop around that step, so there is only one implementation of the protocol.
 
@@ -412,7 +412,7 @@ A reply that ends before its length, by a pause of `piece_gap`, is damaged.
 
 A slave replies at the earliest 3.5 characters after the request. A master keeps the same silence before each request and discards what it received before (*standard*). After a damaged reply it stays quiet until the time for the reply is over (SER-8). After a time-out, a very late reply to the same function and length can still pass for the next one: RTU has no identifier, so the time for a reply must be longer than the slowest device needs.
 
-**Too late to reply.** A slave whose program was busy elsewhere finds an old request. A reply now would collide with other traffic. The slave therefore drops a request whose last byte came in more than 500 ms (settable) ago. If the data functions themselves took longer, it carries out the request but does not reply. This is *project-specific* and not yet a requirement ([question 1](#11-questions-for-the-owner)).
+**Too late to reply.** A slave whose program was busy elsewhere finds an old request. A reply now would collide with other traffic. The slave therefore drops a request whose last byte came in more than 500 ms (settable) ago. If the data functions themselves took longer, it carries out the request but does not reply. This is *project-specific* and requirement SER-10.
 
 - On Zephyr, the interrupt handler notes the time of each byte, so the age is exact.
 - Linux does not tell when a byte came in. There the slave asks to be stepped at least every 250 ms, also on a quiet line, and drops what it finds after a longer pause. `omb_server_run()` does this by itself; an own event loop gets it from the deadline. The price is four wake-ups each second.
@@ -559,7 +559,7 @@ These hold for all code and are checked in every step: PLT-1, PLT-3, PLT-4, PLT-
 | 4 | TCP server and ready-made tables on Linux; example; how to report a vulnerability. **First release, 0.1** | 3 | TCP-2, TCP-3, API-3, SRV-1, SRV-2, SRV-3, SRV-4, QUA-3, SEC-2, SEC-3, SEC-4, SEC-5, SEC-6, SEC-8 | 800 + 1200 |
 | 5 | TCP client and server on Zephyr; examples | 4 | TCP-1 | 300 + 400 |
 | 6 | RTU master on Linux with kernel RS-485; example | 3 | SER-8 | 700 + 900 |
-| 7 | RTU slave on Linux; example | 4, 6 | ROL-2, SER-3, SER-5, SER-7, FC-1, FC-7, API-2, API-8 | 400 + 900 |
+| 7 | RTU slave on Linux; example | 4, 6 | ROL-2, SER-3, SER-5, SER-7, SER-10, FC-1, FC-7, API-2, API-8 | 400 + 900 |
 | 8 | RTU master and slave on Zephyr; examples; build options for roles | 5, 7 | ROL-1, ROL-3, SER-2, SER-4, API-4, PLT-2, QUA-6, EXA-1, EXA-2 | 600 + 600 |
 | 9 | Units 248 to 255; RTS by the library or the caller; table "libmodbus call, our call" | 7 | API-9 | 250 + 300 |
 | 10 | Gateway | 5, 7 | SRV-5, PLT-5 | 350 + 500 |
@@ -575,13 +575,9 @@ After 1.0, each with its own page: ASCII (SER-9), several open requests (TCP-5),
 
 **Cost to undo.** Before 1.0, `transport.h`, client and server can change with a 0.x release. After 1.0 the hard parts are `transport.h`, `struct omb_access` and the values of `enum omb_result`. A reason to decide again: a second system without a clock or without a way to wait for several sources.
 
-## 11. Questions for the owner
+## 11. Hardware
 
-| No. | Question | Recommendation | Another answer changes |
-|---|---|---|---|
-| 1 | May we add the requirement SER-10: a slave does not answer a request that is older than a settable time (section 6)? | **Yes, add it.** A late reply disturbs the traffic of all units on the line | Step 7: the rule is left out, and the application must take care of it |
-
-**Hardware.** Step 13 needs hardware and the owner's word before each use of a board: two USB RS-485 adapters for Linux, at least one with an FTDI chip, and one Zephyr board with a free UART and an RS-485 driver. Without them SER-1, SER-6, API-7 and QUA-9 stay open, and 1.0 cannot be released. The 0.x releases do not need them.
+Step 13 needs hardware and the owner's word before each use of a board: two USB RS-485 adapters for Linux, at least one with an FTDI chip, and one Zephyr board with a free UART and an RS-485 driver. Without them SER-1, SER-6, API-7 and QUA-9 stay open, and 1.0 cannot be released. The 0.x releases do not need them.
 
 ## 12. Sources
 

@@ -40,12 +40,14 @@ libmodbus is the reference for features and behaviour. It is under the LGPL, and
 | SER-6 | RS-485: the library switches the direction of the transceiver through the operating system. It releases the line only after the last stop bit | 1.0 | Bench: the direction signal and the line on a logic analyser, at 9600 and 115200 |
 | SER-7 | With the setting for a line that echoes, neither role takes its own bytes for a message | 1.0 | Unit test: the echo of a code 6 reply, which equals its request, causes no second write |
 | SER-8 | After a damaged reply, a master sends nothing until the response time of the failed request is over | 1.0 | Unit test |
+| SER-10 | A slave does not answer a request whose last byte came in longer ago than a settable time, 500 ms by default | 1.0 | Unit test below and above the limit |
 | SER-9 | ASCII mode for master and slave | Later | Interop with pymodbus |
 
 Reasons for the limits:
 
 - SER-1 and SER-2 are *standard* (serial line specification, 2.5.1 and 5).
 - SER-3 is a *project-specific workaround*. A common USB adapter chip holds received bytes for up to 16 ms by default, so a Linux program cannot see the real gaps.
+- SER-10 is *project-specific*: a late reply disturbs the traffic of all units on the line. The owner added it on 2026-12-25.
 - SER-9 comes later because the specification makes ASCII optional and libmodbus does not document it.
 
 ## 3. Features of libmodbus
