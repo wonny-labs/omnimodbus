@@ -23,7 +23,8 @@
 #define SLOTS       (CONNECTIONS + 1U)
 #define REGISTERS   200U
 
-/* A server with everything that belongs to it, in one place that does not move. Register i of server n holds 1000 * n + i. */
+/* A server with everything that belongs to it, in one place that does not move. Register i of
+ * server n holds 1000 * n + i. */
 struct station {
 	struct omb_tcp tcp;
 	struct omb_tcp_slot slots[SLOTS];
@@ -78,13 +79,18 @@ static void settle(void)
 	} while (now_us() - start < 10U * MS);
 }
 
-/* A plain socket as the client. The system completes the connection before the server takes it. */
-static int connect_to(uint16_t port)
+/* A plain socket as the client. The system completes the connection before the server takes it.
+ * receive_buffer is 0 for the size that the system chooses. */
+static int connect_to(uint16_t port, int receive_buffer)
 {
 	struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(port)};
 	int peer = socket(AF_INET, SOCK_STREAM, 0);
 
 	loopback_require(peer >= 0, "socket");
+	loopback_require(receive_buffer == 0 ||
+				 setsockopt(peer, SOL_SOCKET, SO_RCVBUF, &receive_buffer,
+					    sizeof(receive_buffer)) == 0,
+			 "SO_RCVBUF");
 	(void)inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
 	loopback_require(connect(peer, (struct sockaddr *)&address, sizeof(address)) == 0,
 			 "connect");
@@ -93,7 +99,7 @@ static int connect_to(uint16_t port)
 
 static int connect_here(void)
 {
-	return connect_to(omb_tcp_port(&station.tcp));
+	return connect_to(omb_tcp_port(&station.tcp), 0);
 }
 
 static const uint8_t request[] = {0x0A, 0x0B, 0, 0, 0, 6, 1, 0x03, 0, 5, 0, 1};
@@ -354,39 +360,74 @@ static void a_wait_ends_with_a_wanted_event_or_the_time(void)
 	(void)close(peers[1]);
 }
 
-/* A client that asks and never reads fills the buffers of the system and then loses its place. */
+static bool a_reply_is_blocked(void)
+{
+	omb_pollfd entries[SLOTS];
+	size_t count = omb_tcp_poll_entries(&station.tcp, entries, SLOTS);
+
+	for (size_t i = 0U; i < count; i++) {
+		if (entries[i].events == POLLOUT) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* SEC-2. The buffers are small, so that the replies to all requests are more than twice what the
+ * systems were seen to take. Without that, a system may take every reply, and no reply is late. */
 static void a_client_that_never_reads_is_closed_and_the_others_go_on(void)
 {
+	enum { REQUESTS = 4000, REPLY_LIMIT_MS = 1000, MARGIN_MS = 2000 };
 	static const uint8_t big[] = {0, 1, 0, 0, 0, 6, 1, 0x03, 0, 0, 0, 125};
+	static uint8_t requests[REQUESTS * sizeof(big)];
+	const int send_buffer = 65536;
+	const uint64_t start = now_us();
+	uint64_t free_us = start; /* when no reply was blocked, for the last time */
+	uint64_t took_us;
+	omb_pollfd entries[SLOTS];
+	size_t sent = 0U;
+	bool good_was_served = false;
 	int greedy;
 	int good;
-	uint64_t start;
-	bool open = true;
 
+	for (size_t i = 0U; i < REQUESTS; i++) {
+		memcpy(&requests[i * sizeof(big)], big, sizeof(big));
+	}
 	CHECK_INT(open_station(&station, 1U, "127.0.0.1", 0U,
-			       (struct omb_server_settings){.reply_ms = 200}),
+			       (struct omb_server_settings){.reply_ms = REPLY_LIMIT_MS}),
 		  OMB_OK);
-	greedy = connect_here();
+	greedy = connect_to(omb_tcp_port(&station.tcp), 16384);
+	loopback_require(fcntl(greedy, F_SETFL, O_NONBLOCK) == 0, "O_NONBLOCK");
+	settle();
+	CHECK_INT(omb_tcp_poll_entries(&station.tcp, entries, SLOTS), 2);
+	loopback_require(setsockopt(entries[0].fd, SOL_SOCKET, SO_SNDBUF, &send_buffer,
+				    sizeof(send_buffer)) == 0,
+			 "SO_SNDBUF");
 	good = connect_here();
-	(void)fcntl(greedy, F_SETFL, O_NONBLOCK);
 	check_exchange(good);
-	start = now_us();
-	while (open && now_us() - start < 20000U * MS) {
-		ssize_t count = send(greedy, big, sizeof(big), MSG_NOSIGNAL);
 
-		/* A request that was cut stays whole: go on with its rest. */
-		if (count > 0 && count < (ssize_t)sizeof(big)) {
-			break;
+	while (omb_tcp_poll_entries(&station.tcp, NULL, 0) > 2U &&
+	       now_us() - start < 20000U * MS) {
+		if (sent < sizeof(requests)) {
+			ssize_t count = send(greedy, &requests[sent], sizeof(requests) - sent,
+					     MSG_NOSIGNAL);
+
+			sent += count > 0 ? (size_t)count : 0U;
 		}
-		open = count > 0 || errno == EAGAIN || errno == EWOULDBLOCK;
-		CHECK_INT(omb_server_run(&station.server, 0), OMB_OK);
+		if (!a_reply_is_blocked()) {
+			free_us = now_us();
+		} else if (!good_was_served && now_us() - free_us > REPLY_LIMIT_MS * MS / 2U) {
+			check_exchange(good);
+			CHECK(a_reply_is_blocked());
+			good_was_served = true;
+		}
+		CHECK_INT(omb_server_run(&station.server, 100), OMB_OK);
 	}
-	check_exchange(good);
-	start = now_us();
-	while (omb_tcp_poll_entries(&station.tcp, NULL, 0) > 2U && now_us() - start < 5000U * MS) {
-		CHECK_INT(omb_server_run(&station.server, 50), OMB_OK);
-	}
+	took_us = now_us() - free_us;
 	CHECK_INT(omb_tcp_poll_entries(&station.tcp, NULL, 0), 2);
+	CHECK(good_was_served);
+	CHECK(took_us >= REPLY_LIMIT_MS * MS);
+	CHECK(took_us < (REPLY_LIMIT_MS + MARGIN_MS) * MS);
 	check_exchange(good);
 	omb_server_close(&station.server);
 	(void)close(greedy);
@@ -492,6 +533,17 @@ static void without_a_descriptor_the_clients_go_on_and_new_ones_come_later(void)
 	}
 }
 
+/* Of the test program. It never has more than a few. */
+static unsigned int open_descriptors(void)
+{
+	unsigned int count = 0U;
+
+	for (int i = 0; i < 1024; i++) {
+		count += fcntl(i, F_GETFD) != -1 ? 1U : 0U;
+	}
+	return count;
+}
+
 /* poll() would fail at once in every wait. */
 static void more_slots_than_poll_takes_are_an_error(void)
 {
@@ -502,7 +554,7 @@ static void more_slots_than_poll_takes_are_an_error(void)
 					       .connection_count = CONNECTIONS};
 	struct rlimit limit;
 	struct rlimit low;
-	int before = lowest_free_descriptor();
+	unsigned int before = open_descriptors();
 
 	loopback_require(getrlimit(RLIMIT_NOFILE, &limit) == 0, "getrlimit");
 	low = limit;
@@ -515,12 +567,12 @@ static void more_slots_than_poll_takes_are_an_error(void)
 	CHECK_INT(station.tcp.transport.system_error, EINVAL);
 	omb_server_close(&station.server);
 	loopback_require(setrlimit(RLIMIT_NOFILE, &limit) == 0, "setrlimit");
-	CHECK_INT(lowest_free_descriptor(), before);
+	CHECK_INT(open_descriptors(), before);
 }
 
 static void no_socket_is_left_open(void)
 {
-	int before = lowest_free_descriptor();
+	unsigned int before = open_descriptors();
 
 	for (unsigned int i = 0U; i < 5U; i++) {
 		int peers[CONNECTIONS + 1U];
@@ -538,7 +590,7 @@ static void no_socket_is_left_open(void)
 				   (struct omb_server_settings){0});
 		omb_server_close(&station.server);
 	}
-	CHECK_INT(lowest_free_descriptor(), before);
+	CHECK_INT(open_descriptors(), before);
 }
 
 #define PAIRS 4U
