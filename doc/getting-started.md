@@ -93,7 +93,7 @@ Use the master for Linux from above on the other end. For the other direction, b
 
 **For a board** (not tried yet):
 
-1. The file `boards/frdm_k64f.overlay` of each example is a pattern for the devicetree: it names the UART and the two pins of an RS-485 transceiver. Write one with the name of your board, and leave out a pin that you do not need. A UART that also carries the console does not work.
+1. The file `boards/frdm_k64f.overlay` of each example is a pattern for the devicetree, which was never built: it names the UART and the two pins of an RS-485 transceiver. Write one with the name of your board, and leave out a pin that you do not need. A UART that also carries the console does not work.
 2. Set the unit, baud rate, parity and stop bits, for example with `-DCONFIG_EXAMPLE_BAUD=9600` and `-DCONFIG_EXAMPLE_PARITY_NONE=y`. The defaults are those of the examples for Linux.
 
 ## Run the tests

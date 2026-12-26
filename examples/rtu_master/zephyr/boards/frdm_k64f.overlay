@@ -6,6 +6,8 @@
  * the serial line. D9 is the driver enable (DE), and D8 the receiver enable (RE), which most
  * transceivers have active low. Connect them as your transceiver needs, and leave out a pin that it
  * does not have.
+ *
+ * This is a pattern. The example was never built for this board.
  */
 &arduino_serial {
 	status = "okay";

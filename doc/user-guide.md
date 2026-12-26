@@ -244,6 +244,8 @@ enum omnimodbus_result prepare(struct omnimodbus_serial *serial)
 - **RS-485:** leave out a pin that your transceiver does not have, or both if it switches by itself. If the UART switches the direction in hardware, set `mode` to `OMNIMODBUS_SERIAL_RS485` and give no pins; few drivers can do this. The pins change in interrupts, so they cannot be on an expander behind I2C or SPI.
 - **Echo:** with a receiver enable, the receiver is off while the port sends, so `local_echo` is refused together with it.
 - **Clock:** above 19200 baud, a frame ends after 1.75 ms of silence. Set `CONFIG_SYS_CLOCK_TICKS_PER_SEC` to 2000 or more. With fewer ticks, replies come later.
+- **Drivers for the PL011 and Ambiq:** the call that sends can wait until the UART has taken the whole frame, if its FIFO lasts less than two kernel ticks. That is the case at 2000 ticks with a FIFO of 16 characters above 176000 baud, or with a FIFO that is switched off. Set more ticks.
+- **Damaged characters:** the library asks the driver for parity, framing and overrun errors. The drivers of the Kinetis UART, as on the FRDM-K64F, and of the Renesas RA SAU would lose bytes by that, so `CONFIG_OMNIMODBUS_SERIAL_ERROR_CHECK` is off with them. Then only the checksum finds a damaged frame.
 - **Buffer:** the port holds `CONFIG_OMNIMODBUS_SERIAL_BUFFER_SIZE` bytes, 112 by default, until your program takes them. The library wakes your thread when half of them are there. At 115200 baud, the thread then has 4.8 ms before bytes are lost. A slower thread needs a larger buffer.
 - **UART with a hardware buffer:** if it interrupts only after several characters, a frame seems to have gaps. Set `piece_gap_ms` to the time of these characters. It is 0 by default, and a pause inside a frame then ends it, unlike on Linux.
 - **Old requests:** the port knows when each byte came in, so the slave does not need to look at a quiet line.
@@ -255,7 +257,7 @@ enum omnimodbus_result prepare(struct omnimodbus_serial *serial)
 |---|---|
 | A request such as `omnimodbus_read_holding_registers()` | For the reply, within the time limits of the client's settings |
 | `omnimodbus_server_run()` | Until there is something to do, for at most the time that you give |
-| Every other call of a client or server and its connection, also `omnimodbus_client_step()`, `omnimodbus_server_step()` and the calls that open and close | Never, with the two exceptions below |
+| Every other call of a client or server and its connection, also `omnimodbus_client_step()`, `omnimodbus_server_step()` and the calls that open and close | Never, with the two exceptions below, and some UARTs on Zephyr ([PL011 and Ambiq](#serial-line-on-zephyr)) |
 
 Closing a serial port discards what is not sent yet, so that it does not wait for it. This is not verified with every Linux driver.
 
