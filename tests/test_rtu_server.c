@@ -635,6 +635,22 @@ static void a_quiet_line_is_looked_at_twice_in_the_age(void)
 	omnimodbus_server_close(&server);
 }
 
+/* A transport that switches the line needs a step at a time of its own. */
+static void the_transport_can_ask_for_an_earlier_step(void)
+{
+	uint64_t own_us;
+
+	begin(NULL);
+	own_us = omnimodbus_server_deadline(&server);
+	CHECK(own_us > sim.now_us && own_us != OMNIMODBUS_NEVER);
+	sim.transport.step_us = own_us - 1U;
+	CHECK_INT(omnimodbus_server_deadline(&server), own_us - 1U);
+	sim.transport.step_us = own_us + 1U;
+	CHECK_INT(omnimodbus_server_deadline(&server), own_us);
+	omnimodbus_server_close(&server);
+	CHECK(omnimodbus_server_deadline(&server) == OMNIMODBUS_NEVER);
+}
+
 /* Of the master's request and its repetition, only the last can still be in time. */
 static void an_old_request_with_another_one_behind_it_is_not_carried_out(void)
 {
@@ -1111,6 +1127,7 @@ int main(void)
 	RUN(a_request_that_can_be_too_old_is_dropped);
 	RUN(a_transport_that_knows_the_arrival_gives_the_exact_age);
 	RUN(a_quiet_line_is_looked_at_twice_in_the_age);
+	RUN(the_transport_can_ask_for_an_earlier_step);
 	RUN(an_old_request_with_another_one_behind_it_is_not_carried_out);
 	RUN(a_reply_that_comes_too_late_is_not_sent);
 	RUN(a_reply_that_the_driver_does_not_take_in_time_is_dropped);

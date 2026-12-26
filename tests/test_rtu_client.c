@@ -1098,6 +1098,26 @@ static void a_client_with_nothing_to_do_wants_nothing(void)
 	CHECK_INT(sim.events, 0);
 }
 
+/* A transport that switches the line needs a step at a time of its own. */
+static void the_transport_can_ask_for_an_earlier_step(void)
+{
+	uint64_t own_us;
+
+	begin(NULL);
+	CHECK_INT(start_read(1), OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
+	own_us = omnimodbus_client_deadline(&client);
+	CHECK(own_us > sim.now_us && own_us != OMNIMODBUS_NEVER);
+	sim.transport.step_us = own_us - 1U;
+	CHECK_INT(omnimodbus_client_deadline(&client), own_us - 1U);
+	sim.transport.step_us = own_us + 1U;
+	CHECK_INT(omnimodbus_client_deadline(&client), own_us);
+	/* Without a request, a step would do nothing. */
+	omnimodbus_client_close(&client);
+	sim.transport.step_us = 5U;
+	CHECK(omnimodbus_client_deadline(&client) == OMNIMODBUS_NEVER);
+}
+
 /* The trace (API-8) */
 
 struct trace {
@@ -1225,6 +1245,7 @@ int main(void)
 	RUN(a_port_that_is_gone_is_opened_again_if_set);
 	RUN(the_first_request_reports_why_the_port_does_not_open);
 	RUN(a_client_with_nothing_to_do_wants_nothing);
+	RUN(the_transport_can_ask_for_an_earlier_step);
 	RUN(the_trace_gets_each_frame_once);
 	RUN(the_trace_says_why_bytes_were_dropped);
 	return check_result();

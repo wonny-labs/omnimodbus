@@ -882,6 +882,9 @@ uint64_t omnimodbus_server_deadline(const struct omnimodbus_server *server)
 			deadline_us = connection->deadline_us;
 		}
 	}
+	if (server->transport != NULL && server->transport->step_us != 0U) {
+		deadline_us = earlier(deadline_us, server->transport->step_us);
+	}
 	return deadline_us;
 }
 

@@ -950,7 +950,13 @@ enum omnimodbus_result omnimodbus_client_step(struct omnimodbus_client *client)
 
 uint64_t omnimodbus_client_deadline(const struct omnimodbus_client *client)
 {
-	return client->phase == IDLE ? OMNIMODBUS_NEVER : client->deadline_us;
+	uint64_t step_us;
+
+	if (client->phase == IDLE) {
+		return OMNIMODBUS_NEVER;
+	}
+	step_us = client->transport->step_us;
+	return step_us != 0U && step_us < client->deadline_us ? step_us : client->deadline_us;
 }
 
 /* The blocking form. */
