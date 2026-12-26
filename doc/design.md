@@ -593,6 +593,8 @@ These hold for all code and are checked in every step: PLT-1, PLT-3, PLT-4, PLT-
 | 12 | Codes 8, 7, 11 and 12 with the counters of the line | 7 | FC-3, FC-4 | 400 + 500 |
 | 13 | Bench runs, long fuzzing, second interop partner. **Release 1.0** | all | SER-1, SER-6, API-7, QUA-8, QUA-9 | small |
 
+**Open for step 7:** the master drops bytes that come before its request can have left at the set baud rate (section 6). A pseudo terminal has no such time, so our own slave will answer faster than that, and the serial pair of examples (EXA-1) will fail with time-outs. Step 7 must settle this. The test slave of step 6 avoids it only because it waits as long as a real line needs.
+
 SER-1, SER-6 and API-7 wait for the bench, because pseudo terminals have neither a baud rate nor parity nor a direction signal. The baud rates of SER-1 need two real adapters, or one adapter and one board.
 
 **First target, 2026-12-31:** the features of libmodbus on Linux and Zephyr, as a 0.x release. These are steps 1 to 10. Zephyr is part of this target, not an extra. If time runs short, this is left out first, in this order: the gateway (step 10), then step 9. Not left out: a role, a platform, the examples, and the tests of a step. Steps 11 to 13 come after the target.
