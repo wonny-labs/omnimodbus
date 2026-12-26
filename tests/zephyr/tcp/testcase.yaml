@@ -1,0 +1,20 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+common:
+  tags:
+    - modbus
+  timeout: 120
+  platform_allow:
+    - native_sim/native/64
+    - qemu_cortex_m3
+  integration_platforms:
+    - native_sim/native/64
+    - qemu_cortex_m3
+tests:
+  omnimodbus.tcp:
+    extra_args:
+      - EXTRA_CONF_FILE=names.conf
+  # An address of the family that is missing must give an error, and nothing worse.
+  omnimodbus.tcp.ipv4_only:
+    extra_configs:
+      - CONFIG_NET_IPV6=n

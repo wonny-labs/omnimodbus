@@ -1,9 +1,38 @@
 # Copyright 2026 The omnimodbus authors
 # SPDX-License-Identifier: Apache-2.0
 
-config OMNIMODBUS
+menuconfig OMNIMODBUS
 	bool "Modbus protocol library"
 	help
 	  Builds and checks Modbus requests and replies, and their frames on TCP and on a serial
-	  line. It opens no socket or port and has no thread. The API is in include/omnimodbus/.
-	  It does not use Zephyr's own Modbus stack (CONFIG_MODBUS), and both can be in one image.
+	  line. The options below add the roles and the transport. The library uses no heap and has
+	  no thread. The API is in include/omnimodbus/. It does not use Zephyr's own Modbus stack
+	  (CONFIG_MODBUS), and both can be in one image.
+
+if OMNIMODBUS
+
+config OMNIMODBUS_CLIENT
+	bool "Client"
+	default y
+	help
+	  Sends requests to servers: omnimodbus/client.h.
+
+config OMNIMODBUS_SERVER
+	bool "Server"
+	default y
+	help
+	  Answers requests from the data of the application: omnimodbus/server.h.
+
+config OMNIMODBUS_TCP
+	bool "TCP transport"
+	default y
+	depends on NET_SOCKETS
+	depends on NET_TCP || NET_SOCKETS_OFFLOAD
+	help
+	  Connects a client or a server to the network through Zephyr's sockets: omnimodbus/tcp.h.
+	  A server waits for all its connections with one call, so ZVFS_POLL_MAX must be at least
+	  the number of clients and one more. NET_MAX_CONTEXTS and NET_MAX_CONN need one more than
+	  that, or a client that comes when all places are taken is not refused but waits.
+	  Host names need DNS_RESOLVER.
+
+endif # OMNIMODBUS

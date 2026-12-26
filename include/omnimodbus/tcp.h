@@ -2,8 +2,8 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * The TCP transport for POSIX sockets, for a client or a server. Modbus has no login and no
- * encryption, so use it only on a protected network.
+ * The TCP transport for the sockets of POSIX and of Zephyr, for a client or a server. Modbus has no
+ * login and no encryption, so use it only on a protected network.
  */
 #ifndef OMNIMODBUS_TCP_H_
 #define OMNIMODBUS_TCP_H_
@@ -12,7 +12,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __ZEPHYR__
+#include <zephyr/net/socket.h>
+#else
 #include <poll.h>
+#endif
 
 #include <omnimodbus/transport.h>
 
@@ -29,7 +33,12 @@ extern "C" {
 /* How many addresses of a host name are kept. */
 #define OMB_TCP_ADDRESSES 4U
 
+/* An entry of poll(), or of zsock_poll() on Zephyr. */
+#ifdef __ZEPHYR__
+typedef struct zsock_pollfd omb_pollfd;
+#else
 typedef struct pollfd omb_pollfd;
+#endif
 
 /* Memory for one socket of a server. The member is private. */
 struct omb_tcp_slot {
@@ -55,7 +64,8 @@ struct omb_tcp {
 
 /* Prepares a connection to a server and stores its address; omb_client_open() connects. host is an
  * IPv4 or IPv6 address, or a name. A name is looked up here, once, and this lookup is the only thing
- * that can wait. If it has several addresses, a connection tries them in turn.
+ * that can wait. If it has several addresses, a connection tries them in turn. On Zephyr, the lookup
+ * ends after about 5 s and needs CONFIG_DNS_RESOLVER; without it, only addresses work.
  *
  * Returns OMB_OK, OMB_ERROR_ARGUMENT, OMB_ERROR_HOST when the name has no address, or
  * OMB_ERROR_SYSTEM; see tcp->transport.system_error. After an error, omb_client_open() refuses the
@@ -72,7 +82,8 @@ enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host, uint16_t p
  * On many systems, a port below 1024 needs a special right, and also OMB_TCP_PORT is one.
  *
  * slots has one member for each client that can be connected, and one more for listening: at least
- * 2. It must stay in place as long as tcp.
+ * 2. It must stay in place as long as tcp. On Zephyr, CONFIG_ZVFS_POLL_MAX is the largest number;
+ * with more, omb_server_open() returns OMB_ERROR_SYSTEM and system_error is ENOMEM.
  *
  * Returns OMB_OK, OMB_ERROR_ARGUMENT, or OMB_ERROR_SYSTEM. After an error, omb_server_open() refuses
  * the object. Nothing has to be freed: the only resources are sockets, which omb_server_close()
@@ -83,7 +94,7 @@ enum omb_result omb_tcp_server(struct omb_tcp *tcp, const char *address, uint16_
 /* The port on which a server listens now, or 0 if it does not listen. */
 uint16_t omb_tcp_port(const struct omb_tcp *tcp);
 
-/* For an own event loop: fills the entries of poll() with what the connections wait for now, and
+/* For an own event loop: fills the entries of poll(), or of zsock_poll() on Zephyr, with what the connections wait for now, and
  * returns their number: up to 1 for a client, up to slot_count for a server. If that is more than
  * size, only size entries are filled. Call it again after each step. */
 size_t omb_tcp_poll_entries(const struct omb_tcp *tcp, omb_pollfd *entries, size_t size);

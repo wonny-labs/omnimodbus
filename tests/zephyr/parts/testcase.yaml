@@ -16,3 +16,17 @@ tests:
       - CONFIG_MODBUS=y
       - CONFIG_MODBUS_RAW_ADU=y
       - CONFIG_MODBUS_NUMOF_RAW_ADU=1
+  # Without a part of the library.
+  omnimodbus.build.no_client:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_CLIENT=n
+  omnimodbus.build.no_server:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_SERVER=n
+  omnimodbus.build.no_tcp:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_TCP=n
+  # Without a network, nothing of it may be needed.
+  omnimodbus.build.no_network:
+    extra_configs:
+      - CONFIG_NETWORKING=n
