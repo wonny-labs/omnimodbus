@@ -120,23 +120,31 @@ if(UNIX)
   find_library(OMNIMODBUS_LIBMODBUS_LIBRARY modbus)
   if(OMNIMODBUS_LIBMODBUS_INCLUDE_DIR AND OMNIMODBUS_LIBMODBUS_LIBRARY)
     message(STATUS "Interop tests: with ${OMNIMODBUS_LIBMODBUS_LIBRARY}")
-    foreach(role IN ITEMS client server)
+    foreach(role IN ITEMS client server slave)
       set(target omnimodbus_interop_libmodbus_${role})
       add_executable(${target} interop/libmodbus_${role}.c)
       target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
       target_include_directories(${target} SYSTEM PRIVATE ${OMNIMODBUS_LIBMODBUS_INCLUDE_DIR})
       target_link_libraries(${target} PRIVATE ${OMNIMODBUS_LIBMODBUS_LIBRARY})
-      add_executable(omnimodbus_interop_tcp_${role} interop/tcp_${role}.c)
-      target_link_libraries(omnimodbus_interop_tcp_${role} PRIVATE omnimodbus)
     endforeach()
+    add_executable(omnimodbus_interop_client interop/client.c)
+    target_link_libraries(omnimodbus_interop_client PRIVATE omnimodbus)
+    add_executable(omnimodbus_interop_tcp_server interop/tcp_server.c)
+    target_link_libraries(omnimodbus_interop_tcp_server PRIVATE omnimodbus)
+    add_executable(omnimodbus_pty_pair pty_pair.c)
+    target_link_libraries(omnimodbus_pty_pair PRIVATE omnimodbus)
     add_test(NAME omnimodbus.interop_libmodbus_tcp_client
-      COMMAND omnimodbus_interop_libmodbus_server $<TARGET_FILE:omnimodbus_interop_tcp_client>
+      COMMAND omnimodbus_interop_libmodbus_server $<TARGET_FILE:omnimodbus_interop_client>
         {port})
     add_test(NAME omnimodbus.interop_libmodbus_tcp_server
       COMMAND omnimodbus_interop_tcp_server $<TARGET_FILE:omnimodbus_interop_libmodbus_client>
         {port})
-    set_tests_properties(omnimodbus.interop_libmodbus_tcp_client
-      omnimodbus.interop_libmodbus_tcp_server PROPERTIES TIMEOUT 60)
+    add_test(NAME omnimodbus.interop_libmodbus_rtu_master
+      COMMAND omnimodbus_pty_pair $<TARGET_FILE:omnimodbus_interop_libmodbus_slave> {a}
+        -- $<TARGET_FILE:omnimodbus_interop_client> {b} 17)
+    set_tests_properties(omnimodbus.interop_libmodbus_rtu_master
+      omnimodbus.interop_libmodbus_tcp_client omnimodbus.interop_libmodbus_tcp_server
+      PROPERTIES TIMEOUT 60)
   else()
     message(STATUS "Interop tests: left out, because libmodbus is not installed")
   endif()

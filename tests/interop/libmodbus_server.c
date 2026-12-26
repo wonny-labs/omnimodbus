@@ -9,9 +9,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "../peer_main.h"
-#include <modbus.h>
-
-#define TABLE_SIZE 2000
+#include "libmodbus_data.h"
 
 static modbus_mapping_t *mapping;
 
@@ -35,12 +33,7 @@ static void serve(int connection)
 
 int main(int argc, char **argv)
 {
-	mapping = modbus_mapping_new_start_address(0, TABLE_SIZE, 0, TABLE_SIZE, 0, TABLE_SIZE, 0,
-						   TABLE_SIZE);
+	mapping = new_mapping();
 	loopback_require(mapping != NULL, "modbus_mapping_new_start_address");
-	for (int i = 0; i < TABLE_SIZE; i++) {
-		mapping->tab_input_bits[i] = i % 3 == 0 ? 1 : 0;
-		mapping->tab_input_registers[i] = (uint16_t)(i * 31);
-	}
 	return peer_main(argc, argv, serve);
 }
