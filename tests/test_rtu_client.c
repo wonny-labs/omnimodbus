@@ -98,6 +98,17 @@ static enum omb_result read_one(uint16_t address)
 	return omb_read_holding_registers(&client, UNIT, address, 1, &value);
 }
 
+static enum omb_result start_read(uint16_t address)
+{
+	const struct omb_request request = {.unit = UNIT,
+					    .function = OMB_READ_HOLDING_REGISTERS,
+					    .address = address,
+					    .quantity = 1,
+					    .registers = &value};
+
+	return omb_client_start(&client, &request);
+}
+
 static void a_good_request_follows(void)
 {
 	CHECK_INT(read_one(55), OMB_OK);
@@ -309,7 +320,106 @@ static void a_line_that_is_never_silent_ends_the_request(void)
 	omb_client_close(&client);
 }
 
+/* No byte is sent after the limit, although the line would be silent soon. */
+static void a_line_that_is_silent_too_late_ends_the_request(void)
+{
+	static const uint8_t noise[12] = {0};
+	uint64_t start_us;
+
+	begin(&(const struct omb_client_settings){.reply_ms = 100});
+	start_us = sim.now_us;
+	sim_peer_sends(&sim, noise, sizeof(noise), 0U, 9U * MS);
+	CHECK_INT(read_one(1), OMB_ERROR_TIMEOUT);
+	CHECK_INT(sim.now_us - start_us, 100U * MS);
+	CHECK_INT(sim.frames, 0);
+	CHECK_INT(sim.closes, 0);
+	a_good_request_follows();
+	CHECK_INT(sim.frame_us - start_us, 99U * MS + PIECE_GAP);
+	omb_client_close(&client);
+
+	/* The same when the program itself was busy for longer. */
+	begin(&(const struct omb_client_settings){.reply_ms = 100});
+	CHECK_INT(start_read(1), OMB_OK);
+	CHECK_INT(omb_client_step(&client), OMB_PENDING);
+	sim.now_us += 101U * MS;
+	CHECK_INT(omb_client_step(&client), OMB_ERROR_TIMEOUT);
+	CHECK_INT(sim.frames, 0);
+	omb_client_close(&client);
+}
+
+/* Otherwise no request could ever be sent. */
+static void a_time_for_the_reply_shorter_than_the_silence_works(void)
+{
+	begin(&(const struct omb_client_settings){.reply_ms = 1});
+	reply_delay_us = 0U;
+	a_good_request_follows();
+	reply_delay_us = 0U;
+	a_good_request_follows();
+	omb_client_close(&client);
+}
+
 /* Sending */
+
+/* What comes while the request still leaves is no reply to it. Here it is the echo of a line for
+ * which local_echo is not set, and the echo of code 6 equals its reply. */
+static void bytes_that_come_while_sending_are_no_reply(void)
+{
+	begin(NULL);
+	sim.echoes = true;
+	sim.on_request = NULL;
+	CHECK(omb_write_register(&client, UNIT, 90, 1) != OMB_OK);
+	omb_client_close(&client);
+
+	/* A late reply to an earlier request, and then the right one. */
+	begin(NULL);
+	sim_peer_sends(&sim, (const uint8_t[]){UNIT, 0x03, 0x02}, 3U, SILENCE + CHARACTER, CHARACTER);
+	a_good_request_follows();
+	CHECK_INT(sim.frames, 1);
+	omb_client_close(&client);
+}
+
+/* More than one receive() takes, and a program that steps only twice. */
+static void one_step_drops_all_bytes_that_came_too_early(void)
+{
+	static const uint8_t early[30] = {UNIT, 0x03, 0x02};
+
+	begin(NULL);
+	CHECK_INT(start_read(55), OMB_OK);
+	while (sim.frames == 0U) {
+		CHECK_INT(omb_client_step(&client), OMB_PENDING);
+		sim_wait(&sim, omb_client_deadline(&client));
+	}
+	sim_peer_sends(&sim, early, sizeof(early), 0U, 0U);
+	/* They came before the reply, which the slave has added already. */
+	memmove(&sim.bytes[sizeof(early)], sim.bytes, sim.count - sizeof(early));
+	memmove(&sim.times[sizeof(early)], sim.times,
+		(sim.count - sizeof(early)) * sizeof(sim.times[0]));
+	memcpy(sim.bytes, early, sizeof(early));
+	for (size_t i = 0U; i < sizeof(early); i++) {
+		sim.times[i] = sim.frame_us;
+	}
+	sim.now_us = sim.frame_us + 1U;
+	CHECK_INT(omb_client_step(&client), OMB_PENDING);
+	sim.now_us += 500U * MS;
+	CHECK_INT(omb_client_step(&client), OMB_OK);
+	CHECK_INT(value, 0x1037);
+	omb_client_close(&client);
+}
+
+static void a_port_that_fails_while_the_request_leaves_is_closed(void)
+{
+	begin(NULL);
+	CHECK_INT(start_read(1), OMB_OK);
+	while (sim.frames == 0U) {
+		CHECK_INT(omb_client_step(&client), OMB_PENDING);
+		sim_wait(&sim, omb_client_deadline(&client));
+	}
+	sim.now_us = sim.frame_us + 1U;
+	sim.receive_error = OMB_ERROR_SYSTEM;
+	CHECK_INT(omb_client_step(&client), OMB_ERROR_SYSTEM);
+	CHECK_INT(sim.closes, 1);
+	omb_client_close(&client);
+}
 
 static void the_time_for_the_reply_starts_after_the_last_stop_bit(void)
 {
@@ -334,6 +444,8 @@ static void a_driver_that_needs_longer_to_send_is_asked_again(void)
 	CHECK_INT(read_one(1), OMB_ERROR_TIMEOUT);
 	/* Asked once in each millisecond. */
 	CHECK_INT(sim.now_us - sim.frame_us, REQUEST * CHARACTER + 8U * MS + 200U * MS);
+	/* No slave answers before the request has left. */
+	reply_delay_us = 10U * MS;
 	sim.on_request = answer;
 	a_good_request_follows();
 	omb_client_close(&client);
@@ -410,17 +522,6 @@ static void a_reply_that_began_in_time_may_end_later(void)
 	reply_delay_us = 99U * MS;
 	a_good_request_follows();
 	omb_client_close(&client);
-}
-
-static enum omb_result start_read(uint16_t address)
-{
-	const struct omb_request request = {.unit = UNIT,
-					    .function = OMB_READ_HOLDING_REGISTERS,
-					    .address = address,
-					    .quantity = 1,
-					    .registers = &value};
-
-	return omb_client_start(&client, &request);
 }
 
 /* The program does something else for a long time, and the reply waits in the system. */
@@ -642,6 +743,47 @@ static void a_stream_of_other_frames_does_not_hold_the_request(void)
 	omb_client_close(&client);
 }
 
+/* The reply of the other unit ends when the time for the reply is over. The reply of this unit begins
+ * at the same moment and comes byte by byte, so that the line never pauses. */
+static void send_slowly_after_another_unit(struct sim *peer, const uint8_t *frame, size_t length)
+{
+	reply_delay_us = 95U * MS;
+	send_only_from_another_unit(peer, frame, length);
+	reply_delay_us = 95U * MS + 6U * CHARACTER;
+	reply_gap_us = PIECE_GAP - MS;
+	answer(peer, frame, length);
+}
+
+static void a_slow_frame_after_the_time_of_the_reply_does_not_hold_the_request(void)
+{
+	begin(&(const struct omb_client_settings){.reply_ms = 100, .whole_reply_ms = 60});
+	sim.on_request = send_slowly_after_another_unit;
+	CHECK_INT(read_one(1), OMB_ERROR_UNIT_MISMATCH);
+	CHECK_INT(sim.now_us - sim.frame_us, (REQUEST + 6U) * CHARACTER + (95U + 60U) * MS);
+	CHECK_INT(value, 0x7777);
+	omb_client_close(&client);
+}
+
+/* A piece of a frame of another unit may still come, as after any other bytes that are dropped. */
+static void the_line_pauses_after_a_frame_of_another_unit(void)
+{
+	uint64_t last_byte_us;
+
+	begin(&(const struct omb_client_settings){.reply_ms = 100});
+	reply_delay_us = 90U * MS;
+	sim.on_request = send_only_from_another_unit;
+	CHECK_INT(read_one(1), OMB_ERROR_UNIT_MISMATCH);
+	last_byte_us = sim.times[sim.count - 1U];
+	sim.on_request = send_from_another_unit_first;
+	a_good_request_follows();
+	CHECK_INT(sim.frame_us - last_byte_us, PIECE_GAP);
+	/* But the right reply behind it has ended, so then the silence is enough. */
+	last_byte_us = sim.times[sim.count - 1U];
+	a_good_request_follows();
+	CHECK_INT(sim.frame_us - last_byte_us, SILENCE);
+	omb_client_close(&client);
+}
+
 /* Broadcast (MSL 2.4.1, turnaround delay) */
 
 static void a_broadcast_waits_and_expects_no_reply(void)
@@ -677,6 +819,30 @@ static void the_line_is_silent_after_a_broadcast(void)
 	frame_us = sim.frame_us;
 	a_good_request_follows();
 	CHECK_INT(sim.frame_us - frame_us, REQUEST * CHARACTER + SILENCE);
+	omb_client_close(&client);
+}
+
+/* They wait in the system, because the program steps only when the broadcast has left. */
+static void bytes_at_the_start_of_the_wait_are_dropped_too(void)
+{
+	const struct omb_request broadcast = {.function = OMB_WRITE_SINGLE_REGISTER,
+					      .address = 80,
+					      .write_registers = &(const uint16_t){1}};
+	enum omb_result result = OMB_PENDING;
+
+	begin(NULL);
+	CHECK_INT(omb_client_start(&client, &broadcast), OMB_OK);
+	while (sim.frames == 0U) {
+		CHECK_INT(omb_client_step(&client), OMB_PENDING);
+		sim_wait(&sim, omb_client_deadline(&client));
+	}
+	sim_peer_sends(&sim, (const uint8_t[]){9U, 9U, 9U}, 3U, 0U, 0U);
+	sim.now_us = sim.line_free_us;
+	while ((result = omb_client_step(&client)) == OMB_PENDING) {
+		sim_wait(&sim, omb_client_deadline(&client));
+	}
+	CHECK_INT(result, OMB_OK);
+	a_good_request_follows();
 	omb_client_close(&client);
 }
 
@@ -917,6 +1083,11 @@ int main(void)
 	RUN(bytes_before_a_request_are_dropped);
 	RUN(all_old_bytes_are_dropped_before_a_request);
 	RUN(a_line_that_is_never_silent_ends_the_request);
+	RUN(a_line_that_is_silent_too_late_ends_the_request);
+	RUN(a_time_for_the_reply_shorter_than_the_silence_works);
+	RUN(bytes_that_come_while_sending_are_no_reply);
+	RUN(one_step_drops_all_bytes_that_came_too_early);
+	RUN(a_port_that_fails_while_the_request_leaves_is_closed);
 	RUN(the_time_for_the_reply_starts_after_the_last_stop_bit);
 	RUN(a_driver_that_needs_longer_to_send_is_asked_again);
 	RUN(a_request_that_does_not_leave_closes_the_port);
@@ -934,8 +1105,11 @@ int main(void)
 	RUN(a_request_without_a_reply_is_repeated_as_often_as_set);
 	RUN(the_reply_of_another_unit_does_not_end_the_wait);
 	RUN(a_stream_of_other_frames_does_not_hold_the_request);
+	RUN(a_slow_frame_after_the_time_of_the_reply_does_not_hold_the_request);
+	RUN(the_line_pauses_after_a_frame_of_another_unit);
 	RUN(a_broadcast_waits_and_expects_no_reply);
 	RUN(the_line_is_silent_after_a_broadcast);
+	RUN(bytes_at_the_start_of_the_wait_are_dropped_too);
 	RUN(a_reply_to_a_broadcast_is_dropped);
 	RUN(the_echo_is_no_reply);
 	RUN(a_wrong_echo_is_an_error_of_the_line);

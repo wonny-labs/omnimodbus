@@ -37,7 +37,8 @@ struct omb_client_settings {
 	/* From the end of the request to the first byte of its reply: 1000. The server also has this
 	 * time to take the request. On a serial line, choose it longer than the slowest device needs:
 	 * a reply that comes later can pass for the reply to the next request, because RTU has no
-	 * transaction identifier. */
+	 * transaction identifier. It must also be longer than the RTS delays of an RS-485 port
+	 * together, or requests fail with OMB_ERROR_TIMEOUT. */
 	uint32_t reply_ms;
 	/* TCP: from one byte of a reply to the next: no limit. On a serial line, the transport has
 	 * this limit. */
@@ -129,9 +130,11 @@ void omb_client_close(struct omb_client *client);
  * OMB_ERROR_ARGUMENT, OMB_ERROR_BUSY: nothing was sent. The quantity, the address range or the unit
  *     is not valid, a pointer is NULL, or the client is not open; or a request started with
  *     omb_client_start() is still open.
- * OMB_ERROR_TIMEOUT: a time limit has passed. If only the reply is missing, the connection stays
- *     open and its late reply is dropped. In all other cases the client closes the connection, also
- *     when the caller chose the transaction identifier of the request.
+ * OMB_ERROR_TIMEOUT: a time limit has passed. If only the reply is missing, the connection or port
+ *     stays open. On TCP, its late reply is dropped; on a serial line, it can pass for the next one,
+ *     see reply_ms. The port also stays open when the line was not silent in time; then this try sent
+ *     nothing. In all other cases the client closes the connection or port, on TCP also when the
+ *     caller chose the transaction identifier of the request.
  * OMB_ERROR_CLOSED: the peer closed the connection, or it was closed before this request. Without
  *     omb_client_settings.reconnect, close and open the client to connect again.
  * OMB_ERROR_SYSTEM: a system call failed; see omb_transport.system_error. The client closes the
@@ -143,7 +146,8 @@ void omb_client_close(struct omb_client *client);
  *
  * After a damaged or wrong reply on a serial line, the result comes at once. But the next request,
  * also a repeated one, goes out only when reply_ms of the failed one is over: until then the right
- * reply can still come, and it would pass for the next one.
+ * reply can still come, and it would pass for the next one. Keep the client open for this:
+ * omb_client_close() forgets the wait.
  *
  * After every other error than OMB_ERROR_ARGUMENT and OMB_ERROR_BUSY, the server may have carried
  * out the request.

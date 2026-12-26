@@ -194,10 +194,11 @@ int main(void)
 - **Line settings:** all devices on a line need the same. The defaults are those of the specification: 19200 baud, even parity, 1 stop bit. If the driver cannot do what you set, the first request returns `OMB_ERROR_NOT_SUPPORTED`.
 - **RS-485:** most USB adapters switch between sending and receiving by themselves; keep the default mode for them. For a port whose driver switches with RTS, set `mode` to `OMB_SERIAL_RS485`.
 - **Unit:** 1 to 247. A write to unit 0, `OMB_RTU_BROADCAST`, goes to all slaves. None of them replies, so `OMB_OK` then says only that it was sent.
-- **Time for the reply:** set `reply_ms` longer than the slowest device needs. RTU has no transaction identifier, so a reply that comes later can pass for the reply to the next request.
-- **After a damaged reply**, the call returns at once, but the next request goes out only when the time for the reply is over. Until then, the right reply could still come.
-- **Echo:** some RS-485 circuits return the sent bytes. Set `local_echo` for them. Without it, the echo of code 5 or 6 passes for the reply, although no device may have carried out the write.
+- **Time for the reply:** set `reply_ms` longer than the slowest device needs. RTU has no transaction identifier, so a reply that comes later can pass for the reply to the next request. It must also be longer than both RTS delays together.
+- **After a damaged reply**, the call returns at once, but the next request goes out only when the time for the reply is over. Until then, the right reply could still come. Keep the client open: closing it forgets this wait.
+- **Echo:** some RS-485 circuits return the sent bytes. Set `local_echo` for them. Without it, the echo of code 5 or 6 can pass for the reply, although no device may have carried out the write.
 - **USB adapters** can hold bytes back for up to 16 ms, so a pause of up to 20 ms inside a reply is accepted. `piece_gap_ms` changes this.
+- **Lines without real timing,** such as pseudo terminals: a reply that comes before the request could have left at the set baud rate is dropped. If a simulated slave answers too fast, set a high baud rate.
 - **One master:** the library does not notice another program on the same port.
 
 For your own event loop, use `omb_serial_poll_entries()` with a `struct pollfd` in place of `omb_tcp_poll_entries()`.

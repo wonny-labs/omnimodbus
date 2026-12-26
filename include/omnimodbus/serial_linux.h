@@ -30,7 +30,8 @@ enum omb_parity {
 enum omb_serial_mode {
 	/* Nobody: RS-232, or an adapter that switches by itself, as most USB adapters do. */
 	OMB_SERIAL_RS232,
-	/* The driver of the port, with its RTS line. Many drivers cannot do this. */
+	/* The driver of the port, with its RTS line. Many drivers cannot do this. The mode stays set
+	 * after the port is closed. */
 	OMB_SERIAL_RS485,
 };
 
@@ -65,7 +66,7 @@ struct omb_serial_settings {
 	uint32_t piece_gap_ms;
 	/* The line returns the sent bytes, as some RS-485 circuits do. The client then compares and
 	 * drops them. If this does not fit the line, requests fail with OMB_ERROR_LINE, or with
-	 * OMB_ERROR_TIMEOUT for codes 5 and 6; without it, an echo passes for the reply to these two. */
+	 * OMB_ERROR_TIMEOUT for codes 5 and 6; without it, an echo can pass for the reply to these two. */
 	bool local_echo;
 };
 
@@ -88,6 +89,10 @@ struct omb_serial {
  * OMB_ERROR_NOT_SUPPORTED: the driver does not accept the baud rate, the parity or the stop bits, or
  *     cannot switch RS-485. For an adapter that switches by itself, use OMB_SERIAL_RS232. The pseudo
  *     terminals of Linux have no parity: use OMB_PARITY_NONE there.
+ *
+ * No slave can answer before the whole request has left at the baud rate, so earlier bytes are dropped.
+ * A pseudo terminal or another line without real timing must not answer faster, or requests fail with
+ * OMB_ERROR_TIMEOUT; a high baud rate helps there.
  *
  * device and serial must stay in place as long as a client uses them; the settings are copied, and
  * may be NULL for the defaults. The library does not notice another program on the same port, which

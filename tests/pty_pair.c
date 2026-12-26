@@ -15,13 +15,14 @@
 #include "run_command.h"
 #include <signal.h>
 
-/* Passes on what one end has sent. */
+/* Passes on what one end has sent, after the time that a real line needs for it. */
 static void pass(const struct pty *from, const struct pty *to)
 {
 	uint8_t data[512];
 	ssize_t count = read(from->line, data, sizeof(data));
 
 	pty_require(count > 0, "read from the line");
+	pty_line_time(from, (size_t)count);
 	pty_send(to, data, (size_t)count);
 }
 

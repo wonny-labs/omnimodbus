@@ -22,7 +22,7 @@
 #include <omnimodbus/rtu_frame.h>
 
 #define UNIT     1U
-#define PAUSE_MS 10 /* a pseudo terminal has no timing, and the master sends a request at once */
+#define PAUSE_MS 10 /* the master sends a request at once */
 
 static struct pty pty;
 static uint8_t data[OMB_RTU_FRAME_MAX + 8U];
@@ -44,6 +44,7 @@ static void answer(void)
 						request.pdu_length, &reply[OMB_RTU_HEADER_LENGTH],
 						OMB_PDU_MAX);
 		if (request.unit != OMB_RTU_BROADCAST) {
+			pty_line_time(&pty, length);
 			pty_send(&pty, reply,
 				 omb_rtu_frame_finish(reply, sizeof(reply), UNIT, OMB_RTU_UNIT_MAX,
 						      reply_length));

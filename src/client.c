@@ -484,13 +484,19 @@ static enum omb_result step_clearing_line(struct omb_client *client, uint64_t no
 	uint64_t free_us;
 
 	if (client->deadline_us == AT_ONCE) {
-		client->limit_us =
-			after(later(now_us, client->quiet_until_us), client->settings.reply_ms, REPLY_MS);
+		const uint64_t start_us = later(now_us, client->quiet_until_us);
+
+		/* Also enough for the silence itself when the time for a reply is very short. */
+		client->limit_us = later(after(start_us, client->settings.reply_ms, REPLY_MS),
+					 start_us + 2U * (uint64_t)transport->piece_gap_us);
 	}
 	if (result != OMB_OK) {
 		return fail_and_close(client, result);
 	}
 	drop_from_line(client, &received, OMB_ERROR_TIMEOUT);
+	if (now_us >= client->limit_us) {
+		return fail(client, OMB_ERROR_TIMEOUT);
+	}
 	free_us = client->last_byte_us +
 		  (client->unsettled ? transport->piece_gap_us : transport->silence_us);
 	free_us = later(free_us, client->quiet_until_us);
@@ -502,8 +508,8 @@ static enum omb_result step_clearing_line(struct omb_client *client, uint64_t no
 				      time_on_line(client);
 		return OMB_PENDING;
 	}
-	client->deadline_us = free_us;
-	return now_us < client->limit_us ? OMB_PENDING : fail(client, OMB_ERROR_TIMEOUT);
+	client->deadline_us = free_us < client->limit_us ? free_us : client->limit_us;
+	return OMB_PENDING;
 }
 
 static enum omb_result step_clearing(struct omb_client *client, uint64_t now_us)
@@ -553,11 +559,45 @@ static enum omb_result step_sending(struct omb_client *client, uint64_t now_us)
 					    : fail_and_close(client, OMB_ERROR_TIMEOUT);
 }
 
+/* Whether the request has left. On a serial line without an echo, what came before that is no reply,
+ * so it is dropped. The order matters: bytes that were read before sent() was false came too early,
+ * but when it is true, they can be the start of the reply, and stay. */
+static enum omb_result has_left(struct omb_client *client, bool *left)
+{
+	const struct omb_transport *transport = client->transport;
+	struct omb_received received = {0};
+
+	do {
+		if (is_serial(client) && !transport->local_echo) {
+			enum omb_result result = transport->ops->receive(
+				transport->context, CHANNEL, client->decoder.buffer,
+				omb_rtu_reply_missing(client->decoder.buffer, 0U), &received);
+
+			if (result != OMB_OK) {
+				return result;
+			}
+		}
+		*left = transport->ops->sent(transport->context, CHANNEL);
+		if (!*left || received.damaged || is_broadcast(client)) {
+			drop_from_line(client, &received, OMB_ERROR_TIMEOUT);
+		} else if (received.count > 0U) {
+			client->decoder.length = received.count;
+			client->in_message = true;
+		}
+	} while (!*left && (received.count > 0U || received.damaged));
+	return OMB_OK;
+}
+
 static enum omb_result step_leaving(struct omb_client *client, uint64_t now_us)
 {
 	const struct omb_transport *transport = client->transport;
+	bool left;
+	enum omb_result result = has_left(client, &left);
 
-	if (!transport->ops->sent(transport->context, CHANNEL)) {
+	if (result != OMB_OK) {
+		return fail_and_close(client, result);
+	}
+	if (!left) {
 		if (now_us >= client->limit_us) {
 			/* The request could still leave at any time; closing discards it. */
 			return fail_and_close(client, OMB_ERROR_TIMEOUT);
@@ -704,6 +744,7 @@ static enum omb_result take_from_line(struct omb_client *client, uint64_t now_us
 		trace(client, false, result, client->decoder.buffer, client->decoder.length);
 		end_message(client);
 		client->other_unit = true;
+		client->unsettled = true;
 		client->deadline_us = AT_ONCE;
 		return now_us < client->reply_deadline_us || may_look_once_more(client, now_us)
 			       ? OMB_PENDING
@@ -717,6 +758,7 @@ static enum omb_result take_from_line(struct omb_client *client, uint64_t now_us
 	}
 	trace(client, false, OMB_OK, client->decoder.buffer, client->decoder.length);
 	end_message(client);
+	client->unsettled = false;
 	return finish(client, result);
 }
 
@@ -760,6 +802,15 @@ static enum omb_result step_receiving_line(struct omb_client *client, uint64_t n
 	}
 	if (missing > 0U && client->in_message) {
 		client->deadline_us = client->last_byte_us + client->transport->piece_gap_us;
+		if (now_us < client->deadline_us && client->overtime_end_us != 0U) {
+			/* After a frame of another unit, the next one gets no time of its own. */
+			if (now_us >= client->overtime_end_us) {
+				return fail_on_line(client, OMB_ERROR_UNIT_MISMATCH);
+			}
+			if (client->overtime_end_us < client->deadline_us) {
+				client->deadline_us = client->overtime_end_us;
+			}
+		}
 		if (now_us < client->deadline_us) {
 			return OMB_PENDING;
 		}
@@ -803,10 +854,13 @@ static unsigned int events_of(const struct omb_client *client)
 		return OMB_WANT_SEND;
 	case CLEARING:
 		return is_serial(client) ? OMB_WANT_RECEIVE : OMB_WANT_RECEIVE | OMB_WANT_SEND;
+	case LEAVING:
+		/* An echo stays in the system until the request has left. */
+		return client->transport->local_echo ? 0U : OMB_WANT_RECEIVE;
 	case RECEIVING:
 		return OMB_WANT_RECEIVE;
 	default:
-		return 0U; /* only time, in LEAVING */
+		return 0U;
 	}
 }
 

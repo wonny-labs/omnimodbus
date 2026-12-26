@@ -116,6 +116,9 @@ static enum omb_result exchange(const uint8_t *request, size_t request_length, c
 	CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), UNIT, 247U, request_length),
 		  request_length + 3U);
 	CHECK_BYTES(received, frame, request_length + 3U);
+	/* No slave answers before the request has left. */
+	while (!serial.transport.ops->sent(&serial, 0U)) {
+	}
 	memcpy(&frame[1], answer, answer_length);
 	pty_send(&pty, frame,
 		 omb_rtu_frame_finish(frame, sizeof(frame), UNIT, 247U, answer_length));

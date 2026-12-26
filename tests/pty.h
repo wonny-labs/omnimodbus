@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * A pseudo terminal in place of a serial line: the test holds one end, and the other one has the
- * name of a device. It has no timing and no parity. A program that the test starts gets neither
+ * name of a device. It has no parity, and no timing: pty_line_time() makes up for that. A program that the test starts gets neither
  * descriptor. A failure of the test's own calls ends the program. The including file defines
  * _XOPEN_SOURCE as 700 first.
  */
@@ -71,6 +71,45 @@ static inline void pty_close(struct pty *pty)
 static inline void pty_send(const struct pty *pty, const uint8_t *data, size_t length)
 {
 	pty_require(write(pty->line, data, length) == (ssize_t)length, "write to the line");
+}
+
+/* The baud rate that a program has set for the device; 9600 for one without a name. */
+static inline unsigned long pty_baud(const struct pty *pty)
+{
+	struct termios settings;
+	speed_t speed;
+
+	pty_require(tcgetattr(pty->device, &settings) == 0, "tcgetattr");
+	speed = cfgetospeed(&settings);
+#ifdef __APPLE__
+	return speed > 0 ? speed : 9600UL; /* the number itself */
+#else
+	switch (speed) {
+	case B1200:
+		return 1200UL;
+	case B2400:
+		return 2400UL;
+	case B4800:
+		return 4800UL;
+	case B19200:
+		return 19200UL;
+	case B38400:
+		return 38400UL;
+	case B57600:
+		return 57600UL;
+	case B115200:
+		return 115200UL;
+	default:
+		return 9600UL;
+	}
+#endif
+}
+
+/* Waits as long as a real line needs for so many characters of up to 12 bits. A master drops what
+ * comes earlier, because no slave can answer a request that has not arrived. */
+static inline void pty_line_time(const struct pty *pty, size_t length)
+{
+	(void)poll(NULL, 0, (int)(length * 12000UL / pty_baud(pty)) + 1);
 }
 
 /* Receives exactly length bytes. */
