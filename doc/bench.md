@@ -2,7 +2,7 @@
 
 For the developer who runs the library on real serial ports and RS-485 and sends the results back. It says how to wire, build, run, check and record each test. These are the bench runs of step 13 of the [design](design.md#10-tests-and-steps), for SER-1, SER-6, API-7 and QUA-9 of the [requirements](requirements.md). Owner of this page: the maintainers.
 
-**Status: no test on this page has been run on hardware.** The commands for Linux that use only this library were tried on pseudo terminals on macOS; the outputs shown come from those runs or from the source. The libmodbus, WSL and Zephyr board steps were not run at all.
+**Status: no test on this page has been run on hardware.** Run on macOS pseudo terminals, without parity: the T1 commands; the T9 commands; in T2, only 9600 and 115200 baud with 1 stop bit and 19200 with 2; the other unit of T3; 50 runs of the T4 loop at 115200. Nothing else was run; its expected output is from the source.
 
 ## 1. What you need
 
@@ -23,8 +23,13 @@ Some tests need more than plain USB adapters. Mark them "not run" if you do not 
 
 ## 2. Set up
 
-1. **Wire** A to A, B to B, and ground to ground. Vendors name A and B differently: if nothing arrives, swap them (not verified). Terminate the line as your adapters describe (not verified for short bench wires).
-2. **WSL 2 only:** pass both adapters from Windows to WSL with [usbipd-win](https://learn.microsoft.com/en-us/windows/wsl/connect-usb). After installing it, in PowerShell:
+1. **Before you wire for T5, T7, T8 or T12:**
+   - Connect only logic-level signals (3.3 V or 5 V, matching the transceiver and the analyser) to RTS and the analyser, never an RS-232 port directly.
+   - Probe the logic side of the transceiver (RO, DI, DE), not A and B, unless the analyser is rated for them.
+   - For T7, T8 and T12, keep A and B disconnected at first. Check with the analyser that DE is inactive while the port is idle and active while it sends; connect the line only then. With the wrong level, both ends drive the line.
+   - If the level is wrong, do not connect the line: add an inverter (T7, T8), or change `GPIO_ACTIVE_HIGH` or `_LOW` in the overlay (T12). Without that, mark the test "not run".
+2. **Wire** A to A, B to B, and ground to ground. Vendors name A and B differently: if nothing arrives, swap them (not verified). Terminate the line as your adapters describe (not verified for short bench wires).
+3. **WSL 2 only:** pass both adapters from Windows to WSL with [usbipd-win](https://learn.microsoft.com/en-us/windows/wsl/connect-usb). After installing it, in PowerShell:
 
    ```powershell
    usbipd list
@@ -33,8 +38,8 @@ Some tests need more than plain USB adapters. Mark them "not run" if you do not 
    ```
 
    In WSL, `lsusb` shows the adapter. That `/dev/ttyUSB0` then appears with the WSL kernel is not verified. USB forwarding may also change the timing (not verified), so note that you used WSL.
-3. **Right to open the ports:** on Ubuntu, `sudo usermod -aG dialout $USER`, then log in again.
-4. **Build** in the folder of the library. For T6 and T11, install libmodbus first (Ubuntu or Debian):
+4. **Right to open the ports:** on Ubuntu, `sudo usermod -aG dialout $USER`, then log in again.
+5. **Build** in the folder of the library. For T6 and T11, install libmodbus first (Ubuntu or Debian):
 
    ```sh
    sudo apt install libmodbus-dev
@@ -44,7 +49,7 @@ Some tests need more than plain USB adapters. Mark them "not run" if you do not 
    ```
 
    All tests must pass before you continue.
-5. **Record the setup**, and keep each terminal session in a file (`script bench-2.log` and so on in the other terminals):
+6. **Record the setup**, and keep each terminal session in a file (`script bench-2.log` and so on in the other terminals):
 
    ```sh
    script bench-1.log
@@ -56,7 +61,7 @@ Some tests need more than plain USB adapters. Mark them "not run" if you do not 
    dpkg -s libmodbus-dev | grep Version
    ```
 
-6. **Set the names** that the tests use. Adapter `A` is the master's end and `B` the slave's end:
+7. **Set the names** that the tests use. Adapter `A` is the master's end and `B` the slave's end:
 
    ```sh
    M=build/examples/omnimodbus_rtu_master
@@ -120,19 +125,19 @@ $M $A                        # the line still works
 
 ```sh
 $S -b 115200 $B              # terminal 1
-fail=0
-for i in $(seq 1000); do
+n=1000; fail=0
+for i in $(seq $n); do
   $M -b 115200 -n 100 $A $(seq 1 100) >/dev/null || fail=$((fail+1))
 done
-echo "$fail of 1000 failed"
+echo "$fail of $n failed"
 ```
 
 - **Expected:** `0 of 1000 failed`.
-- **Pass:** no failure. Repeat with `-b 9600` on both ends and 100 runs. **Record:** both counts and each different error text.
+- **Pass:** no failure. Repeat with `-b 9600` on both ends and `n=100`. **Record:** both counts and each different error text.
 
 ### T5 Reply timing (SER-2)
 
-Capture the line with the analyser, decoded as serial data, during `$M -b <rate> -a 10 $A 11 22 33` against a slave at the same rate, for 9600 and 115200. The run sends two requests: a write and a read.
+Capture RO and DI of a transceiver with the analyser (section 2), decoded as serial data, during `$M -b <rate> -a 10 $A 11 22 33` against a slave at the same rate, for 9600 and 115200. The run sends two requests: a write and a read.
 
 - **Expected:** each reply starts at least 3.5 characters after its request (about 4.0 ms at 9600 baud with parity), or 1.75 ms above 19200 baud. The same silence lies between the first reply and the second request. USB adapters add delay.
 - **Pass:** no gap is shorter than that, and every run succeeds. **Record:** the captures; the two gaps; the longest pause inside a frame.
@@ -167,7 +172,7 @@ $S -b 9600 $B                  # terminal 1; add -r if B is that port
 $M -r -b 9600 -a 10 $A 11 22 33
 ```
 
-Repeat at 115200. Capture the direction signal and the line.
+Repeat at 115200. Capture DE, DI and RO.
 
 - **Expected:** the same three registers as in T1. On a port without support, `not supported by the driver` (the slave adds the device name).
 - **Pass:** the direction switches to sending before the first start bit, back after the last stop bit, and before the reply starts, at both rates; every run succeeds.
@@ -177,7 +182,9 @@ To record the FTDI result, also run `$M -r $A` with the FTDI adapter as A: expec
 
 ### T8 RS-485 switched by the library (API-7)
 
-`-t` makes the library set RTS itself. Give it to the end whose RTS you probe:
+`-t` makes the library set RTS itself. **Run T8 before T7 on the same port:** the driver keeps the RS-485 mode of T7, and `-t` is then refused with `not supported by the driver`. Switching the mode off again is not verified. Without T7 before it, this text means that the port has no RTS a program can switch, or that its RS-485 mode is on already, for example from the devicetree.
+
+Give `-t` to the end whose RTS you probe:
 
 ```sh
 $S -b 9600 $B                  # terminal 1
@@ -187,9 +194,9 @@ for i in $(seq 100); do $M -t -b 9600 $A >/dev/null || echo fail; done
 
 Repeat at 19200 and 115200, on both ends.
 
-- **Before you wire:** on TTL-level adapters the RTS pin is low while RTS is set (from the signal's definition; check with the analyser, not verified). The examples cannot choose the level or the delays, so a transceiver that needs the other level needs an inverter.
+- **Level:** on TTL-level adapters the RTS pin is low while RTS is set (from the signal's definition; check with the analyser, not verified). The examples cannot choose the level or the delays, so a transceiver that needs the other level needs an inverter.
 - **Expected:** the registers as in T1; no `fail`. The line is released up to about 2 ms after the last bit, so at 115200 baud a fast reply can lose its start and give an error.
-- **Pass:** RTS is set before the first start bit and released after the last stop bit; no `fail` at 9600 and 19200. **Record:** captures at each rate, the release delay, the count of `fail`, the level of RTS after the program ended, and whether the last characters were cut off.
+- **Pass:** RTS is set before the first start bit and released after the last stop bit; no `fail` at 9600. At 19200 and 115200 there is no pass limit, only the count, because of the 2 ms. **Record:** DE, DI and RO captures, the release delay, the count of `fail`, the level of RTS after the program ended, and whether the last characters were cut off.
 
 ### T9 Local echo (SER-7)
 
@@ -204,7 +211,7 @@ $M -a 10 $A 11 22 33           # on an echoing end, without -e
 And on a line without echo: `$M -e -a 10 $A 11 22 33`.
 
 - **Expected:** with the right setting, the registers. Echo without `-e`: `wrong checksum`. `-e` without echo: `error on the serial line`. These two texts come from a simulated line; `time limit passed` is also possible.
-- **Pass:** the registers with the right setting, an error with each wrong one. Then run the loop of T4 with `-e`: no failure. **Record:** outputs, and what causes the echo.
+- **Pass:** the registers with the right setting, any error with each wrong one. Then run the loop of T4 with `-e`: no failure. **Record:** outputs, and what causes the echo.
 
 ## 4. Tests with a Zephyr board
 
@@ -225,10 +232,13 @@ cmake --build build-board-slave
 west flash -d build-board-slave
 ```
 
-`west flash` for a folder made with `cmake` is not verified; use your board's way if it fails. Then run `$M -a 10 $A 11 22 33`, `$M -a 20 $A` and the loop of T4 at the board's rate. For T4, build with `-DCONFIG_EXAMPLE_BAUD=115200 -DCONFIG_SYS_CLOCK_TICKS_PER_SEC=2000`.
+`west flash` for a folder made with `cmake` is not verified; use your board's way if it fails.
 
-- **Expected:** the board's console prints `unit 1 at 19200 baud`; the Linux master prints what T1 shows; `0 of 1000 failed`.
-- **Pass:** as expected. **Record:** board, overlay, build options, console and master output. Also try `$M -b 115200 -P odd $A`: expected `time limit passed`. With the Kinetis UART or the Renesas RA SAU the board replies all the same, as SER-4 says, and the master reports an error; the analyser shows the reply.
+1. With the build above (19200 baud), run `$M -a 10 $A 11 22 33` and `$M -a 20 $A`.
+2. Build again with `-DCONFIG_EXAMPLE_BAUD=115200 -DCONFIG_SYS_CLOCK_TICKS_PER_SEC=2000`, flash, and run the loop of T4.
+
+- **Expected:** the board's console prints `unit 1 at 19200 baud`, then `unit 1 at 115200 baud`; the Linux master prints what T1 shows; `0 of 1000 failed`.
+- **Pass:** as expected. **Record:** board, overlay, build options, console and master output. With the second build, also try `$M -b 115200 -P odd $A`: expected `time limit passed`. With the Kinetis UART or the Renesas RA SAU the board replies all the same, as SER-4 says, and the master reports an error; the analyser shows the reply.
 
 ### T11 Zephyr master, libmodbus slave (QUA-9)
 
@@ -248,7 +258,10 @@ west flash -d build-board-master
 
 ### T12 Direction pins on Zephyr (SER-6)
 
-During T10 or T11, at 9600 and 115200 (rebuild with the rate), capture the driver enable pin and the line.
+Capture DE, DI and RO at both rates:
+
+- **9600:** build T10 with `-DCONFIG_EXAMPLE_BAUD=9600` and run `$M -b 9600 $A`. For the Zephyr master, build `rtu_master` with that option only, run `$S -b 9600 $A`, then reset the board.
+- **115200:** use the second build of T10, or T11.
 
 - **Pass:** the driver is on before the first start bit, off after the last stop bit, and off before the other end starts to send. **Record:** captures, the time from the last stop bit to the release, the tick rate.
 
@@ -256,7 +269,8 @@ During T10 or T11, at 9600 and 115200 (rebuild with the rate), capture the drive
 
 - SER-1 as interop at all settings: no program of the repository runs libmodbus at other than 115200 baud without parity.
 - A libmodbus master against a Zephyr slave: the libmodbus master needs larger tables than the example slave has.
-- pymodbus (QUA-9, for what libmodbus lacks): the repository has no pymodbus programs.
+- SER-6 on Linux stays open without a serial port whose driver supports RS-485.
+- pymodbus (QUA-9, for what libmodbus does not offer): no step of this page runs it.
 - RTS delays, the RTS low level and a caller's own direction function (API-7): the examples have no option for them.
 - Long fuzzing, the other part of step 13, needs no hardware.
 
