@@ -33,6 +33,32 @@ if(UNIX)
     omnimodbus.tcp_socket PROPERTIES TIMEOUT 60)
 endif()
 
+# Every header in C++. The library itself needs only a C compiler.
+include(CheckLanguage)
+check_language(CXX)
+if(CMAKE_CXX_COMPILER)
+  enable_language(CXX)
+  file(GLOB headers CONFIGURE_DEPENDS "${omnimodbus_SOURCE_DIR}/include/omnimodbus/*.h")
+  set(all_headers "")
+  foreach(header IN LISTS headers)
+    get_filename_component(header "${header}" NAME)
+    # tcp.h needs POSIX sockets.
+    if(UNIX OR NOT header STREQUAL "tcp.h")
+      string(APPEND all_headers "#include <omnimodbus/${header}>\n")
+    endif()
+  endforeach()
+  file(CONFIGURE OUTPUT cpp/all_headers.h CONTENT "${all_headers}" @ONLY)
+  add_executable(omnimodbus_test_headers test_headers.cpp)
+  target_include_directories(omnimodbus_test_headers PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/cpp")
+  target_link_libraries(omnimodbus_test_headers PRIVATE omnimodbus)
+  set_target_properties(omnimodbus_test_headers PROPERTIES CXX_STANDARD 11
+    CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+  add_test(NAME omnimodbus.headers_cpp COMMAND omnimodbus_test_headers)
+  set_tests_properties(omnimodbus.headers_cpp PROPERTIES TIMEOUT 60)
+else()
+  message(STATUS "C++ test of the headers: left out, because there is no C++ compiler")
+endif()
+
 # Fuzz targets. Without a fuzzer, each runs a fixed row of random inputs.
 option(OMNIMODBUS_LIBFUZZER "Build the fuzz targets with libFuzzer; needs Clang" OFF)
 set(fuzzed_library omnimodbus)
