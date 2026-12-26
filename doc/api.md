@@ -134,7 +134,7 @@ In the settings, 0 means the default. `callbacks`, `connections` and `connection
 | `begin`, `end` | none | Called around each request, for a lock |
 | `message_gap_ms` | no limit | TCP: from one byte of a request to the next |
 | `whole_message_ms` | 5000 | TCP: from the first to the last byte of a request |
-| `reply_ms` | 5000 | Time for a client, or for the serial driver, to take a reply |
+| `send_ms` | 5000 | Time to send a reply: for a TCP client to take it, or for the serial driver to send it |
 | `idle_ms` | never | TCP: closes a connection without a request for this time |
 | `replace_idle_ms` | 60000 | TCP: how long a connection must be idle before a new client can take its place |
 | `trace`, `trace_context` | none | A function that gets each frame |
@@ -239,7 +239,7 @@ The settings `baud`, `parity`, `stop_bits`, `silence_us` and `local_echo` are th
 | `OMNIMODBUS_WRITE_BITS_MAX` | 1968 |
 | `OMNIMODBUS_READ_REGISTERS_MAX` | 125 |
 | `OMNIMODBUS_WRITE_REGISTERS_MAX` | 123 |
-| `OMNIMODBUS_READ_WRITE_REGISTERS_MAX` (registers that code 23 writes) | 121 |
+| `OMNIMODBUS_WRITE_READ_REGISTERS_WRITE_MAX` (registers that code 23 writes) | 121 |
 | `OMNIMODBUS_PDU_MAX` | 253 bytes |
 
 `OMNIMODBUS_BITS_TO_BYTES()` gives the size of an array for a number of bits. `OMNIMODBUS_EXCEPTION_FLAG` marks the function code of an exception reply.

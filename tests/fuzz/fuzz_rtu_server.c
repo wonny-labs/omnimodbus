@@ -256,7 +256,7 @@ static void open_line(struct omnimodbus_server *server, uint8_t setup)
 		.connection_count = 1U,
 		.unit = UNIT,
 		.request_age_ms = AGE / MS,
-		.reply_ms = REPLY / MS,
+		.send_ms = REPLY / MS,
 		.begin = begin_request,
 		.end = end_request,
 		.trace = check_trace,

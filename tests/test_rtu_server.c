@@ -791,7 +791,7 @@ static void a_reply_that_never_leaves_ends_the_server(void)
 	for (unsigned int i = 0U; i < 2U; i++) {
 		uint64_t start_us;
 
-		begin(&(const struct omnimodbus_server_settings){.reply_ms = i == 0U ? 0U : 700U});
+		begin(&(const struct omnimodbus_server_settings){.send_ms = i == 0U ? 0U : 700U});
 		if (i == 0U) {
 			sim.line_free_us = OMNIMODBUS_NEVER;
 		} else {
@@ -821,7 +821,7 @@ static void a_driver_that_goes_on_too_late_ends_the_server(void)
 	for (unsigned int i = 0U; i < 3U; i++) {
 		uint64_t limit_us;
 
-		begin(&(const struct omnimodbus_server_settings){.reply_ms = 700U});
+		begin(&(const struct omnimodbus_server_settings){.send_ms = 700U});
 		ask(UNIT, 0x06, 3, 0x0BB0);
 		CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_OK);
 		be_busy(SILENCE);

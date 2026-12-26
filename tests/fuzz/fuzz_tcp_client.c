@@ -160,7 +160,7 @@ static uint16_t number_in(const struct omnimodbus_request *request, const struct
 		return results->bits[0];
 	case OMNIMODBUS_READ_HOLDING_REGISTERS:
 	case OMNIMODBUS_READ_INPUT_REGISTERS:
-	case OMNIMODBUS_READ_WRITE_REGISTERS:
+	case OMNIMODBUS_WRITE_READ_REGISTERS:
 		return results->registers[0];
 	case OMNIMODBUS_REPORT_SERVER_ID:
 		return results->reply_length == 1U ? results->reply[0] : 0xFFFFU;
@@ -179,7 +179,7 @@ static void run_request(struct omnimodbus_client *client,
 		OMNIMODBUS_WRITE_SINGLE_COIL,        OMNIMODBUS_WRITE_SINGLE_REGISTER,
 		OMNIMODBUS_WRITE_MULTIPLE_COILS,     OMNIMODBUS_REPORT_SERVER_ID,
 		OMNIMODBUS_WRITE_MULTIPLE_REGISTERS, OMNIMODBUS_MASK_WRITE_REGISTER,
-		OMNIMODBUS_READ_WRITE_REGISTERS,
+		OMNIMODBUS_WRITE_READ_REGISTERS,
 	};
 	static const uint16_t values[2] = {0x1234U, 0x5678U};
 	static const uint8_t bits[1] = {0xA5U};
@@ -193,7 +193,7 @@ static void run_request(struct omnimodbus_client *client,
 		.function = function,
 		/* Only the reads use the address with the number of the request. */
 		.address = function >= OMNIMODBUS_WRITE_SINGLE_COIL &&
-					   function < OMNIMODBUS_READ_WRITE_REGISTERS
+					   function < OMNIMODBUS_WRITE_READ_REGISTERS
 				   ? 100U
 				   : 0U,
 		.quantity = function <= OMNIMODBUS_READ_DISCRETE_INPUTS ||

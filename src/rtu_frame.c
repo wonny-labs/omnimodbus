@@ -156,7 +156,7 @@ static size_t request_length(const uint8_t *pdu, size_t length)
 		return counted_length(pdu, length, 1U);
 	case OMNIMODBUS_MASK_WRITE_REGISTER:
 		return 7U;
-	case OMNIMODBUS_READ_WRITE_REGISTERS:
+	case OMNIMODBUS_WRITE_READ_REGISTERS:
 		return counted_length(pdu, length, 9U);
 	case READ_FIFO_QUEUE:
 		return 3U;
@@ -185,7 +185,7 @@ static size_t reply_length(const uint8_t *pdu, size_t length)
 	case OMNIMODBUS_REPORT_SERVER_ID:
 	case READ_FILE_RECORD:
 	case WRITE_FILE_RECORD:
-	case OMNIMODBUS_READ_WRITE_REGISTERS:
+	case OMNIMODBUS_WRITE_READ_REGISTERS:
 		return counted_length(pdu, length, 1U);
 	case OMNIMODBUS_WRITE_SINGLE_COIL:
 	case OMNIMODBUS_WRITE_SINGLE_REGISTER:

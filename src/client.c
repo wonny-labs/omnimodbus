@@ -226,7 +226,7 @@ static size_t build_pdu(uint8_t *pdu, const struct omnimodbus_request *request)
 	case OMNIMODBUS_MASK_WRITE_REGISTER:
 		return omnimodbus_request_mask_write_register(pdu, size, address, request->and_mask,
 							      request->or_mask);
-	case OMNIMODBUS_READ_WRITE_REGISTERS:
+	case OMNIMODBUS_WRITE_READ_REGISTERS:
 		if (request->write_registers == NULL || request->registers == NULL) {
 			return 0U;
 		}
@@ -387,7 +387,7 @@ static enum omnimodbus_result take_reply(struct omnimodbus_client *client, const
 		break;
 	case OMNIMODBUS_READ_HOLDING_REGISTERS:
 	case OMNIMODBUS_READ_INPUT_REGISTERS:
-	case OMNIMODBUS_READ_WRITE_REGISTERS:
+	case OMNIMODBUS_WRITE_READ_REGISTERS:
 		omnimodbus_get_registers(client->registers, data, pdu[1] / 2U);
 		break;
 	case OMNIMODBUS_REPORT_SERVER_ID:
@@ -1112,7 +1112,7 @@ enum omnimodbus_result omnimodbus_write_read_registers(struct omnimodbus_client 
 						       uint16_t read_quantity, uint16_t *registers)
 {
 	const struct omnimodbus_request request = {.unit = unit,
-						   .function = OMNIMODBUS_READ_WRITE_REGISTERS,
+						   .function = OMNIMODBUS_WRITE_READ_REGISTERS,
 						   .address = read_address,
 						   .quantity = read_quantity,
 						   .write_address = write_address,

@@ -409,7 +409,7 @@ static void a_client_that_never_reads_is_closed_and_the_others_go_on(void)
 		memcpy(&requests[i * sizeof(big)], big, sizeof(big));
 	}
 	CHECK_INT(open_station(&station, 1U, "127.0.0.1", 0U,
-			       (struct omnimodbus_server_settings){.reply_ms = REPLY_LIMIT_MS}),
+			       (struct omnimodbus_server_settings){.send_ms = REPLY_LIMIT_MS}),
 		  OMNIMODBUS_OK);
 	greedy = connect_to(omnimodbus_tcp_port(&station.tcp), 16384);
 	loopback_require(fcntl(greedy, F_SETFL, O_NONBLOCK) == 0, "O_NONBLOCK");

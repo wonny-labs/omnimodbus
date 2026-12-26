@@ -14,7 +14,7 @@
 #include <string.h>
 
 #define WHOLE_MESSAGE_MS 5000U
-#define REPLY_MS         5000U
+#define SEND_MS          5000U
 #define REPLACE_IDLE_MS  60000U
 #define REQUEST_AGE_MS   500U
 
@@ -195,7 +195,7 @@ static void answer(const struct omnimodbus_server *server, size_t channel,
 	connection->sent = 0U;
 	connection->phase = REPLYING;
 	/* The callbacks may have taken long, and that is not the client's time. */
-	connection->deadline_us = after(now_us(server), settings->reply_ms, REPLY_MS);
+	connection->deadline_us = after(now_us(server), settings->send_ms, SEND_MS);
 }
 
 /* When the message that has begun must end or go on. */
@@ -430,7 +430,7 @@ static void answer_line(const struct omnimodbus_server *server,
 	connection->sent = 0U;
 	connection->left_us = 0U;
 	connection->limit_us =
-		after(now_us(server), settings->reply_ms, REPLY_MS) +
+		after(now_us(server), settings->send_ms, SEND_MS) +
 		(uint64_t)connection->reply_length * server->transport->character_us;
 	connection->phase = REPLYING;
 }

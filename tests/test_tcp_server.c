@@ -377,7 +377,7 @@ static void a_client_that_takes_no_reply_loses_its_connection(void)
 	omnimodbus_server_close(&server);
 
 	/* Bytes one by one do not extend the time. */
-	begin(2, &(const struct omnimodbus_server_settings){.reply_ms = 30});
+	begin(2, &(const struct omnimodbus_server_settings){.send_ms = 30});
 	peer = connect_peer(0);
 	peer->send_max = 1;
 	ask(peer, 1, 1);
@@ -531,7 +531,7 @@ static void a_working_client_keeps_its_place(void)
 
 	/* In the middle of a request or a reply, and with a request that has just come. */
 	begin(3, &(const struct omnimodbus_server_settings){
-			 .replace_idle_ms = 50, .whole_message_ms = 9000, .reply_ms = 9000});
+			 .replace_idle_ms = 50, .whole_message_ms = 9000, .send_ms = 9000});
 	connect_peers(3);
 	run_for(100);
 	make_request(request, 1, 1);

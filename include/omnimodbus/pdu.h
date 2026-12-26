@@ -24,12 +24,13 @@ extern "C" {
 /* Set in the function code of an exception reply (APS 7). */
 #define OMNIMODBUS_EXCEPTION_FLAG 0x80U
 
-/* Quantities of one request (APS 6.1 to 6.4, 6.11, 6.12, 6.17). */
-#define OMNIMODBUS_READ_BITS_MAX            2000U
-#define OMNIMODBUS_WRITE_BITS_MAX           1968U
-#define OMNIMODBUS_READ_REGISTERS_MAX       125U
-#define OMNIMODBUS_WRITE_REGISTERS_MAX      123U
-#define OMNIMODBUS_READ_WRITE_REGISTERS_MAX 121U
+/* Quantities of one request (APS 6.1 to 6.4, 6.11, 6.12, 6.17). Code 23 has a limit of its own for
+ * the registers that it writes; it reads up to OMNIMODBUS_READ_REGISTERS_MAX. */
+#define OMNIMODBUS_READ_BITS_MAX                  2000U
+#define OMNIMODBUS_WRITE_BITS_MAX                 1968U
+#define OMNIMODBUS_READ_REGISTERS_MAX             125U
+#define OMNIMODBUS_WRITE_REGISTERS_MAX            123U
+#define OMNIMODBUS_WRITE_READ_REGISTERS_WRITE_MAX 121U
 
 #define OMNIMODBUS_BITS_TO_BYTES(quantity) (((size_t)(quantity) + 7U) / 8U)
 
@@ -44,7 +45,7 @@ enum omnimodbus_function {
 	OMNIMODBUS_WRITE_MULTIPLE_REGISTERS = 0x10,
 	OMNIMODBUS_REPORT_SERVER_ID = 0x11,
 	OMNIMODBUS_MASK_WRITE_REGISTER = 0x16,
-	OMNIMODBUS_READ_WRITE_REGISTERS = 0x17,
+	OMNIMODBUS_WRITE_READ_REGISTERS = 0x17,
 };
 
 /* The result of a call. Applications may store these values, so they are fixed.
@@ -128,7 +129,7 @@ size_t omnimodbus_request_mask_write_register(uint8_t *pdu, size_t size, uint16_
 					      uint16_t and_mask, uint16_t or_mask);
 
 /* Code 23. The server writes first and then reads. The write takes 1 to
- * OMNIMODBUS_READ_WRITE_REGISTERS_MAX registers, the read 1 to OMNIMODBUS_READ_REGISTERS_MAX. */
+ * OMNIMODBUS_WRITE_READ_REGISTERS_WRITE_MAX registers, the read 1 to OMNIMODBUS_READ_REGISTERS_MAX. */
 size_t omnimodbus_request_write_read_registers(uint8_t *pdu, size_t size, uint16_t write_address,
 					       uint16_t write_quantity, const uint16_t *registers,
 					       uint16_t read_address, uint16_t read_quantity);
