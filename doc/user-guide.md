@@ -162,16 +162,18 @@ This is for Linux, for master and slave. With `OMNIMODBUS_SERIAL_RTS`, the libra
 const struct omnimodbus_serial_settings line = {
 	.baud = 9600,
 	.mode = OMNIMODBUS_SERIAL_RTS,
-	.rts_on_send = OMNIMODBUS_RTS_LOW, /* only if your circuit needs it the other way round */
 	.rts_after_ms = 1,
 };
 ```
 
 - **It is less exact.** The line is released up to about 2 ms after the last bit, or later on a busy computer. The start of a reply that comes earlier is lost. If requests time out, check first whether the device can wait longer before it replies.
+- **Level:** if your circuit sends while RTS is low, set `rts_on_send` to `OMNIMODBUS_RTS_LOW`.
 - **Delays:** `rts_before_ms` gives the transceiver time to switch on. Set `rts_after_ms` if the last characters of your frames are cut off: some drivers, often those of USB adapters, cannot tell when the last bit has left.
 - **Step on time.** With your own event loop, step at the deadline: until then, the port holds the line, and no other device can send. The blocking calls do this by themselves.
 - **When it cannot release the line:** if the program is killed while it sends, the line can stay taken until the port is opened again. With RTS high while sending, the system usually makes RTS low by itself.
-- **Another pin than RTS:** set `set_direction` to your own function, for example for a GPIO. The library calls it with `true` before it sends and with `false` after that, and when the port opens. It returns 0, or an `errno` value, and must not wait.
+- **Another pin than RTS:** set `set_direction` to your own function, for example for a GPIO. The library calls it with `true` before it sends and with `false` after that, and when the port opens. It returns 0, or an `errno` value, and must not wait. If it cannot switch to receiving, also when the port closes, your program must release the line itself.
+- **Closing while the port sends** releases the line at once and cuts the frame off.
+- **`OMNIMODBUS_ERROR_NOT_SUPPORTED`** means that the port has no RTS that a program can switch, or that the driver switches already, for example because the devicetree says so. Then use `OMNIMODBUS_SERIAL_RS485`.
 
 ## Serial slave
 
@@ -221,7 +223,7 @@ int main(void)
 [`examples/rtu_slave`](../examples/rtu_slave) is a whole program with all four tables and a command line. The line settings, RS-485 and USB adapters are as for the [serial master](#serial-master).
 
 - **Unit:** needed, 1 to 247, and different for each slave on the line. For one of the reserved units 248 to 255, set `unit_max` to 255 too. The slave ignores requests to other units. It carries out writes to unit 0, the broadcast, and never replies to them. Your data functions see which unit a request has.
-- **Old requests are dropped.** A reply that comes too late would disturb the other units. So a reply begins at most 500 ms after the request, or not at all; `request_age_ms` changes this. Linux does not tell when a byte came in, so the slave counts from its last look at the line, and looks at least every 250 ms. If your program or a data function takes longer than about 200 ms, the slave can drop a request that is still in time. It does not look while it replies, so with long replies at 4800 baud or below, a program that is busy when the reply ends can also lose the next request; a longer `request_age_ms` prevents this. **A write whose data function took too long is carried out without a reply.**
+- **Old requests are dropped.** A reply that comes too late would disturb the other units. So a reply begins at most 500 ms after the request, or not at all; `request_age_ms` changes this. With RS-485, the delay before the first bit comes on top. Linux does not tell when a byte came in, so the slave counts from its last look at the line, and looks at least every 250 ms. If your program or a data function takes longer than about 200 ms, the slave can drop a request that is still in time. It does not look while it replies, so with long replies at 4800 baud or below, a program that is busy when the reply ends can also lose the next request; a longer `request_age_ms` prevents this. **A write whose data function took too long is carried out without a reply.**
 - **Damaged bytes** are dropped, together with everything up to the next pause of 20 ms. The slave also waits for such a pause after it opens the port.
 - **Echo:** set `local_echo` if the line returns the sent bytes. Without it, the slave takes its own reply to code 5, 6 or 22 for a new request, and writes again for ever.
 - **Failures:** `omnimodbus_server_open()` reports a port that does not open. If the port fails later, for example because the adapter was pulled out, or if a reply has not left within 5 s, `omnimodbus_server_run()` returns an error. The latter also happens if your program does not call it for 5 s after a reply has begun. Then close the server and open it again.

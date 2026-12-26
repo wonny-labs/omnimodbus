@@ -120,8 +120,9 @@ enum omnimodbus_result omnimodbus_client_open(struct omnimodbus_client *client,
 					      struct omnimodbus_transport *transport,
 					      const struct omnimodbus_client_settings *settings);
 
-/* Closes the connection and drops an open request. Allowed at any time, also on a client that is
- * zero-initialised or closed. The client can then be opened again, on the same transport too. */
+/* Closes the connection and drops an open request. If a serial line still sends it, the frame is
+ * cut off at once. Allowed at any time, also on a client that is zero-initialised or closed. The
+ * client can then be opened again, on the same transport too. */
 void omnimodbus_client_close(struct omnimodbus_client *client);
 
 /* The blocking calls. Each sends one request to a unit, OMNIMODBUS_UNIT_TCP for a device that is

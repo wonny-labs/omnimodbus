@@ -99,6 +99,7 @@ struct omnimodbus_transport_ops {
 	void (*close)(void *context, size_t channel);
 };
 
+/* Initialise it with zeros and by member name, because a later release can add members. */
 struct omnimodbus_transport {
 	const struct omnimodbus_transport_ops *ops;
 	void *context; /* for the functions above */

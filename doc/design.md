@@ -138,7 +138,7 @@ struct omnimodbus_transport {
 
 A *channel* is one connection. A client and a serial line use channel 0. A TCP server uses the channels from 0 to `channel_count - 1`, and `OMNIMODBUS_LISTENER` for `want` and `close` of the listening socket. A server without interest in a connection, for example while a gateway waits for the serial line, sets `want` to 0. Otherwise bytes that nobody takes would end every wait at once. A client without a request does the same, also while its connection is still opening: nobody would act on the end of that wait, so the program's loop would spin.
 
-A transport that has work at a time of its own, such as switching the direction of a line, sets `step_us`. The deadline of the client or server is then not later, so an own event loop needs nothing new (*project-specific*). The rejected alternative, to ask `sent()` every millisecond, wakes the program without need and cannot begin a frame on time.
+A transport that has work at a time of its own, such as switching the direction of a line, sets `step_us`. The deadline of the client or server is then not later, so an own event loop needs nothing new (*project-specific*). After the calculated end of sending, the state machine still asks `sent()` every millisecond, also during a delay. The rejected alternative, to rely on these questions alone: the first one comes only after that calculated end, which is too late to begin the frame.
 
 The library's transports live in the caller's memory:
 
@@ -453,7 +453,7 @@ How the slave keeps them (*project-specific*):
 - While its reply leaves, it takes nothing but its echo, and other received bytes wait in the system. On a line without real timing, they can already be the next request.
 - If the reply has not left at its limit, the port is closed and `omnimodbus_server_run()` returns `OMNIMODBUS_ERROR_TIMEOUT`, because a part of the reply can still be in the driver. The limit comes before any more sending: what the driver takes after it is behind a gap and no frame. A program that does not step until the limit gets the same result, although the reply may have left.
 
-**Too late to reply.** A slave whose program was busy elsewhere finds an old request. A reply now would collide with other traffic. The slave therefore drops a request whose last byte came in more than 500 ms (settable) ago. If the data functions themselves took longer, or the driver does not take the reply in time, the request is carried out but gets no reply. This is *project-specific* and requirement SER-10.
+**Too late to reply.** A slave whose program was busy elsewhere finds an old request. A reply now would collide with other traffic. The slave therefore drops a request whose last byte came in more than 500 ms (settable) ago. If the data functions themselves took longer, or the driver does not take the reply in time, the request is carried out but gets no reply. The age counts until the port begins to send; an RS-485 delay before the first bit comes on top. This is *project-specific* and requirement SER-10.
 
 - On Zephyr, the interrupt handler notes the time of each byte, so the age is exact.
 - Linux does not tell when a byte came in. There the age counts from the last look at the line that found nothing, so it is never too short, but up to one look too long. The slave asks to be stepped at least every half of the time, 250 ms, also on a quiet line. So a request is in time if the program steps when asked and its data functions take less than about 200 ms. `omnimodbus_server_run()` steps by itself; an own event loop gets the time from the deadline. The price is four wake-ups each second.
@@ -483,9 +483,9 @@ How the slave keeps them (*project-specific*):
 
 **RTS by the library.** No call waits for a delay (QUA-1). `send()` takes the whole frame and switches to sending; the caller keeps the bytes until `sent()` is true, as on Zephyr. `sent()` does the rest, each part at its time: it writes after the delay before, finds the end of the frame, and switches back after the delay after. An error goes to the next `receive()`.
 
-- RTS is set with `TIOCMBIS` and `TIOCMBIC` (*documented but optional*). A driver without them is "not supported", as with RS-485.
-- The frame has left when its calculated time is over, `TIOCOUTQ` is 0, and `TIOCSERGETLSR` reports an empty transmitter (*documented but optional*). `TIOCOUTQ` alone does not count what is in the transmitter. Not every driver has `TIOCSERGETLSR`; then only the first two count, and the delay after must cover the rest.
-- `HUPCL` makes RTS low when the port closes or the program ends. It is switched off only if RTS is low while sending, because the port would then hold the line (*standard* flag, *project-specific* use).
+- RTS is set with `TIOCMBIS` and `TIOCMBIC` (*documented but optional*). A driver without them is "not supported", as with RS-485. So is a driver whose own RS-485 mode is on, because Linux then does not pass RTS on to the port. The rejected alternative, to switch that mode off: it would stay off for other programs, and the driver's way is the better one.
+- The frame has left when its calculated time is over, `TIOCOUTQ` is 0, and `TIOCSERGETLSR` reports an empty transmitter (*documented but optional*). `TIOCOUTQ` alone does not count what is in the transmitter. Not every driver has `TIOCSERGETLSR`; then only the first two count, and the delay after must cover the rest. Any other error of these two ends the frame, because it does not mean "empty".
+- `HUPCL` makes RTS low when the port closes or the program ends. It is switched on if this releases the line, and off if RTS is low while sending, because the port would then hold the line (*standard* flag, *project-specific* use). A driver that does not switch it off is "not supported".
 - **Known limit, a late release:** `poll()` counts in milliseconds, so the line is released up to about 2 ms after the last bit, plus the delay that the system adds. A device may answer after 3.5 characters, which is 1.75 ms above 19200 baud. The start of such a reply is lost. The rejected alternatives: a thread or a signal of the library breaks QUA-3, and a wait in the step breaks QUA-1.
 - **Known limit, a program that does not step** holds the line until its next step. If it is killed while it sends, the line stays taken, unless RTS is high while sending and the system makes it low.
 - The rejected alternative for the delay before: `send()` takes no byte until the delay is over. The slave could then drop its reply as too old after RTS was switched, and nobody would switch back.
@@ -597,7 +597,7 @@ The promise: no input from outside makes a step wait or stops another connection
 | More bytes than the interrupt ring holds | The bytes are marked as damaged; the slave is out of step until a pause |
 | A parity error in a character that was 0 | The frame is dropped, although its checksum fits; on Zephyr, not with every driver (section 6) |
 | The UART stops in the middle of sending | The line is released; the request or the server ends with a system error |
-| RTS or the caller's function fails | The port tries once more to release the line and closes; the request or the server ends with a system error |
+| RTS or the caller's function fails | The port tries again to release the line, at once and when it closes. The request or the server ends with a system error. After a damaged echo or a complete reply, it is the next request |
 | The program closes a serial line while it sends | The frame is cut, the line is released, and close does not wait |
 | The device restarts | Nothing is stored, so nothing can be damaged |
 
