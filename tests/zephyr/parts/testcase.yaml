@@ -16,7 +16,7 @@ tests:
       - CONFIG_MODBUS=y
       - CONFIG_MODBUS_RAW_ADU=y
       - CONFIG_MODBUS_NUMOF_RAW_ADU=1
-  # Without a part of the library.
+  # Every other combination of the parts of the library.
   omnimodbus.build.no_client:
     extra_configs:
       - CONFIG_OMNIMODBUS_CLIENT=n
@@ -26,6 +26,27 @@ tests:
   omnimodbus.build.no_tcp:
     extra_configs:
       - CONFIG_OMNIMODBUS_TCP=n
+  omnimodbus.build.only_client:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_SERVER=n
+      - CONFIG_OMNIMODBUS_TCP=n
+  omnimodbus.build.only_server:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_CLIENT=n
+      - CONFIG_OMNIMODBUS_TCP=n
+  omnimodbus.build.only_tcp:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_CLIENT=n
+      - CONFIG_OMNIMODBUS_SERVER=n
+  omnimodbus.build.only_codec:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_CLIENT=n
+      - CONFIG_OMNIMODBUS_SERVER=n
+      - CONFIG_OMNIMODBUS_TCP=n
+  # Too few poll entries: Kconfig leaves TCP out, and the program would not link with it.
+  omnimodbus.build.one_poll_entry:
+    extra_configs:
+      - CONFIG_ZVFS_POLL_MAX=1
   # Without a network, nothing of it may be needed.
   omnimodbus.build.no_network:
     extra_configs:

@@ -5,7 +5,8 @@
  * A Modbus server on a transport: a TCP server with tcp.h, which serves several clients at the same
  * time in one thread, or a slave on a serial line with serial_linux.h. There are two forms:
  *   - blocking: omb_server_run() in a loop;
- *   - steps: omb_server_step(), which never waits, for a program with its own event loop.
+ *   - steps: omb_server_step(), which never waits, for a program with its own event loop. For TCP on
+ *     Zephyr, tcp.h names an exception to every "never waits" of this file.
  *
  * The data are either arrays, with omb_table_callbacks below, or come from your own functions; see
  * struct omb_server_callbacks in pdu.h.

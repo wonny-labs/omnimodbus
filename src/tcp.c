@@ -3,8 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * The TCP transport on the sockets of POSIX and of Zephyr; the headers state the contract. No socket
- * call waits, because every socket is non-blocking. One exception: when Zephyr's network has no free
- * buffer, a send waits up to CONFIG_NET_TCP_PKT_ALLOC_TIMEOUT all the same.
+ * call waits, because every socket is non-blocking; tcp.h names the exception on Zephyr.
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -145,7 +144,6 @@ static enum omb_result transfer_error(struct omb_tcp *tcp, int error)
 	case EWOULDBLOCK:
 #endif
 	case EINTR:
-	case ENOBUFS: /* Zephyr: others have all network buffers at this moment */
 		return OMB_OK; /* nothing now */
 	case ECONNRESET:
 	case ENOTCONN: /* Zephyr, for a connection that has ended */
@@ -182,7 +180,8 @@ static enum omb_result tcp_send(void *context, size_t channel, const uint8_t *da
 
 	*count = 0U;
 	if (sent < 0) {
-		return transfer_error(tcp, errno);
+		/* Zephyr: others have all network buffers at this moment. */
+		return errno == ENOBUFS ? OMB_OK : transfer_error(tcp, errno);
 	}
 	*count = (size_t)sent;
 	return OMB_OK;
@@ -579,10 +578,15 @@ static enum omb_result ask_for(struct lookup *lookup, const char *host, enum dns
 	k_sem_init(&lookup->done, 0, 1);
 	error = dns_get_addr_info(host, type, &id, take_answer, lookup, time_ms);
 	if (error == 0) {
-		/* The resolver ends the query itself. If it is late, the query is cancelled, and after
-		 * that nothing uses the memory of this function any more. */
-		if (k_sem_take(&lookup->done, K_MSEC(time_ms + 100)) != 0) {
+		/* The resolver ends the query itself; if it is late, it is cancelled. Both call
+		 * take_answer() for the last time, under the resolver's lock, and then release the
+		 * query (resolve.c of 4.5.0, see doc/design.md, section 12). Only after that may
+		 * this function return, because the resolver uses its memory until then. A loop,
+		 * because another query can have the same id and name (the id is always 0 for
+		 * .local) and be cancelled first. */
+		while (k_sem_take(&lookup->done, K_MSEC(time_ms + 100)) != 0) {
 			(void)dns_cancel_addr_info_with_name(host, type, id);
+			time_ms = 0;
 		}
 		return OMB_OK;
 	}

@@ -6,6 +6,7 @@
  * name says what it answers, see serve().
  */
 #include "station.h"
+#include <zephyr/net/dns_resolve.h>
 
 #define HEADER       12U
 #define TYPE_A       1U
@@ -153,6 +154,29 @@ ZTEST(tcp, test_a_lost_question_is_asked_again)
 	zassert_equal(omb_tcp_client(&client_tcp, "lost.example", 502U), OMB_OK);
 	zassert_equal(client_tcp.address_count, 1U);
 	zassert_equal(client_tcp.addresses[0].family, 4U);
+}
+
+static K_SEM_DEFINE(other_lookup, 0, 1);
+
+static void end_other_lookup(enum dns_resolve_status status, struct dns_addrinfo *info, void *data)
+{
+	ARG_UNUSED(status);
+	ARG_UNUSED(data);
+	if (info == NULL) {
+		k_sem_give(&other_lookup);
+	}
+}
+
+/* CONFIG_DNS_NUM_CONCUR_QUERIES is 1: another part of the program uses the resolver. */
+ZTEST(tcp, test_a_busy_resolver_is_an_error_of_the_system)
+{
+	zassert_ok(dns_get_addr_info("silent.example", DNS_QUERY_TYPE_A, NULL, end_other_lookup,
+				     NULL, 300));
+	zassert_equal(omb_tcp_client(&client_tcp, "6.example", 502U), OMB_ERROR_SYSTEM);
+	zassert_equal(client_tcp.transport.system_error, EAGAIN, "errno %d",
+		      client_tcp.transport.system_error);
+	zassert_ok(k_sem_take(&other_lookup, K_SECONDS(2)));
+	zassert_equal(omb_tcp_client(&client_tcp, "6.example", 502U), OMB_OK);
 }
 
 /* The only call that waits has a limit, and leaves nothing behind that the resolver would use. */

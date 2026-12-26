@@ -2,8 +2,8 @@
 # Copyright 2026 The omnimodbus authors
 # SPDX-License-Identifier: Apache-2.0
 #
-# Builds the library without one part after the other, in a new temporary folder, and checks that the
-# functions of this part are not in it and that all others are (ROL-3).
+# Builds the library with every combination of its parts, in a new temporary folder, and checks that
+# it has the functions of these parts and no others (ROL-3).
 # Usage: test_build_options.sh <cmake> <generator> <C compiler> <nm> <folder of the library>
 cmake=$1
 generator=$2
@@ -19,11 +19,12 @@ trap 'exit 1' HUP INT TERM
 functions="codec:omb_server_reply client:omb_client_open server:omb_server_open
 tcp:omb_tcp_client serial:omb_serial_linux"
 
-# check <parts that are left out, in lower case> <option>...
+# check <parts that are left out> <option>...
 check() {
 	without=" $1 "
 	shift
-	folder=$build/$(echo "$without" | tr -d ' ')
+	folder=$build/library
+	rm -rf "$folder"
 	if ! "$cmake" -S "$root" -B "$folder" -G "$generator" -DCMAKE_C_COMPILER="$compiler" \
 		"$@" >"$build/log" 2>&1 || ! "$cmake" --build "$folder" >>"$build/log" 2>&1; then
 		tail -n 40 "$build/log"
@@ -51,13 +52,22 @@ check() {
 	done
 }
 
-check none -DOMNIMODBUS_BUILD_TESTS=OFF
-check client -DOMNIMODBUS_CLIENT=OFF
-check server -DOMNIMODBUS_SERVER=OFF
-check tcp -DOMNIMODBUS_TCP=OFF
-check serial -DOMNIMODBUS_SERIAL=OFF
-check "client server tcp serial" -DOMNIMODBUS_CLIENT=OFF -DOMNIMODBUS_SERVER=OFF \
-	-DOMNIMODBUS_TCP=OFF -DOMNIMODBUS_SERIAL=OFF
+for client in ON OFF; do
+	for server in ON OFF; do
+		for tcp in ON OFF; do
+			for serial in ON OFF; do
+				without=
+				[ $client = ON ] || without="$without client"
+				[ $server = ON ] || without="$without server"
+				[ $tcp = ON ] || without="$without tcp"
+				[ $serial = ON ] || without="$without serial"
+				check "$without" -DOMNIMODBUS_CLIENT=$client \
+					-DOMNIMODBUS_SERVER=$server -DOMNIMODBUS_TCP=$tcp \
+					-DOMNIMODBUS_SERIAL=$serial
+			done
+		done
+	done
+done
 
 # The tests and examples need every part, so this must not give half of them without a word.
 for what in TESTS EXAMPLES; do

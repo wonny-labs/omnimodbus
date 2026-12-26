@@ -7,7 +7,7 @@ There are two ways to use it:
 - **The client and the server**: a client for TCP or as the master of a serial line (RTU), with one call for each request, and a server for TCP or as a slave on a serial line, for arrays or for your own functions. TCP runs on Linux and Zephyr. The serial line runs on Linux; Zephyr follows in a later release.
 - **The codec**, for all other cases: it turns bytes into Modbus requests and replies, and back. Your code does the input and output. This part needs only a C99 compiler and `memcpy()`, `memcmp()` and `memset()`, and it also works as a Zephyr module.
 
-The library starts no thread and allocates no memory; only the lookup of a host name by the C library may use the heap. A call waits only if you use its blocking form. **Modbus has no login and no encryption**: everyone who reaches a server or a serial line can read and change the data. Use it only on a protected network, never directly on the internet. [`SECURITY.md`](SECURITY.md) says how to report a vulnerability.
+The library starts no thread and allocates no memory; only the lookup of a host name by the C library may use the heap. A call waits only if you use its blocking form; TCP on Zephyr has [one exception](#short-waits-on-zephyr). **Modbus has no login and no encryption**: everyone who reaches a server or a serial line can read and change the data. Use it only on a protected network, never directly on the internet. [`SECURITY.md`](SECURITY.md) says how to report a vulnerability.
 
 | Header | Contents |
 |---|---|
@@ -104,7 +104,7 @@ The tests and examples for Linux need all parts.
 
 ## Zephyr
 
-The client and the server for TCP work as on Linux, with the same calls. They use Zephyr's own socket calls, so your program does not need `CONFIG_POSIX_API`. **TCP needs Zephyr 4.4 or later**; an older version gives an error in the build. It is tested with Zephyr 4.5.0, in Zephyr's simulator and on an emulated Arm Cortex-M3, but not yet on a real board.
+The client and the server for TCP work as on Linux, with the same calls. They use Zephyr's own socket calls, so your program does not need `CONFIG_POSIX_API`. **TCP needs Zephyr 4.4 or later**; an older version gives an error in the build, unless you leave TCP out with `CONFIG_OMNIMODBUS_TCP=n`. It is tested with Zephyr 4.5.0, in Zephyr's simulator and on an emulated Arm Cortex-M3, but not yet on a real board.
 
 ### Try the examples
 
@@ -145,16 +145,20 @@ Zephyr's defaults are too small for a server with several clients. For `n` clien
 
 | Setting | At least | If it is too small |
 |---|---|---|
-| `CONFIG_ZVFS_POLL_MAX` | `n` + 1; for a client 2 | `omb_server_open()` returns `OMB_ERROR_SYSTEM` with `ENOMEM`; for a client, the build fails |
+| `CONFIG_ZVFS_POLL_MAX` | `n` + 1; for a client 2 | `omb_server_open()` returns `OMB_ERROR_SYSTEM` with `ENOMEM`. Below 2, `CONFIG_OMNIMODBUS_TCP` is not available |
 | `CONFIG_NET_MAX_CONTEXTS`, `CONFIG_NET_MAX_CONN` | `n` + 2 | A new client gets no connection. One is for listening and one for a client that the server refuses. Add some, because a closed connection keeps its place for a short time (`CONFIG_NET_TCP_TIME_WAIT_DELAY`) |
 
 If other parts of the program use sockets, add theirs, too. With your own event loop, `CONFIG_ZVFS_POLL_MAX` counts all entries of one `zsock_poll()` call, and an entry that waits for sending and receiving counts twice.
 
-**One call can wait a short time on Zephyr.** When the network has no free buffer, Zephyr waits for one inside its send call, also for a library function that otherwise never waits, such as `omb_server_step()`. Set `CONFIG_NET_TCP_PKT_ALLOC_TIMEOUT=10`: this is the time for one attempt in milliseconds, and 10 is the shortest. The default is 100. The library then tries again until the time limit of the request or reply.
-
-- **Host names** need `CONFIG_DNS_RESOLVER` and the address of a name server. The lookup in `omb_tcp_client()` ends after about 5 s. Without the resolver, or with offloaded sockets such as those of the simulator, use addresses in numbers.
+- **Host names** need `CONFIG_DNS_RESOLVER` and the address of a name server. The lookup in `omb_tcp_client()` ends after about 5 s. Without the resolver, or with offloaded sockets such as those of the simulator, use addresses in numbers. If several threads look up names at the same time, raise `CONFIG_DNS_NUM_CONCUR_QUERIES`: with the default of 1, the second one gets `OMB_ERROR_SYSTEM` with `EAGAIN`.
 - **Address with an interface**, such as `fe80::1%1`: the part after `%` is the number or the exact name of the interface.
 - **Lost peers:** `CONFIG_NET_TCP_KEEPALIVE=y` lets the network find a peer that has gone without a word. The library then switches this on for each connection.
+
+### Short waits on Zephyr
+
+When Zephyr's own network has no free buffer, it waits for one, also inside a library function that otherwise never waits, such as `omb_server_step()`. This can happen when a connection is opened or closed, sends or receives. Each wait takes about `CONFIG_NET_TCP_PKT_ALLOC_TIMEOUT`: 100 ms by default, and 10 ms at the shortest. In one step, the waits of all connections add up, so a server with many clients can need much longer. Set the option to 10, as the examples do, and give the network enough buffers (`CONFIG_NET_BUF_TX_COUNT`, `CONFIG_NET_PKT_TX_COUNT`).
+
+If a send gets no buffer in that time, the library tries again until the time limit of the request or reply. A connection that cannot be opened for this reason fails with `OMB_ERROR_SYSTEM` and `ENOBUFS`.
 
 ## TCP client
 
@@ -195,7 +199,7 @@ Set both structures up once, and make as many calls as you like before the close
 - **After `OMB_ERROR_CLOSED`**, close the client and open it again. Or set `reconnect`; then each request that finds the connection closed tries once to connect again.
 - **Other function codes:** `omb_raw_request()` sends any request PDU.
 
-**Your own event loop.** `omb_client_step()` never waits, so one thread can run many clients:
+**Your own event loop.** `omb_client_step()` never waits ([except for a short time on Zephyr](#short-waits-on-zephyr)), so one thread can run many clients:
 
 ```c
 #include <omnimodbus/client.h>
@@ -329,7 +333,7 @@ int main(void)
 
 **Your own data functions.** Set `callbacks` to your own `struct omb_server_callbacks`; [the rules for callbacks](#callbacks) apply. They run in the thread that calls the server, and all clients wait while one runs.
 
-**Your own event loop.** `omb_server_step()` never waits. Use it with `omb_tcp_poll_entries()` and `omb_server_deadline()`, like the client above. The array for `poll()` then needs one entry for each slot. The deadline is often `OMB_NEVER`, when only a client can give the server something to do. A step of the server never returns `OMB_PENDING`: step again after each `poll()`.
+**Your own event loop.** `omb_server_step()` never waits ([except for a short time on Zephyr](#short-waits-on-zephyr)). Use it with `omb_tcp_poll_entries()` and `omb_server_deadline()`, like the client above. The array for `poll()` then needs one entry for each slot. The deadline is often `OMB_NEVER`, when only a client can give the server something to do. A step of the server never returns `OMB_PENDING`: step again after each `poll()`.
 
 ## Serial slave
 

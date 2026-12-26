@@ -4,6 +4,12 @@
  *
  * The TCP transport for the sockets of POSIX and of Zephyr, for a client or a server. Modbus has no
  * login and no encryption, so use it only on a protected network.
+ *
+ * On Zephyr, a call that otherwise never waits can wait for a short time. When Zephyr's own network
+ * has no free buffer, it waits for one when a connection is opened or closed, sends or receives,
+ * although the socket is non-blocking: each time for about CONFIG_NET_TCP_PKT_ALLOC_TIMEOUT, which is
+ * 100 ms by default and 10 ms at the shortest. In one call of the library, the waits of all its
+ * connections add up, and those of all addresses that a client tries.
  */
 #ifndef OMNIMODBUS_TCP_H_
 #define OMNIMODBUS_TCP_H_
@@ -63,9 +69,9 @@ struct omb_tcp {
 };
 
 /* Prepares a connection to a server and stores its address; omb_client_open() connects. host is an
- * IPv4 or IPv6 address, or a name. A name is looked up here, once, and this lookup is the only thing
- * that can wait. If it has several addresses, a connection tries them in turn. On Zephyr, the lookup
- * ends after about 5 s and needs CONFIG_DNS_RESOLVER; without it, only addresses work.
+ * IPv4 or IPv6 address, or a name. A name is looked up here, once, and this function waits for the
+ * answer. If it has several addresses, a connection tries them in turn. On Zephyr, the lookup ends
+ * after about 5 s and needs CONFIG_DNS_RESOLVER; without it, only addresses work.
  *
  * Returns OMB_OK, OMB_ERROR_ARGUMENT, OMB_ERROR_HOST when the name has no address, or
  * OMB_ERROR_SYSTEM; see tcp->transport.system_error. After an error, omb_client_open() refuses the
@@ -94,9 +100,9 @@ enum omb_result omb_tcp_server(struct omb_tcp *tcp, const char *address, uint16_
 /* The port on which a server listens now, or 0 if it does not listen. */
 uint16_t omb_tcp_port(const struct omb_tcp *tcp);
 
-/* For an own event loop: fills the entries of poll(), or of zsock_poll() on Zephyr, with what the connections wait for now, and
- * returns their number: up to 1 for a client, up to slot_count for a server. If that is more than
- * size, only size entries are filled. Call it again after each step. */
+/* For an own event loop: fills the entries of poll(), or of zsock_poll() on Zephyr, with what the
+ * connections wait for now, and returns their number: up to 1 for a client, up to slot_count for a
+ * server. If that is more than size, only size entries are filled. Call it again after each step. */
 size_t omb_tcp_poll_entries(const struct omb_tcp *tcp, omb_pollfd *entries, size_t size);
 
 #ifdef __cplusplus

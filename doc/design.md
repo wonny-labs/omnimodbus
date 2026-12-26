@@ -61,10 +61,10 @@ Offer both forms from one core (*project-specific*):
 
 A blocking call is: start, then step and wait in turn until the result is there. **Recommendation for users:** the blocking form, with one thread for each serial line and one for each TCP server.
 
-- `step` never waits. It takes what has arrived, sends what fits, checks the time limits and returns.
+- `step` never waits; TCP on Zephyr has a short exception (section 5, "Zephyr's own network"). It takes what has arrived, sends what fits, checks the time limits and returns.
 - A step does a limited amount of work, so that no peer can hold it: at most one new client, and one request for each connection; for a client, one received message. The next step starts with the next connection. What is left makes the next wait return at once.
 - The time is a 64-bit count of microseconds from a clock that never goes back. It does not wrap, so no comparison needs care.
-- Only the lookup of a host name can wait. It happens once, in `omb_tcp_client()`. A reconnect uses the addresses that it found; otherwise a step could wait.
+- Apart from that, only the lookup of a host name waits. It happens once, in `omb_tcp_client()`. A reconnect uses the addresses that it found; otherwise a step could wait.
 
 **Names and the heap (QUA-4).** A numeric address is read with `inet_pton()` (*standard*), which needs neither the heap nor a lookup. For a name, Linux uses `getaddrinfo()`, which the requirement allows; the system sets its time limit. On Zephyr, `getaddrinfo()` takes its result from `calloc()`, so the library uses the resolver call below it, `dns_get_addr_info()` (*documented but optional*). It sends each question only once, so the library asks a second time if no answer comes; all questions together take about 5 s at most (*project-specific*). The resolver itself uses no heap: the tests run in an image that has none. With offloaded sockets that call does not exist, and only numeric addresses work.
 
@@ -116,7 +116,7 @@ struct omb_transport_ops {
 	 * open() is pending, any value but 0 means what the transport needs to open. */
 	void (*want)(void *context, size_t channel, unsigned int events);
 	void (*wait)(void *context, uint64_t until_us);
-	/* Never waits; bytes that are not sent yet are lost. */
+	/* Bytes that are not sent yet are lost. */
 	void (*close)(void *context, size_t channel);
 };
 
@@ -374,7 +374,11 @@ Closing the oldest unused connection is *standard* (TCP guide 4.2.1); the minimu
 
 **Socket options:** no delay, keep-alive and address reuse, as the TCP guide recommends (4.3.2, *standard*). Zephyr 3.7 has the last two only with their own options. A failure to set one of the three is not an error.
 
-**Zephyr's own network** differs from POSIX in two points (seen in 4.5.0). It reports a connection that has ended with `ENOTCONN`, which the library treats as closed. Without a free buffer, a send waits for one, also on a non-blocking socket, and then fails with `ENOBUFS`; the library tries again later. This wait is an exception to QUA-1 that the library cannot avoid. `NET_TCP_PKT_ALLOC_TIMEOUT` limits it to 100 ms by default and 10 ms at the shortest; the examples set 10 (*documented but optional*).
+**Zephyr's own network** differs from POSIX in three points (read in 4.5.0, section 12):
+
+- **It can wait on a non-blocking socket.** Without a free buffer, it waits for one when it connects, sends, receives (to announce a new window) and closes. This is an exception to QUA-1 that the library cannot avoid. `NET_TCP_PKT_ALLOC_TIMEOUT` limits each wait: 100 ms by default, 10 ms at the shortest; the examples set 10 (*documented but optional*). The waits of all connections in one step add up. When a send gets no buffer, it fails with `ENOBUFS`, and the library tries again later.
+- **A connection that has ended** gives `ENOTCONN`, which the library treats as closed.
+- **There is no half-close.** When the client ends its side, Zephyr ends the other one too. A client that does so before it has the reply gets none; the server closes the connection at once.
 
 **Unit:** a TCP server answers every unit, also 0, because the address of a directly connected device has no meaning on TCP (TCP guide 4.4.1.2). The data functions see the unit and can refuse it.
 
@@ -533,7 +537,7 @@ The build leaves out roles and transports by source file: `OMNIMODBUS_CLIENT`, `
 
 ## 9. When something goes wrong
 
-The promise: no input from outside makes a step wait or stops another connection, and an exception to a write means that the data is unchanged. One case is outside the promise: code 23, when the application's read function first allows a read and then refuses the same read after the write. The write then stays although the client gets an exception. The ready-made tables never do this. The client and the server have code and tests on the simulated transport, on TCP and on a serial line; on Zephyr, on TCP only. The cases of a serial line on Zephyr have no code yet and were gone through **by hand**; each becomes a test with its step.
+The promise: no input from outside makes a step wait or stops another connection, and an exception to a write means that the data is unchanged. Two cases are outside the promise. On Zephyr, clients that use up the network buffers can make each step wait for a short time (section 5). And with code 23, the application's read function can first allow a read and then refuse the same read after the write. The write then stays although the client gets an exception. The ready-made tables never do this. The client and the server have code and tests on the simulated transport, on TCP and on a serial line; on Zephyr, on TCP only. The cases of a serial line on Zephyr have no code yet and were gone through **by hand**; each becomes a test with its step.
 
 | Case | What happens |
 |---|---|
@@ -594,7 +598,7 @@ These hold for all code and are checked in every step: PLT-1, PLT-3, PLT-4, PLT-
 | 5 | TCP client and server on Zephyr; examples | 4 | TCP-1 | 300 + 400 |
 | 6 | RTU master on Linux with kernel RS-485; example | 3 | SER-8 | 700 + 900 |
 | 7 | RTU slave on Linux; example | 4, 6 | ROL-2, SER-3, SER-5, SER-7, SER-10, FC-1, FC-7, API-2, API-8 | 400 + 900 |
-| 8 | RTU master and slave on Zephyr; examples; build options for roles | 5, 7 | ROL-1, ROL-3, SER-2, SER-4, API-4, PLT-2, QUA-6, EXA-1, EXA-2 | 600 + 600 |
+| 8 | RTU master and slave on Zephyr; examples; build options for roles. TCP on Zephyr 3.7: today it needs 4.4, where the names of the network types changed | 5, 7 | ROL-1, ROL-3, SER-2, SER-4, API-4, PLT-2, QUA-6, EXA-1, EXA-2 | 600 + 600 |
 | 9 | Units 248 to 255; RTS by the library or the caller; table "libmodbus call, our call" | 7 | API-9 | 250 + 300 |
 | 10 | Gateway | 5, 7 | SRV-5, PLT-5 | 350 + 500 |
 | 11 | Device identification (43/14) | 4 | FC-2 | 300 + 400 |
@@ -631,6 +635,7 @@ Besides the [sources of the requirements](requirements.md#9-sources), read on 20
 - Linux, read on 2026-12-26: [RS-485](https://docs.kernel.org/driver-api/serial/serial-rs485.html), [termios2](https://man7.org/linux/man-pages/man2/TCSETS2.2const.html), [TIOCOUTQ](https://man7.org/linux/man-pages/man2/TIOCOUTQ.2const.html)
 - [libFuzzer](https://llvm.org/docs/LibFuzzer.html)
 - Zephyr 3.7.0, sockets and names: [setsockopt](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/subsys/net/lib/sockets/sockets.c) (it sets "no delay", although a comment in `socket.h` says that the option is ignored), [getaddrinfo](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/subsys/net/lib/sockets/getaddrinfo.c), [resolver](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/include/zephyr/net/dns_resolve.h), [network limits](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/subsys/net/ip/Kconfig)
+- Zephyr 4.5.0, network, read on 2026-12-26: [TCP](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/ip/tcp.c) (`tcp_out_ext()`, `tcp_pkt_append()`, `net_tcp_queue()`, `net_tcp_put()`, `tcp_update_recv_wnd()`, and no half-close), [its option for the wait](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/ip/Kconfig.tcp), [sockets](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/lib/sockets/sockets_inet.c), [poll](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/lib/os/zvfs/zvfs_poll.c), [resolver](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/lib/dns/resolve.c) (every callback of a query runs under the lock of the resolver, and the last one comes before the query is released: `dispatcher_cb()`, `query_timeout()`, `dns_resolve_cancel_with_orig_hash()`, `dns_resolve_close_locked()`), [new names in 4.4](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/doc/releases/migration-guide-4.4.rst)
 - Zephyr, waiting: [event descriptor](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/include/zephyr/zvfs/eventfd.h), [work queues](https://docs.zephyrproject.org/3.7.0/kernel/services/threads/workqueue.html), [timers](https://docs.zephyrproject.org/3.7.0/kernel/services/timing/timers.html), simulator UART of [3.7](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/drivers/serial/Kconfig.native_posix) and of the [main branch](https://github.com/zephyrproject-rtos/zephyr/blob/main/drivers/serial/Kconfig.native_pty)
 - POSIX: [accept](https://pubs.opengroup.org/onlinepubs/9799919799/functions/accept.html), [bind](https://pubs.opengroup.org/onlinepubs/9799919799/functions/bind.html), [connect](https://pubs.opengroup.org/onlinepubs/9799919799/functions/connect.html), [poll](https://pubs.opengroup.org/onlinepubs/9799919799/functions/poll.html), [send](https://pubs.opengroup.org/onlinepubs/9799919799/functions/send.html)
 - Not verified: that every system chooses a free port for port 0, because POSIX `bind` says nothing about it (the tests rely on it on Linux, macOS and Zephyr); whether closing a Linux terminal waits for its output with every driver; that `termios2` and the query for an empty transmit buffer work with every Linux serial driver; how far a baud rate may be off before characters are read wrongly (the limit of 2 percent is ours); RS-485 with a real driver, which the tests only imitate; a build with musl; that all UART drivers of the boards in question support the interrupt-driven API

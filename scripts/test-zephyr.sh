@@ -104,18 +104,25 @@ compare() {
 	fi
 }
 
-# The parts of the library
-for part in CLIENT SERVER TCP; do
-	build "parts_without_$part" $arm tests/zephyr/parts -DCONFIG_OMNIMODBUS_$part=n "$@"
-	clean "parts_without_$part"
+# Every combination of the parts of the library; the one with all parts follows below.
+for parts in nyy yny yyn nny nyn ynn nnn; do
+	server_and_tcp=${parts#?}
+	build "parts_$parts" $arm tests/zephyr/parts -DCONFIG_OMNIMODBUS_CLIENT="${parts%??}" \
+		-DCONFIG_OMNIMODBUS_SERVER="${server_and_tcp%?}" \
+		-DCONFIG_OMNIMODBUS_TCP="${parts#??}" "$@"
+	clean "parts_$parts"
 done
+# Too few poll entries: Kconfig leaves TCP out, and the program would not link with it.
+build parts_with_one_poll_entry $arm tests/zephyr/parts -DCONFIG_ZVFS_POLL_MAX=1 "$@"
+clean parts_with_one_poll_entry
 build parts_without_network $arm tests/zephyr/parts -DCONFIG_NETWORKING=n "$@"
 clean parts_without_network
 build parts_with_zephyr_modbus $arm tests/zephyr/parts -DCONFIG_MODBUS=y \
 	-DCONFIG_MODBUS_RAW_ADU=y -DCONFIG_MODBUS_NUMOF_RAW_ADU=1 "$@"
 clean parts_with_zephyr_modbus
 
-# QUA-4 and QUA-5
+# QUA-4 and QUA-5. This looks only at what the files of the library itself use. That Zephyr's resolver
+# uses no heap for it, either, is what the tests with names.conf show on the Arm board.
 build parts $arm tests/zephyr/parts "$@"
 nm "$(find "$work/parts" -name libomnimodbus.a)" >"$work/names" 2>&1
 clean parts

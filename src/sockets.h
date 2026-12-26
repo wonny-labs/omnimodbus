@@ -18,7 +18,7 @@
 
 #if ZEPHYR_VERSION_CODE < ZEPHYR_VERSION(4, 4, 0)
 /* Before that, struct net_sockaddr and the like had other names. */
-#error "The TCP transport of omnimodbus needs Zephyr 4.4 or later"
+#error "TCP needs Zephyr 4.4 or later. Set CONFIG_OMNIMODBUS_TCP=n to use the rest of omnimodbus."
 #endif
 
 #define os_accept      zsock_accept
@@ -60,9 +60,6 @@ typedef uint8_t os_scope_t;
 #define OS_SOL_SOCKET   ZSOCK_SOL_SOCKET
 #define OS_SOMAXCONN    ZSOCK_SOMAXCONN
 #define OS_TCP_NODELAY  ZSOCK_TCP_NODELAY
-
-/* A client that sends also wants to know when the reply comes, which counts as two entries. */
-BUILD_ASSERT(CONFIG_ZVFS_POLL_MAX >= 2, "omnimodbus needs CONFIG_ZVFS_POLL_MAX of 2 or more");
 
 /* Returns 0 or an errno value. */
 static inline int os_set_nonblocking(int descriptor)

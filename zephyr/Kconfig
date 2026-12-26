@@ -28,11 +28,17 @@ config OMNIMODBUS_TCP
 	default y
 	depends on NET_SOCKETS
 	depends on NET_TCP || NET_SOCKETS_OFFLOAD
+	# A server listens and has one client. A client waits for sending and receiving at the same
+	# time, which counts as two.
+	depends on ZVFS_POLL_MAX >= 2
 	help
 	  Connects a client or a server to the network through Zephyr's sockets: omnimodbus/tcp.h.
 	  A server waits for all its connections with one call, so ZVFS_POLL_MAX must be at least
 	  the number of clients and one more. NET_MAX_CONTEXTS and NET_MAX_CONN need one more than
 	  that, or a client that comes when all places are taken is not refused but waits.
 	  Host names need DNS_RESOLVER.
+
+comment "The TCP transport needs CONFIG_ZVFS_POLL_MAX of 2 or more"
+	depends on NET_SOCKETS && ZVFS_POLL_MAX < 2
 
 endif # OMNIMODBUS

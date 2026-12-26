@@ -531,6 +531,35 @@ ZTEST(tcp, test_without_a_network_buffer_nothing_is_sent_until_later)
 	(void)zsock_close(peer);
 }
 
+/* The stack also waits for a buffer when it connects and closes: see tcp.h. The time has a limit. */
+ZTEST(tcp, test_connecting_and_closing_without_a_network_buffer_end_soon)
+{
+	const struct omb_transport_ops *ops;
+	int peer = open_transport(0);
+	size_t number = take_buffers();
+	enum omb_result result;
+	uint64_t closing = now_us();
+	uint64_t connecting;
+
+	ops = client_tcp.transport.ops;
+	ops->close(&client_tcp, 0U);
+	connecting = now_us();
+	closing = connecting - closing;
+	ops->want(&client_tcp, 0U, OMB_WANT_RECEIVE);
+	result = ops->open(&client_tcp);
+	connecting = now_us() - connecting;
+	give_buffers(number);
+	ops->close(&client_tcp, 0U);
+	(void)zsock_close(peer);
+	printk("closing %u us, connecting %u us\n", (unsigned int)closing,
+	       (unsigned int)connecting);
+	zassert_true(closing < 50U * MS, "%u us", (unsigned int)closing);
+	zassert_true(connecting < 50U * MS, "%u us", (unsigned int)connecting);
+	zassert_equal(result, OMB_ERROR_SYSTEM);
+	zassert_equal(client_tcp.transport.system_error, ENOBUFS, "errno %d",
+		      client_tcp.transport.system_error);
+}
+
 /* The server alone */
 
 static int option_of(int descriptor, int level, int name)
@@ -570,6 +599,82 @@ ZTEST(tcp, test_a_server_without_a_network_buffer_replies_later)
 	zassert_equal(zsock_recv(peer, received, sizeof(received), 0), sizeof(received));
 	zassert_mem_equal(received, reply, sizeof(reply));
 	(void)zsock_close(peer);
+}
+
+/* Runs the server for 500 ms after its client has sent its last byte. Each turn must wait for an
+ * event, so there are only a few. In the end, the connection is closed. */
+static void check_that_the_server_rests(void)
+{
+	const uint64_t end = now_us() + 500U * MS;
+	unsigned int turns = 0U;
+
+	while (now_us() < end) {
+		zassert_equal(omb_server_run(&server, 1000U), OMB_OK);
+		turns++;
+		if (omb_tcp_poll_entries(&server_tcp, NULL, 0U) == 1U) {
+			break;
+		}
+	}
+	printk("%u turns\n", turns);
+	zassert_true(turns <= 20U, "%u turns", turns);
+	zassert_equal(omb_tcp_poll_entries(&server_tcp, NULL, 0U), 1U);
+}
+
+/* Zephyr reports the end of the peer's bytes at once in each poll call. That must not keep the server
+ * busy while it still has a request to answer. */
+ZTEST(tcp, test_a_client_that_ends_after_its_request)
+{
+	int peer;
+
+	open_server("127.0.0.1", 0U);
+	peer = connect_here();
+	settle();
+	zassert_equal(zsock_send(peer, request, sizeof(request), 0), sizeof(request));
+	(void)zsock_close(peer);
+	k_msleep(20);
+	check_that_the_server_rests();
+}
+
+/* The server cannot send any more, because its client does not read; then the client ends. */
+static void check_a_client_that_ends_without_reading(bool silent)
+{
+	/* 125 registers, so that a few replies fill the window. */
+	static const uint8_t large[] = {0, 1, 0, 0, 0, 6, 1, 0x03, 0, 0, 0, 125};
+	const struct net_sockaddr_in address = loopback_address(0U);
+	struct net_sockaddr_in to = address;
+	omb_pollfd entries[SLOTS] = {0};
+	int size = 1024;
+	int peer;
+
+	open_server("127.0.0.1", 0U);
+	to.sin_port = net_htons(omb_tcp_port(&server_tcp));
+	peer = zsock_socket(NET_AF_INET, NET_SOCK_STREAM, NET_IPPROTO_TCP);
+	zassert_true(peer >= 0, "errno %d", errno);
+	zassert_ok(zsock_setsockopt(peer, ZSOCK_SOL_SOCKET, ZSOCK_SO_RCVBUF, &size, sizeof(size)));
+	zassert_ok(zsock_connect(peer, (const struct net_sockaddr *)&to, sizeof(to)));
+	for (unsigned int i = 0U; i < 40U && entries[0].events != ZSOCK_POLLOUT; i++) {
+		zassert_equal(zsock_send(peer, large, sizeof(large), 0), sizeof(large));
+		zassert_equal(omb_server_run(&server, 20U), OMB_OK);
+		zassert_equal(omb_server_run(&server, 20U), OMB_OK);
+		(void)omb_tcp_poll_entries(&server_tcp, entries, SLOTS);
+	}
+	zassert_equal(entries[0].events, ZSOCK_POLLOUT);
+	(void)zsock_close(peer);
+	if (silent) {
+		k_msleep(20);
+		zassert_ok(loopback_set_packet_drop_ratio(1.0f));
+	}
+	check_that_the_server_rests();
+}
+
+ZTEST(tcp, test_a_client_that_ends_without_reading)
+{
+	check_a_client_that_ends_without_reading(false);
+}
+
+ZTEST(tcp, test_a_client_that_ends_without_reading_and_is_then_gone)
+{
+	check_a_client_that_ends_without_reading(true);
 }
 
 /* MTG 4.3.2 for the last three. */
