@@ -13,34 +13,10 @@
 #ifndef PEER_MAIN_H_
 #define PEER_MAIN_H_
 
-#include "loopback.h"
-#include <sys/wait.h>
+#include "run_command.h"
 
 /* Serves one connection until the other end closes it. Does not close it. */
 typedef void (*peer_serve)(int connection);
-
-static pid_t peer_start_command(char **command, uint16_t port, int listener)
-{
-	char port_text[8];
-	pid_t child;
-
-	(void)snprintf(port_text, sizeof(port_text), "%u", (unsigned int)port);
-	(void)fflush(stdout);
-	child = fork();
-	loopback_require(child >= 0, "fork");
-	if (child == 0) {
-		(void)close(listener);
-		for (char **argument = command; *argument != NULL; argument++) {
-			if (strcmp(*argument, "{port}") == 0) {
-				*argument = port_text;
-			}
-		}
-		(void)execv(command[0], command);
-		perror(command[0]);
-		_exit(127);
-	}
-	return child;
-}
 
 static int peer_main(int argc, char **argv, peer_serve serve)
 {
@@ -59,7 +35,7 @@ static int peer_main(int argc, char **argv, peer_serve serve)
 		printf("listening on 127.0.0.1 port %u; Ctrl-C ends it\n", (unsigned int)port);
 		(void)fflush(stdout);
 	} else {
-		child = peer_start_command(command, port, listener);
+		child = run_command(command, port, listener);
 	}
 	while (child == 0 || waitpid(child, &status, WNOHANG) == 0) {
 		struct pollfd entry = {.fd = listener, .events = POLLIN};
@@ -74,7 +50,7 @@ static int peer_main(int argc, char **argv, peer_serve serve)
 		}
 	}
 	(void)close(listener);
-	return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+	return command_result(status);
 }
 
 #endif /* PEER_MAIN_H_ */

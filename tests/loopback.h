@@ -31,7 +31,7 @@ static void loopback_require(bool condition, const char *what)
 }
 
 /* Listens on 127.0.0.1 or ::1. *port is 0 for a free one, and is then set. */
-static int loopback_listen(int family, uint16_t *port, int backlog)
+static inline int loopback_listen(int family, uint16_t *port, int backlog)
 {
 	struct sockaddr_storage address = {0};
 	struct sockaddr_in *v4 = (struct sockaddr_in *)&address;
