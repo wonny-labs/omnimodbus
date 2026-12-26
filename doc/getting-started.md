@@ -78,6 +78,24 @@ In the simulator, the examples use the network of the computer, so `127.0.0.1` i
 
 The file `Kconfig` of each example describes all its settings. The server listens only on the address of the board. **Everyone who reaches it can change the values.**
 
+### A serial line on Zephyr
+
+In the simulator, the serial line is a serial port of the computer. Start `build/tests/omnimodbus_pty_pair` as [above](#a-serial-line-without-hardware). Then build the slave and give it one end of the line, in a second terminal:
+
+```sh
+cmake -G Ninja -S examples/rtu_slave/zephyr -B build-zephyr-slave \
+      -DBOARD=native_sim/native/64 -DZEPHYR_EXTRA_MODULES="$PWD"
+cmake --build build-zephyr-slave
+build-zephyr-slave/zephyr/zephyr.exe --modbus_port=/dev/pts/5
+```
+
+Use the master for Linux from above on the other end. For the other direction, build `examples/rtu_master/zephyr` in the same way, and give it the end of the master. Its settings begin with `CONFIG_EXAMPLE_`, like those of the TCP client.
+
+**For a board** (not tried yet):
+
+1. The file `boards/frdm_k64f.overlay` of each example is a pattern for the devicetree: it names the UART and the two pins of an RS-485 transceiver. Write one with the name of your board, and leave out a pin that you do not need. A UART that also carries the console does not work.
+2. Set the unit, baud rate, parity and stop bits, for example with `-DCONFIG_EXAMPLE_BAUD=9600` and `-DCONFIG_EXAMPLE_PARITY_NONE=y`. The defaults are those of the examples for Linux.
+
 ## Run the tests
 
 After the build from the quick start:
@@ -122,4 +140,4 @@ build-fuzz/tests/omnimodbus_fuzz_tcp_client -max_total_time=60
 sh scripts/test-zephyr.sh
 ```
 
-It tests TCP on Zephyr's own network, in the simulator and on an emulated Arm Cortex-M3. It also runs the examples for Zephyr and Linux against each other. With `--quick`, it leaves most of the emulated part out. The tests and examples also have the files that twister, Zephyr's test runner, needs.
+It tests TCP on Zephyr's own network, and the serial line, in the simulator and on an emulated Arm Cortex-M3. It also runs the examples for Zephyr and Linux against each other. With `--quick`, it leaves most of the emulated part out. The tests and examples also have the files that twister, Zephyr's test runner, needs.

@@ -4,7 +4,8 @@ For a developer who writes a Modbus client, server, master or slave with this li
 
 - [Add it to a build](#add-it-to-a-build)
 - [TCP client](#tcp-client), [TCP server](#tcp-server)
-- [Serial master](#serial-master), [Serial slave](#serial-slave): RTU, on Linux only
+- [Serial master](#serial-master), [Serial slave](#serial-slave): RTU
+- [Serial line on Zephyr](#serial-line-on-zephyr)
 - [When a call can wait](#when-a-call-can-wait), [Your own event loop](#your-own-event-loop)
 - [Your own data functions](#your-own-data-functions), [Threads](#threads)
 - [Numbers of more than one register](#numbers-of-more-than-one-register)
@@ -24,7 +25,7 @@ add_subdirectory(omnimodbus)
 target_link_libraries(my_program PRIVATE omnimodbus::omnimodbus)
 ```
 
-**Zephyr.** Add the folder as a module with `-DZEPHYR_EXTRA_MODULES=<absolute path>`, or in the west manifest (not tried). Set `CONFIG_OMNIMODBUS=y`, and see [Settings for Zephyr](#settings-for-zephyr). For a first `prj.conf`, copy the one of [`examples/tcp_client/zephyr`](../examples/tcp_client/zephyr) or [`examples/tcp_server/zephyr`](../examples/tcp_server/zephyr). **TCP needs Zephyr 4.4 or later**; an older version gives an error in the build, unless you leave TCP out with `CONFIG_OMNIMODBUS_TCP=n`. The library does not use Zephyr's own Modbus stack (`CONFIG_MODBUS`); the two have different names, so that one image can hold both.
+**Zephyr.** Add the folder as a module with `-DZEPHYR_EXTRA_MODULES=<absolute path>`, or in the west manifest (not tried). Set `CONFIG_OMNIMODBUS=y`, and see [Settings for Zephyr](#settings-for-zephyr). For a first `prj.conf`, copy the one of the example for your role: [`tcp_client`](../examples/tcp_client/zephyr), [`tcp_server`](../examples/tcp_server/zephyr), [`rtu_master`](../examples/rtu_master/zephyr) or [`rtu_slave`](../examples/rtu_slave/zephyr). **TCP needs Zephyr 4.4 or later**; an older version gives an error in the build, unless you leave TCP out with `CONFIG_OMNIMODBUS_TCP=n`. The library does not use Zephyr's own Modbus stack (`CONFIG_MODBUS`); the two have different names, so that one image can hold both.
 
 **Leave parts out.** The messages and frames are always there. All other parts are there too, unless you switch them off. If your program uses a part that a CMake build left out, it fails to link:
 
@@ -33,7 +34,7 @@ target_link_libraries(my_program PRIVATE omnimodbus::omnimodbus)
 | Client, also the serial master | `-DOMNIMODBUS_CLIENT=OFF` | `CONFIG_OMNIMODBUS_CLIENT=n` |
 | Server, also the serial slave | `-DOMNIMODBUS_SERVER=OFF` | `CONFIG_OMNIMODBUS_SERVER=n` |
 | TCP connections | `-DOMNIMODBUS_TCP=OFF` | `CONFIG_OMNIMODBUS_TCP=n`; it also needs `CONFIG_NET_SOCKETS` |
-| Serial port of Linux | `-DOMNIMODBUS_SERIAL=OFF` | not available yet |
+| Serial line | `-DOMNIMODBUS_SERIAL=OFF` | `CONFIG_OMNIMODBUS_SERIAL=n`; it also needs `CONFIG_UART_INTERRUPT_DRIVEN` |
 
 The tests and examples for Linux need all parts.
 
@@ -107,7 +108,7 @@ int main(void)
 
 ## Serial master
 
-A master is the same client on another transport. All calls, the settings and the notes of the [TCP client](#tcp-client) hold, apart from what this chapter says:
+A master is the same client on another transport. All calls, the settings and the notes of the [TCP client](#tcp-client) hold, apart from what this chapter says. The program is for Linux; [on Zephyr](#serial-line-on-zephyr), only the way to name the port differs:
 
 ```c
 #include <omnimodbus/client.h>
@@ -153,7 +154,7 @@ int main(void)
 
 ## Serial slave
 
-A slave is the same server on another transport. The tables, your own data functions and `begin` and `end` work as on TCP:
+A slave is the same server on another transport. The tables, your own data functions and `begin` and `end` work as on TCP. The program is for Linux:
 
 ```c
 #include <omnimodbus/serial_linux.h>
@@ -203,6 +204,50 @@ int main(void)
 - **Damaged bytes** are dropped, together with everything up to the next pause of 20 ms. The slave also waits for such a pause after it opens the port.
 - **Echo:** set `local_echo` if the line returns the sent bytes. Without it, the slave takes its own reply to code 5, 6 or 22 for a new request, and writes again for ever.
 - **Failures:** `omnimodbus_server_open()` reports a port that does not open. If the port fails later, for example because the adapter was pulled out, or if a reply has not left within 5 s, `omnimodbus_server_run()` returns an error. The latter also happens if your program does not call it for 5 s after a reply has begun. Then close the server and open it again.
+
+## Serial line on Zephyr
+
+Everything in the two chapters above holds, but the port has another header, and the library switches an RS-485 transceiver with two pins. The line comes from the devicetree, for example in an overlay:
+
+```dts
+&uart1 {
+	status = "okay";
+	current-speed = <9600>;
+};
+
+/ {
+	zephyr,user {
+		driver-enable-gpios = <&gpio0 1 GPIO_ACTIVE_HIGH>;
+		receiver-enable-gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
+	};
+};
+```
+
+This function takes the place of `omnimodbus_serial_linux()`; the calls that follow are the same:
+
+```c
+#include <omnimodbus/serial_zephyr.h>
+
+enum omnimodbus_result prepare(struct omnimodbus_serial *serial)
+{
+	static const struct omnimodbus_serial_settings line = {
+		.baud = 9600,
+		.driver_enable = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), driver_enable_gpios),
+		.receiver_enable = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), receiver_enable_gpios),
+	};
+
+	return omnimodbus_serial_zephyr(serial, DEVICE_DT_GET(DT_NODELABEL(uart1)), &line);
+}
+```
+
+- **Program options:** `CONFIG_SERIAL`, `CONFIG_UART_INTERRUPT_DRIVEN`, and `CONFIG_GPIO` for the pins. The console must use another UART.
+- **RS-485:** leave out a pin that your transceiver does not have, or both if it switches by itself. If the UART switches the direction in hardware, set `mode` to `OMNIMODBUS_SERIAL_RS485` and give no pins; few drivers can do this. The pins change in interrupts, so they cannot be on an expander behind I2C or SPI.
+- **Echo:** with a receiver enable, the receiver is off while the port sends, so `local_echo` is refused together with it.
+- **Clock:** above 19200 baud, a frame ends after 1.75 ms of silence. Set `CONFIG_SYS_CLOCK_TICKS_PER_SEC` to 2000 or more. With fewer ticks, replies come later.
+- **Buffer:** the port holds `CONFIG_OMNIMODBUS_SERIAL_BUFFER_SIZE` bytes, 112 by default, until your program takes them. The library wakes your thread when half of them are there. At 115200 baud, the thread then has 4.8 ms before bytes are lost. A slower thread needs a larger buffer.
+- **UART with a hardware buffer:** if it interrupts only after several characters, a frame seems to have gaps. Set `piece_gap_ms` to the time of these characters. It is 0 by default, and a pause inside a frame then ends it, unlike on Linux.
+- **Old requests:** the port knows when each byte came in, so the slave does not need to look at a quiet line.
+- **Line settings:** a UART driver that cannot change them keeps those of the devicetree. The library compares the two if the driver tells them. If it does not, nothing notices a difference.
 
 ## When a call can wait
 
@@ -264,10 +309,11 @@ enum omnimodbus_result run(struct omnimodbus_client *client, struct omnimodbus_t
 }
 ```
 
-This is for Linux. On Zephyr, call `zsock_poll()` in place of `poll()` (this variant was not tried); `omnimodbus_pollfd` is the right type for both.
+This is for Linux. On Zephyr, call `zsock_poll()` in place of `poll()`; `omnimodbus_pollfd` is the right type for both.
 
 - **Server:** use `omnimodbus_server_step()` with `omnimodbus_tcp_poll_entries()` and `omnimodbus_server_deadline()`. The array for `poll()` needs one entry for each slot. The deadline is often `OMNIMODBUS_NEVER`, when only a client can give the server something to do. A step of the server never returns `OMNIMODBUS_PENDING`: step again after each `poll()`.
-- **Serial line:** use `omnimodbus_serial_poll_entries()` with a `struct pollfd` in place of `omnimodbus_tcp_poll_entries()`. Always step a slave at the deadline: there it is never `OMNIMODBUS_NEVER`.
+- **Serial line:** use `omnimodbus_serial_poll_entries()` with a `struct pollfd` in place of `omnimodbus_tcp_poll_entries()`. Always step at the deadline: for a slave on Linux, it is never `OMNIMODBUS_NEVER`.
+- **Serial line on Zephyr:** the call needs `CONFIG_OMNIMODBUS_SERIAL_POLL` and takes a `struct zsock_pollfd`. [Settings for Zephyr](#settings-for-zephyr) has the options that go with it.
 - Get the entries again after each step, because they change.
 
 ## Your own data functions
@@ -349,6 +395,7 @@ If other parts of the program use sockets, add theirs, too. With your own event 
 - **Host names** need `CONFIG_DNS_RESOLVER` and the address of a name server. The lookup in `omnimodbus_tcp_client()` ends after about 5 s. Without the resolver, or with offloaded sockets such as those of the simulator, use addresses in numbers. If several threads look up names at the same time, raise `CONFIG_DNS_NUM_CONCUR_QUERIES`: with the default of 1, the second one gets `OMNIMODBUS_ERROR_SYSTEM` with `EAGAIN`.
 - **Address with an interface**, such as `fe80::1%1`: the part after `%` is the number or the exact name of the interface.
 - **Lost peers:** `CONFIG_NET_TCP_KEEPALIVE=y` lets the network find a peer that has gone without a word. The library then switches this on for each connection.
+- **Serial lines in your own event loop:** `CONFIG_OMNIMODBUS_SERIAL_POLL` needs `CONFIG_ZVFS_EVENTFD`, and without a network also `CONFIG_ZVFS`. Each open port needs one of `CONFIG_ZVFS_EVENTFD_MAX`, which is 1 by default, and one of `CONFIG_ZVFS_POLL_MAX`.
 - **Short waits:** set `CONFIG_NET_TCP_PKT_ALLOC_TIMEOUT=10`; [Exception 2](#exception-2-tcp-on-zephyr-without-a-free-network-buffer) says why.
 
 ## Your own connection

@@ -150,7 +150,8 @@ uint16_t omnimodbus_tcp_port(const struct omnimodbus_tcp *tcp); /* on which a se
 enum omnimodbus_result omnimodbus_serial_linux(struct omnimodbus_serial *serial, const char *device,
 				 const struct omnimodbus_serial_settings *settings);
 
-/* serial_zephyr.h; settings: the same without RTS, and the GPIOs for driver and receiver enable */
+/* serial_zephyr.h; settings: the same without RTS, and the GPIOs for driver and receiver enable. The
+ * poll call takes a struct zsock_pollfd. */
 enum omnimodbus_result omnimodbus_serial_zephyr(struct omnimodbus_serial *serial, const struct device *uart,
 				  const struct omnimodbus_serial_settings *settings);
 
@@ -476,20 +477,34 @@ How the slave keeps them (*project-specific*):
 
 ### Zephyr
 
-**Receiving** uses the interrupt-driven UART API (*documented but optional*; the asynchronous API can follow as an option). The interrupt handler stores each byte in a ring of 264 bytes in the caller's `struct omnimodbus_serial`, notes the time, and restarts a kernel timer of 3.5 characters. It asks `uart_err_check()` for parity, framing and overrun errors and marks the bytes as damaged; so does a full ring. The interrupt handler also wakes the thread when the ring is half full. Test: a reply of 255 bytes from another unit, then a write request of 209 bytes for this unit. A driver without `uart_err_check()` leaves this to the checksum, and the documentation says so.
+**Receiving** uses the interrupt-driven UART API (*documented but optional*; the asynchronous API can follow as an option). The interrupt handler stores each byte in a ring in the caller's `struct omnimodbus_serial`, notes the time, and restarts a kernel timer of 3.5 characters. It wakes the thread when the ring is half full. The size of the ring is a Kconfig option with 112 bytes by default, the largest that keeps a line within QUA-6 (section 8). So at 115200 baud the thread must come within 4.8 ms of the wake-up. The rejected alternatives: a ring for a whole frame and a request behind it, 264 bytes, breaks QUA-6; and frames that the state machine reads directly in the ring need another `transport.h`.
 
-**Waking the thread.** When the timer ends, it gives a semaphore and submits a work item. The work item writes to a kernel event descriptor (`zvfs_eventfd`), which `zsock_poll()` accepts like a socket. The descriptor is non-blocking. `receive` clears it before it reads the ring, so a byte that arrives in between wakes the thread again. So one call waits for sockets and serial lines together (API-4, QUA-3; *documented but optional*). The descriptor is written from the system work queue, because nothing states that it may be written from an interrupt. A build without own event loops leaves the descriptor out and waits on the semaphore. The time of the last byte comes from the interrupt handler, so a slow work queue delays a reply but does not falsify the silence.
+- The handler asks `uart_err_check()` for parity, framing and overrun errors, before and after each single byte. Some drivers report only the errors of the last byte, others lose them when it is read (*project-specific*). A driver without this function leaves the errors to the checksum, and the header says so.
+- `receive` gives the clean bytes first, and the damage in the next call. So noise behind a good reply does not spoil the reply. A full ring counts as damage.
+- Bytes that come while the port sends are kept, as on Linux. Only with a pin for the receiver enable are they dropped, because the receiver is off.
+- `silence` and `piece_gap` are rounded up to a kernel tick, and one tick is added, because a time read from the kernel can be a tick old (*standard*, kernel timing).
 
-**Sending** has its own storage, the state machine's reply or request buffer. The interrupt handler reads from it directly, and nobody changes it until `sent()` is true.
+**Waking the thread.** The timer and the handler give a semaphore, on which `wait` waits. With `CONFIG_OMNIMODBUS_SERIAL_POLL`, they also submit a work item. It writes to a kernel event descriptor (`zvfs_eventfd`), which `zsock_poll()` accepts like a socket. So one call waits for sockets and serial lines together (API-4, QUA-3; *documented but optional*). The option is off by default, because it adds the work item, and Zephyr's event descriptors have to be on.
 
-1. The thread switches the receiver off and the driver on, waits for nothing, enables the transmit interrupt, and starts the timer for the calculated end of the frame.
-2. The interrupt handler fills the UART. After the last byte it disables the transmit interrupt and starts a timer for the characters that can still be inside: the calculated end of the frame, at least one character ahead.
-3. When the timer ends, it enables the transmit interrupt and starts again for one character. The handler then asks `uart_irq_tx_complete()`, which may only be called there. If the line is not idle, the handler disables the transmit interrupt before it starts the timer anew. The timer runs whenever the transmit interrupt is enabled; if it ends before the handler has run, this counts as a try. After ten tries the library releases the line and reports a system error, so a broken UART cannot hold the line.
-4. When the line is idle, the handler stops the timer, releases the driver, enables the receiver, marks the frame as sent and wakes the thread. The release after ten tries does the same. If the driver does not offer `uart_irq_tx_complete()`, the release comes two characters after the calculated end.
+- The descriptor is non-blocking. `receive` clears it before it reads the ring, so a byte that arrives in between wakes the thread again.
+- It is written from the system work queue, because it has a mutex, which an interrupt cannot take. The time of the last byte comes from the interrupt handler, so a slow work queue delays a reply but does not falsify the silence.
+- The blocking calls use the semaphore also with the option, because `zsock_poll()` counts in whole milliseconds.
+
+**Sending** has its own storage, the state machine's reply or request buffer. The interrupt handler reads from it directly, and nobody changes it until `sent()` is true. The timer is the one of the silence, because a line only sends or only receives.
+
+1. The thread switches the receiver off and the driver on, waits for nothing, starts the timer for the calculated end of the frame, and enables the transmit interrupt.
+2. The interrupt handler fills the UART. After the last byte it disables the transmit interrupt and starts the timer for the characters that can still be inside: the calculated end of the frame, at least one character ahead.
+3. When the timer ends, it enables the transmit interrupt and starts again for one character. The handler then asks `uart_irq_tx_complete()`, which may only be called there. If the line is not idle, the handler disables the transmit interrupt before it starts the timer anew.
+4. When the line is idle, the handler stops the timer, releases the driver, enables the receiver, marks the frame as sent and wakes the thread. If the driver does not offer `uart_irq_tx_complete()`, the timer does this two characters after the calculated end.
+5. If the UART is not idle 10 characters after the calculated end, and at least 20 ms after it, the library releases the line in the same way and reports a system error (`EIO`). So a broken UART cannot hold the line. The 20 ms are for drivers that look at the UART only now and then, as in Zephyr's simulator.
 
 This timed release is a *project-specific workaround*. The release depends neither on an interrupt "transmission complete", which not every UART has, nor on an interrupt that fires without a pause. It comes at most one character and one kernel tick late. The next frame may start only 3.5 characters after this one, so it is not cut. The GPIOs must be usable in an interrupt; a pin on an I2C expander is not.
 
-**Closing**, in this order: mark the object as closed under the spinlock (the interrupt handler, the timer and the work item check this mark under the same lock and then do nothing); disable the receive and the transmit interrupt; stop the timer; cancel the work item; release the driver; remove the handler; close the event descriptor. Cancelling can wait only for the library's own work item, which never blocks.
+**The settings of the line** go to `uart_configure()`. A driver without it keeps those of the devicetree. The transport then compares them with the settings of the caller, if the driver tells them, and refuses a difference. If the driver does not tell them, only RS-485 is refused (*project-specific*).
+
+**The lock.** `uart_irq_tx_enable()` and `uart_irq_rx_enable()` are called without it (*project-specific workaround*). Some drivers call the handler inside them, and the lock would then be taken twice; others switch the power of the UART there.
+
+**Closing**, in this order: mark the object as closed under the spinlock; disable the receive and the transmit interrupt; stop the timer; release the driver; remove the handler; cancel the work item; close the event descriptor. The handler and the timer check the mark under the same lock. A handler that finds it disables the interrupts itself, because a level-triggered interrupt would otherwise come again without end. Cancelling can wait only for the library's own work item, which does not wait.
 
 **RS-485 by the UART driver** is chosen with `UART_CFG_FLOW_CTRL_RS485` (*documented but optional*). All calls are `uart_*`, `gpio_*`, `zsock_*`, `zvfs_*`, `dns_*` and `k_*` (PLT-3).
 
@@ -526,18 +541,20 @@ After exception 0x0B for a write, the device may still have carried it out. The 
 |---|---|---|
 | TCP connection of a server: `struct omnimodbus_server_connection` | 0.6 KiB | *measured*, 32-bit Arm with GCC |
 | Serial line on Linux: received 264, own frame 256, state 100 bytes | 0.6 KiB | *estimated* |
-| Serial line on Zephyr: received 264, own frame 256, interrupt ring 264, state 80, kernel objects and settings 140 bytes | 1.0 KiB | *estimated* |
+| Serial line on Zephyr, slave: `struct omnimodbus_server_connection` and `struct omnimodbus_serial` (304 bytes, or 328 with the event descriptor) | 952 or 976 bytes | *measured*, Cortex-M3 with GCC |
+| Serial line on Zephyr, master: `struct omnimodbus_client` and `struct omnimodbus_serial` | 992 or 1016 bytes | *measured*, the same |
 | Client on TCP: `struct omnimodbus_client` and `struct omnimodbus_tcp` | 0.8 KiB | *measured*, 32-bit Arm with GCC |
 | Stack of the library's own functions at its deepest: `omnimodbus_server_run()` on TCP with the ready-made tables | 1.0 KiB | *measured*, the same: the largest sum along the call graph of GCC |
-| Code: codec, client, server with tables, TCP | 5, 4, 4 and 3 KiB | *measured*, the same |
+| The same on a serial line of Zephyr, without the kernel and the drivers: slave, master, interrupt handler | 0.9, 0.6 and 0.1 KiB | *measured*, the same |
+| Code: codec, client, server with tables, TCP, serial line on Zephyr | 5, 4, 4, 3 and 3 KiB | *measured*, the same |
 
-All are inside QUA-6, but the serial line on Zephyr only just. Step 8 measures it. If it is too large, the state machine reads the frames directly in the interrupt ring, which saves 264 bytes. Lengths and offsets are checked at compile time on the 32-bit build. `omnimodbus_tcp_client()` stores up to four addresses of a host name in 24 bytes each and frees the system's list at once.
+All are inside QUA-6, but the serial line on Zephyr only just. Its tests check the limit at compile time on the 32-bit build, and also lengths and offsets. `omnimodbus_tcp_client()` stores up to four addresses of a host name in 24 bytes each and frees the system's list at once.
 
 The build leaves out roles and transports by source file: `OMNIMODBUS_CLIENT`, `_SERVER`, `_TCP`, `_SERIAL` in CMake and `CONFIG_OMNIMODBUS_...` in Kconfig (ROL-3).
 
 ## 9. When something goes wrong
 
-The promise: no input from outside makes a step wait or stops another connection, and an exception to a write means that the data is unchanged. Two cases are outside the promise. On Zephyr, clients that use up the network buffers can make each step wait for a short time (section 5). And with code 23, the application's read function can first allow a read and then refuse the same read after the write. The write then stays although the client gets an exception. The ready-made tables never do this. The client and the server have code and tests on the simulated transport, on TCP and on a serial line; on Zephyr, on TCP only. The cases of a serial line on Zephyr have no code yet and were gone through **by hand**; each becomes a test with its step.
+The promise: no input from outside makes a step wait or stops another connection, and an exception to a write means that the data is unchanged. Two cases are outside the promise. On Zephyr, clients that use up the network buffers can make each step wait for a short time (section 5). And with code 23, the application's read function can first allow a read and then refuse the same read after the write. The write then stays although the client gets an exception. The ready-made tables never do this. The client and the server have code and tests on the simulated transport, and on TCP and a serial line, both on Linux and on Zephyr.
 
 | Case | What happens |
 |---|---|
@@ -553,14 +570,16 @@ The promise: no input from outside makes a step wait or stops another connection
 | A damaged frame, then a good request, without a visible gap | Everything is dropped until a pause; the master times out and repeats |
 | More bytes than the interrupt ring holds | The bytes are marked as damaged; the slave is out of step until a pause |
 | A parity error in a character that was 0 | The frame is dropped, although its checksum fits |
+| The UART stops in the middle of sending | The line is released; the request or the server ends with a system error |
 | The program closes a serial line while it sends | The frame is cut, the line is released, and close does not wait |
 | The device restarts | Nothing is stored, so nothing can be damaged |
 
 ### Traps for the implementation
 
 - **Zephyr, number of sockets:** one poll call takes 3 entries by default (`ZVFS_POLL_MAX`). An entry that waits for sending and receiving counts twice. A server with 4 clients needs 5. `omnimodbus_server_open()` returns `OMNIMODBUS_ERROR_SYSTEM` when the slots exceed the limit. The network stack has limits of its own: `NET_MAX_CONTEXTS` (6) and `NET_MAX_CONN` (4, or 8 with IPv4 and IPv6). A server with 4 clients needs 6 contexts: the listening one, the clients, and one for a new client that will be refused. Each serial line with an event descriptor needs one entry in the poll call and one in `ZVFS_EVENTFD_MAX`, which is 1 by default. The documentation and the example configuration name all four.
-- **Zephyr, clock:** a kernel tick can be 10 ms on simulators and old drivers. The silence is rounded up to a tick, so replies get slower but no frame is cut. Real boards need at least 2000 ticks per second for 1.75 ms.
+- **Zephyr, clock:** a kernel tick can be 10 ms on simulators and old drivers. The silence is rounded up to a tick and one is added, so replies get slower but no frame is cut. Real boards need at least 2000 ticks per second for 1.75 ms.
 - **Zephyr, hardware buffer:** if a UART interrupts only every 8 characters, 3.5 characters of silence appear inside a frame. `piece_gap` must then be larger. Only a board shows this.
+- **Zephyr, joined UARTs in QEMU:** the time of the emulated board runs ahead of the connection between the two. The test needs `CONFIG_QEMU_ICOUNT_SLEEP`.
 - **Linux:** send with `MSG_NOSIGNAL`; otherwise a closed connection ends the program.
 
 ## 10. Tests and steps
@@ -568,7 +587,7 @@ The promise: no input from outside makes a step wait or stops another connection
 | Level | What | Where |
 |---|---|---|
 | Unit | Simulated transport and clock: short reads and writes, delays, closed connections, errors from every operation | Host; each step |
-| Same tests on Zephyr | Zephyr's simulator and its emulated UART. It offers the interrupt-driven API, but calls the handler from a work queue: there are no real interrupts and no baud timing. This is a known limit until the bench run, and the release notes say so | Zephyr 4.5 |
+| Serial line on Zephyr | A UART driver of the tests that has the time of a real line, reports errors and calls the handler in an interrupt. Zephyr's own emulated UART has no baud timing and calls the handler from a work queue. On the emulated Arm board also two UARTs with their real driver and interrupts, joined to a line. A real UART with its baud rate, parity and hardware buffer waits for the bench | Zephyr 4.5 |
 | Fuzzing | Message decoder, request and reply check, row of RTU frames, and whole connections with random times. libFuzzer gets only bug fixes today, so the targets keep to its plain entry function, which other fuzzers also accept | Linux with Clang |
 | Interop | Against the libmodbus package and pymodbus, each in its own process. Our helper programs use only the public documentation of libmodbus and are not installed. The serial tests use a pair of pseudo terminals, which have no parity. The program that joins them adds the time of a real line | Linux |
 | Build checks | Names, heap calls, writable data, vendor headers, sizes, stack, licence lines | Linux and Zephyr |
@@ -579,7 +598,7 @@ The promise: no input from outside makes a step wait or stops another connection
 Eight programs in `examples/`: `tcp_server`, `tcp_client`, `rtu_master` and `rtu_slave`, each for Linux and for Zephyr (EXA-1, EXA-2). The Modbus part is the same source on both; only opening the port differs.
 
 - **Linux:** address, port, device, baud rate and unit come from the command line. [Getting started](getting-started.md) shows how to run a pair on one PC: TCP over `127.0.0.1`, and serial over two pseudo terminals, which the program `tests/pty_pair.c` joins to a line.
-- **Zephyr:** the same values come from Kconfig and the devicetree. Each example runs in Zephyr's simulator against the Linux example of the other role, with numeric addresses. An overlay shows the wiring of a real RS-485 board.
+- **Zephyr:** the same values come from Kconfig and the devicetree. Each example runs in Zephyr's simulator against the Linux example of the other role, with numeric addresses, or on the pseudo terminals of `tests/pty_pair.c` through Zephyr's driver for the serial ports of the computer (*documented but optional*). An overlay shows the wiring of a real RS-485 board; it is not tried.
 - The test run starts each pair and compares the values, so an example cannot go stale.
 
 ### Steps
@@ -615,7 +634,7 @@ SER-1, SER-6 and API-7 wait for the bench, because pseudo terminals have neither
 
 **First target, 2026-12-31:** steps 1 to 10 on Linux and Zephyr, as a 0.x release. Zephyr is part of this target, not an extra. If time runs short, this is left out first, in this order: the gateway (step 10), then step 9. Not left out: a role, a platform, the examples, and the tests of a step. Steps 11 to 13 come after the target.
 
-**Versions** (requirements, decision 12): 0.1.0-alpha has steps 1 to 7. A beta has steps 1 to 12, and a release candidate follows the bench runs of step 13.
+**Versions** (requirements, decision 12): 0.1.0-alpha has steps 1 to 8. A beta has steps 1 to 12, and a release candidate follows the bench runs of step 13.
 
 After 1.0, each with its own page: ASCII (SER-9), several open requests (TCP-5), codes 20, 21 and 24 (FC-5), TLS (SEC-7). TLS fits behind `transport.h`; Zephyr has TLS sockets. Whether they give access to the role in the client's certificate, which Modbus Security needs, is not verified.
 
@@ -636,6 +655,7 @@ Besides the [sources of the requirements](requirements.md#9-sources), read on 20
 - Linux, read on 2026-12-26: [RS-485](https://docs.kernel.org/driver-api/serial/serial-rs485.html), [termios2](https://man7.org/linux/man-pages/man2/TCSETS2.2const.html), [TIOCOUTQ](https://man7.org/linux/man-pages/man2/TIOCOUTQ.2const.html)
 - [libFuzzer](https://llvm.org/docs/LibFuzzer.html)
 - Zephyr 4.5.0, network, read on 2026-12-26: [TCP](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/ip/tcp.c) (`tcp_out_ext()`, `tcp_pkt_append()`, `net_tcp_queue()`, `net_tcp_put()`, `tcp_update_recv_wnd()`, and no half-close), [its option for the wait](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/ip/Kconfig.tcp), [sockets](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/lib/sockets/sockets_inet.c), [network limits](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/ip/Kconfig), [poll](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/lib/os/zvfs/zvfs_poll.c), [resolver](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/lib/dns/resolve.c) (every callback of a query runs under the lock of the resolver, and the last one comes before the query is released: `dispatcher_cb()`, `query_timeout()`, `dns_resolve_cancel_with_orig_hash()`, `dns_resolve_close_locked()`), [new names in 4.4](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/doc/releases/migration-guide-4.4.rst)
-- Zephyr, waiting: [event descriptor](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/include/zephyr/zvfs/eventfd.h), [work queues](https://docs.zephyrproject.org/4.5.0/kernel/services/threads/workqueue.html), [timers](https://docs.zephyrproject.org/4.5.0/kernel/services/timing/timers.html), simulator UART on a [pseudo terminal](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/Kconfig.native_pty)
+- Zephyr, waiting: [event descriptor](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/include/zephyr/zvfs/eventfd.h), [work queues](https://docs.zephyrproject.org/4.5.0/kernel/services/threads/workqueue.html), [timers](https://docs.zephyrproject.org/4.5.0/kernel/services/timing/timers.html), driver for the [serial ports of the computer](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_native_tty.c)
+- Zephyr 4.5.0, UART drivers, read on 2026-12-26: [PL011](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_pl011.c) (calls the handler inside `uart_irq_tx_enable()`, and reports only the errors of the last byte), [STM32](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_stm32.c)
 - POSIX: [accept](https://pubs.opengroup.org/onlinepubs/9799919799/functions/accept.html), [bind](https://pubs.opengroup.org/onlinepubs/9799919799/functions/bind.html), [connect](https://pubs.opengroup.org/onlinepubs/9799919799/functions/connect.html), [poll](https://pubs.opengroup.org/onlinepubs/9799919799/functions/poll.html), [send](https://pubs.opengroup.org/onlinepubs/9799919799/functions/send.html)
 - Not verified: that every system chooses a free port for port 0, because POSIX `bind` says nothing about it (the tests rely on it on Linux, macOS and Zephyr); whether closing a Linux terminal waits for its output with every driver; that `termios2` and the query for an empty transmit buffer work with every Linux serial driver; how far a baud rate may be off before characters are read wrongly (the limit of 2 percent is ours); RS-485 with a real driver, which the tests only imitate; a build with musl; that all UART drivers of the boards in question support the interrupt-driven API
