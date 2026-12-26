@@ -198,7 +198,7 @@ The blocking calls take `enum omnimodbus_result (struct omnimodbus_client *, uin
 | 5, 6, 15, 16 | `omnimodbus_write_coil`, `omnimodbus_write_register`, `omnimodbus_write_coils`, `omnimodbus_write_registers` |
 | 17, 22, 23 | `omnimodbus_report_server_id`, `omnimodbus_mask_write_register`, `omnimodbus_write_read_registers` |
 | 43/14, 8, 7, 11, 12 (after 1.0) | `omnimodbus_read_device_id`, `omnimodbus_diagnostics`, `omnimodbus_read_exception_status`, `omnimodbus_read_event_counter`, `omnimodbus_read_event_log` |
-| Any other | `omnimodbus_raw_request`: a request PDU in, the reply PDU out. The raw PDU also goes out with a chosen transaction identifier |
+| Any other | `omnimodbus_raw_request`: a request PDU in, the reply PDU out. |
 
 The step form uses one request structure, which the blocking calls also fill:
 
@@ -221,8 +221,6 @@ struct omnimodbus_request {
 	uint8_t *reply;                     /* result of a raw request and of all other codes; OMNIMODBUS_PDU_MAX bytes */
 	size_t reply_size;
 	size_t *reply_length;
-	bool set_transaction;               /* TCP: use this identifier, not the next one */
-	uint16_t transaction;
 };
 
 enum omnimodbus_result omnimodbus_client_start(struct omnimodbus_client *client, const struct omnimodbus_request *request);
@@ -358,14 +356,13 @@ The library does not report errors through `errno`, because an exception from a 
 | Event | What the client does | Label |
 |---|---|---|
 | Time-out while it waits for the reply | The connection stays open. The transaction identifier tells a late reply apart (TCP-4). A part of a reply stays in the decoder, so that the rest completes it later | *standard* (TCP guide 4.4.1.3) |
-| The same, but the caller chose the transaction identifier | Closes the connection. The automatic identifiers may meet the chosen one again, and then the late reply would pass for the right one. Rejected: remember all chosen identifiers, which needs memory without a limit | *project-specific* |
 | Late replies are still waiting when the time for the reply is over | Reads on, one message for each step, for at most the time of one whole reply. A program that steps late thus still finds the right reply behind them, and does not repeat a write for nothing | *project-specific* |
 | Time-out while it sends | Closes the connection. The server has a part of the request, and the next one would continue it | *project-specific* |
 | A reply that began does not end in its time | Closes the connection | *project-specific* |
 | Broken header | Closes the connection, because the start of the next message is unknown | *project-specific* |
 | Before it sends on a connection that was idle | Receives first. It drops late replies and notices a server that has closed in the meantime. With "connect again" on, it connects before it sends, and this is no retry | *project-specific* |
 
-With "connect again" on, a request opens the connection once, also when it is repeated. A request that was already sent is repeated only if the caller set retries. The repetition has a new transaction identifier, also when the caller chose the first one. Without "connect again", a request with a chosen identifier is therefore not repeated after a time-out: its connection is closed.
+With "connect again" on, a request opens the connection once, also when it is repeated. A request that was already sent is repeated only if the caller set retries. The repetition has a new transaction identifier.
 
 If a host name has several addresses, one attempt to connect tries them in turn. An address that does not answer uses up the time of the attempt, so the next attempt starts with the next address (*project-specific*).
 

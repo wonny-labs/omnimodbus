@@ -84,9 +84,7 @@ struct omnimodbus_client {
 	size_t frame_length;
 	size_t pdu_length;
 	size_t sent;
-	uint16_t transaction; /* of the open request */
-	uint16_t next_transaction;
-	bool chosen; /* the caller chose the transaction of this try */
+	uint16_t transaction; /* of the open request, or of the last one */
 	bool raw;
 	bool reconnected; /* during the open request */
 	uint32_t retries_left;
@@ -148,8 +146,7 @@ void omnimodbus_client_close(struct omnimodbus_client *client);
  * OMNIMODBUS_ERROR_TIMEOUT: a time limit has passed. If only the reply is missing, the connection
  *     or port stays open. On TCP, its late reply is dropped; on a serial line, it can pass for the
  *     next one, see reply_ms. The port also stays open when the line was not silent in time; then
- *     this try sent nothing. In all other cases the client closes the connection or port, on TCP
- *     also when the caller chose the transaction identifier of the request.
+ *     this try sent nothing. In all other cases the client closes the connection or port.
  * OMNIMODBUS_ERROR_CLOSED: the peer closed the connection, or it was closed before this request.
  *     Without omnimodbus_client_settings.reconnect, close and open the client to connect again.
  * OMNIMODBUS_ERROR_SYSTEM: a system call failed; see omnimodbus_transport.system_error. The client
@@ -245,12 +242,6 @@ struct omnimodbus_request {
 	uint8_t *reply; /* result of a raw request and of code 17 */
 	size_t reply_size;
 	size_t *reply_length;
-	/* TCP: use this transaction identifier, not the next one. Choose one that no recent request
-	 * had; otherwise a late reply to that request passes for the reply to this one. If no reply
-	 * comes in time, the client closes the connection, because a later request may get the same
-	 * identifier. So a retry after that needs reconnect. A retry has the next automatic one. */
-	bool set_transaction;
-	uint16_t transaction;
 };
 
 /* Accepts a request, but sends nothing yet. The request itself is copied; its arrays belong to the

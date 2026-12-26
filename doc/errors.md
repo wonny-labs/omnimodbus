@@ -69,8 +69,8 @@ Give the settings to `omnimodbus_client_open()`.
 Set `trace` in the settings of a client or server to a function of yours. It gets each frame that is sent, received or dropped, and for a dropped one the reason. Without it, the library writes nothing anywhere. The example shows the frames with `-v`:
 
 ```text
-sent     00 00 00 00 00 06 ff 04 00 00 00 02
-received 00 00 00 00 00 07 ff 04 04 41 a0 00 00
+sent     00 01 00 00 00 06 ff 04 00 00 00 02
+received 00 01 00 00 00 07 ff 04 04 41 a0 00 00
 ```
 
 The function must not call the same client or server. The bytes are valid only during the call.

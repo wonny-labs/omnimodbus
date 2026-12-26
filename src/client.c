@@ -277,15 +277,10 @@ enum omnimodbus_result omnimodbus_client_start(struct omnimodbus_client *client,
 	}
 	client->pdu_length = build_pdu(request_pdu(client), request);
 	request_pdu(client)[-1] = request->unit;
-	client->transaction =
-		request->set_transaction ? request->transaction : client->next_transaction;
+	client->transaction++;
 	if (client->pdu_length == 0U || !finish_frame(client)) {
 		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
-	if (!request->set_transaction) {
-		client->next_transaction++;
-	}
-	client->chosen = request->set_transaction;
 	client->reconnected = false;
 	client->retries_left = client->settings.retries;
 	client->raw = request->raw != NULL;
@@ -417,12 +412,8 @@ static enum omnimodbus_result fail(struct omnimodbus_client *client, enum omnimo
 			return finish(client, result);
 		}
 		client->retries_left--;
-		/* Each repetition has a new identifier, also when the chosen one was the next. */
-		if (client->next_transaction == client->transaction) {
-			client->next_transaction++;
-		}
-		client->chosen = false;
-		client->transaction = client->next_transaction++;
+		/* A late reply to the first try must not pass for one to the repetition. */
+		client->transaction++;
 		(void)finish_frame(client);
 	} else if (result == OMNIMODBUS_ERROR_TIMEOUT) {
 		/* A new connection would need the same time once more. */
@@ -757,11 +748,9 @@ static enum omnimodbus_result step_receiving(struct omnimodbus_client *client, u
 		return OMNIMODBUS_PENDING;
 	}
 	/* After a part of a reply, nobody knows when the rest comes. Without one, the transaction
-	 * identifier tells a late reply apart, so the connection is still good (MTG 4.4.1.3). A
-	 * chosen identifier does not: the automatic ones may meet it again. */
-	return client->in_message || client->chosen
-		       ? fail_and_close(client, OMNIMODBUS_ERROR_TIMEOUT)
-		       : fail(client, OMNIMODBUS_ERROR_TIMEOUT);
+	 * identifier tells a late reply apart, so the connection is still good (MTG 4.4.1.3). */
+	return client->in_message ? fail_and_close(client, OMNIMODBUS_ERROR_TIMEOUT)
+				  : fail(client, OMNIMODBUS_ERROR_TIMEOUT);
 }
 
 /* The request fails because of what came on the serial line. RTU has no transaction identifier, so

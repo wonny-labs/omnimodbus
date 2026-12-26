@@ -390,39 +390,17 @@ static uint16_t sent_transaction(size_t number)
 	return (uint16_t)(frame[0] << 8 | frame[1]);
 }
 
-static enum omnimodbus_result read_with_transaction(uint16_t transaction)
-{
-	enum omnimodbus_result result;
-	const struct omnimodbus_request request = {.function = OMNIMODBUS_READ_HOLDING_REGISTERS,
-						   .quantity = 1,
-						   .registers = &value,
-						   .set_transaction = true,
-						   .transaction = transaction};
-
-	CHECK_INT(omnimodbus_client_start(&client, &request), OMNIMODBUS_OK);
-	while ((result = omnimodbus_client_step(&client)) == OMNIMODBUS_PENDING) {
-		sim_wait(&sim, omnimodbus_client_deadline(&client));
-	}
-	return result;
-}
-
 /* MTG 4.4.1.2: the identifier ties the reply to its request. */
 static void each_request_has_a_new_transaction_identifier(void)
 {
-	uint16_t next;
-
 	begin(NULL);
 	sim.on_request = answer;
 	CHECK_INT(read_one(0), OMNIMODBUS_OK);
 	CHECK_INT(read_one(0), OMNIMODBUS_OK);
-	next = (uint16_t)(sent_transaction(1) + 1U);
-	CHECK(sent_transaction(0) != sent_transaction(1));
-
-	CHECK_INT(read_with_transaction(0xBEEF), OMNIMODBUS_OK);
-	CHECK_INT(sent_transaction(2), 0xBEEF);
 	CHECK_INT(read_one(0), OMNIMODBUS_OK);
-	CHECK_INT(sent_transaction(3), next);
-
+	CHECK(sent_transaction(0) != sent_transaction(1));
+	CHECK(sent_transaction(1) != sent_transaction(2));
+	CHECK(sent_transaction(0) != sent_transaction(2));
 	omnimodbus_client_close(&client);
 }
 
@@ -700,78 +678,7 @@ static void a_retry_needs_a_connection_and_a_request_connects_once(void)
 	omnimodbus_client_close(&client);
 }
 
-/* Chosen identifiers and late steps (TCP-4) */
-
-/* The automatic identifiers may meet a chosen one again, so no late reply to it may arrive. */
-static void a_chosen_identifier_without_a_reply_ends_the_connection(void)
-{
-	uint16_t first;
-
-	begin(&(const struct omnimodbus_client_settings){.reconnect = true});
-	sim.on_request = answer;
-	CHECK_INT(read_one(0), OMNIMODBUS_OK);
-	first = (uint16_t)(sent_transaction(0) + 1U);
-	sim.on_request = NULL;
-	CHECK_INT(read_with_transaction(first), OMNIMODBUS_ERROR_TIMEOUT);
-	CHECK_INT(sim.closes, 1);
-	CHECK_INT(read_with_transaction((uint16_t)(first + 1U)), OMNIMODBUS_ERROR_TIMEOUT);
-	CHECK_INT(sim.closes, 2);
-
-	/* The next automatic one equals the first chosen one, on a connection of its own. */
-	sim.on_request = answer;
-	CHECK_INT(read_one(0x22), OMNIMODBUS_OK);
-	CHECK_INT(sent_transaction(3), first);
-	CHECK_INT(value, 0x22);
-	CHECK_INT(sim.opens, 3);
-	omnimodbus_client_close(&client);
-
-	/* Without "connect again", the next request finds no connection. */
-	begin(NULL);
-	CHECK_INT(read_with_transaction(9), OMNIMODBUS_ERROR_TIMEOUT);
-	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_CLOSED);
-	omnimodbus_client_close(&client);
-}
-
-static void a_repeated_request_never_has_the_chosen_identifier_again(void)
-{
-	/* After a time-out, on a new connection. */
-	begin(&(const struct omnimodbus_client_settings){.retries = 1, .reconnect = true});
-	CHECK_INT(read_with_transaction(0xBEEF), OMNIMODBUS_ERROR_TIMEOUT);
-	CHECK_INT(sim.frames, 2);
-	CHECK_INT(sim.opens, 2);
-	CHECK_INT(sent_transaction(0), 0xBEEF);
-	CHECK(sent_transaction(1) != 0xBEEF);
-	omnimodbus_client_close(&client);
-
-	/* After a wrong reply, on the same one. */
-	begin(&(const struct omnimodbus_client_settings){.retries = 1});
-	sim.on_request = answer_wrong_then_with_an_exception;
-	CHECK_INT(read_with_transaction(0xBEEF), OMNIMODBUS_SERVER_DEVICE_BUSY);
-	CHECK_INT(sim.frames, 2);
-	CHECK_INT(sim.opens, 1);
-	CHECK(sent_transaction(1) != 0xBEEF);
-	omnimodbus_client_close(&client);
-
-	/* Also when the chosen one is the next automatic one. */
-	begin(&(const struct omnimodbus_client_settings){.retries = 1});
-	sim.on_request = answer;
-	CHECK_INT(read_one(0), OMNIMODBUS_OK);
-	sim.on_request = answer_wrong_then_with_an_exception;
-	sim.frames = 0U;
-	CHECK_INT(read_with_transaction((uint16_t)(sent_transaction(0) + 1U)),
-		  OMNIMODBUS_SERVER_DEVICE_BUSY);
-	CHECK(sent_transaction(2) != sent_transaction(1));
-	omnimodbus_client_close(&client);
-
-	/* A request that was never sent is not repeated: it keeps its identifier. */
-	begin(&reconnecting);
-	sim.on_request = answer;
-	sim.closed_us = sim.now_us;
-	CHECK_INT(read_with_transaction(0xBEEF), OMNIMODBUS_OK);
-	CHECK_INT(sim.opens, 2);
-	CHECK_INT(sent_transaction(0), 0xBEEF);
-	omnimodbus_client_close(&client);
-}
+/* Late steps (TCP-4) */
 
 /* The program steps late, and the late reply to an earlier request waits before the right one. */
 static void a_late_step_reads_past_a_late_reply(void)
@@ -992,8 +899,6 @@ int main(void)
 	RUN(a_retry_needs_a_connection_and_a_request_connects_once);
 	RUN(the_trace_gets_each_frame_once);
 	RUN(the_trace_says_why_bytes_were_dropped);
-	RUN(a_chosen_identifier_without_a_reply_ends_the_connection);
-	RUN(a_repeated_request_never_has_the_chosen_identifier_again);
 	RUN(a_late_step_reads_past_a_late_reply);
 	RUN(late_replies_without_a_pause_end_the_request);
 	RUN(the_time_for_late_replies_is_that_of_one_reply);
