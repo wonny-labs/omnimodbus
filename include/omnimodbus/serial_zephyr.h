@@ -28,12 +28,6 @@
 extern "C" {
 #endif
 
-enum omnimodbus_parity {
-	OMNIMODBUS_PARITY_EVEN, /* the default of the specification (MSL 2.5.1) */
-	OMNIMODBUS_PARITY_ODD,
-	OMNIMODBUS_PARITY_NONE,
-};
-
 /* Whether the UART driver switches an RS-485 transceiver between sending and receiving. */
 enum omnimodbus_serial_mode {
 	/* It does not: RS-232, a transceiver that switches by itself, or one on the GPIOs below. */

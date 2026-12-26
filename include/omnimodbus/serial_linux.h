@@ -21,12 +21,6 @@
 extern "C" {
 #endif
 
-enum omnimodbus_parity {
-	OMNIMODBUS_PARITY_EVEN, /* the default of the specification (MSL 2.5.1) */
-	OMNIMODBUS_PARITY_ODD,
-	OMNIMODBUS_PARITY_NONE,
-};
-
 /* Who switches an RS-485 transceiver between sending and receiving. */
 enum omnimodbus_serial_mode {
 	/* Nobody: RS-232, or an adapter that switches by itself, as most USB adapters do. */

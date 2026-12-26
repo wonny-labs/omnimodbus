@@ -24,6 +24,13 @@ enum omnimodbus_framing {
 	OMNIMODBUS_FRAMING_RTU,
 };
 
+/* For the settings of a serial line. */
+enum omnimodbus_parity {
+	OMNIMODBUS_PARITY_EVEN, /* the default of the specification (MSL 2.5.1) */
+	OMNIMODBUS_PARITY_ODD,
+	OMNIMODBUS_PARITY_NONE,
+};
+
 /* A time that never comes: wait without a limit. */
 #define OMNIMODBUS_NEVER UINT64_MAX
 
