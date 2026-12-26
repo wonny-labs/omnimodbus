@@ -106,6 +106,14 @@ if(UNIX)
     set_tests_properties(omnimodbus.example_tcp_client omnimodbus.example_tcp_server
       PROPERTIES TIMEOUT 60)
   endif()
+  add_executable(omnimodbus_rtu_peer rtu_peer.c)
+  target_link_libraries(omnimodbus_rtu_peer PRIVATE omnimodbus)
+  if(TARGET omnimodbus_rtu_master)
+    add_test(NAME omnimodbus.example_rtu_master
+      COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_example_rtu_master.sh
+        $<TARGET_FILE:omnimodbus_rtu_peer> $<TARGET_FILE:omnimodbus_rtu_master>)
+    set_tests_properties(omnimodbus.example_rtu_master PROPERTIES TIMEOUT 60)
+  endif()
 
   # Interop against libmodbus, if it is installed. Only the programs libmodbus_* link it (LGPL).
   find_path(OMNIMODBUS_LIBMODBUS_INCLUDE_DIR modbus.h PATH_SUFFIXES modbus)

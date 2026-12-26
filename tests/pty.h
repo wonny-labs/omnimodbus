@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * A pseudo terminal in place of a serial line: the test holds one end, and the other one has the
- * name of a device. It has no timing and no parity. A failure of the test's own calls ends the
- * program. The including file defines _XOPEN_SOURCE as 700 first.
+ * name of a device. It has no timing and no parity. A program that the test starts gets neither
+ * descriptor. A failure of the test's own calls ends the program. The including file defines
+ * _XOPEN_SOURCE as 700 first.
  */
 #ifndef PTY_H_
 #define PTY_H_
@@ -48,6 +49,9 @@ static inline void pty_open(struct pty *pty)
 	memcpy(pty->name, name, strlen(name) + 1U);
 	pty->device = open(pty->name, O_RDWR | O_NOCTTY);
 	pty_require(pty->device >= 0, pty->name);
+	pty_require(fcntl(pty->line, F_SETFD, FD_CLOEXEC) == 0 &&
+			    fcntl(pty->device, F_SETFD, FD_CLOEXEC) == 0,
+		    "fcntl");
 	/* Otherwise it echoes what the test sends, until a program has set it up. */
 	pty_require(tcgetattr(pty->device, &settings) == 0, "tcgetattr");
 	settings.c_iflag = 0;
