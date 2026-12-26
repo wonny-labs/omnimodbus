@@ -120,8 +120,8 @@ void check_sent(uint8_t unit, const uint8_t *pdu, size_t pdu_length)
 	line_sent_count = 0U;
 }
 
-/* The slave still answers a good request. */
-static void check_answers(void)
+/* The slave still answers a good request within this time. */
+static void check_answers_within(uint32_t ms)
 {
 	static const uint8_t reply[] = {3U, 2U, 0x12U, 0x34U};
 
@@ -129,8 +129,13 @@ static void check_answers(void)
 	registers[7] = 0x1234U;
 	put_request(UNIT, 3U, 7U, 1U);
 	line_flush();
-	serve(30U);
+	serve(ms);
 	check_sent(UNIT, reply, sizeof(reply));
+}
+
+static void check_answers(void)
+{
+	check_answers_within(30U);
 }
 
 static bool driver_is_on(void)
@@ -792,7 +797,8 @@ static void wake_other(void)
 	k_sem_give(&other_starts);
 }
 
-/* Takes the processor for longer than the library waits for a UART that does not send. */
+/* Takes the processor for longer than the library waits for a UART that does not send, and for longer
+ * than its FIFO lasts. */
 static void run_other(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
@@ -804,20 +810,62 @@ static void run_other(void *a, void *b, void *c)
 	}
 }
 
-/* An urgent thread comes when the frame has been given to the port, but its interrupt is still off. */
-ZTEST(serial, test_other_thread_when_sending_begins)
+/* Starts the other thread, which is more urgent than this one from now on. Returns the priority that
+ * this one had. */
+static int start_other(void)
 {
 	const int priority = k_thread_priority_get(k_current_get());
 
 	(void)k_thread_create(&other_thread, other_stack, K_THREAD_STACK_SIZEOF(other_stack),
 			      run_other, NULL, NULL, NULL, K_PRIO_PREEMPT(1), 0, K_NO_WAIT);
 	k_thread_priority_set(k_current_get(), K_PRIO_PREEMPT(5));
-	line_driver.before_enable = wake_other;
-	open_slave(&with_pins);
-	check_answers();
-	check_answers();
+	return priority;
+}
+
+static void stop_other(int priority)
+{
 	k_thread_abort(&other_thread);
 	k_thread_priority_set(k_current_get(), priority);
+}
+
+/* An urgent thread comes when the frame has been given to the port, but its interrupt is still off. */
+ZTEST(serial, test_other_thread_when_sending_begins)
+{
+	const int priority = start_other();
+
+	line_driver.before_enable = wake_other;
+	open_slave(&with_pins);
+	check_answers_within(100U);
+	check_answers_within(100U);
+	/* A driver that looks at the UART only now and then still gets its time after that. */
+	line_driver.begin_us = 3U * MS;
+	check_answers_within(100U);
+	line_driver.begin_us = 0U;
+	line_driver.calls_until_disabled = true;
+	check_answers_within(100U);
+	check_answers_within(100U);
+	stop_other(priority);
+}
+
+/* It comes between two calls of a driver that calls the handler in a loop. The interrupt then fills the
+ * UART several times. After that, the timer must still come before the FIFO is empty. */
+ZTEST(serial, test_other_thread_between_two_calls)
+{
+	const int priority = start_other();
+	uint8_t reply[2U + 250U];
+
+	line_driver.calls_until_disabled = true;
+	line_driver.after_first_call = wake_other;
+	open_slave(&with_pins);
+	make_long_reply(reply);
+	put_request(UNIT, 3U, 0U, 125U);
+	serve_until_sent(255U);
+	for (size_t i = 1U; i < 255U; i++) {
+		zassert_true(line_sent[i].start_us - line_sent[i - 1U].end_us <= 100U,
+			     "a gap before byte %zu", i);
+	}
+	check_sent(UNIT, reply, sizeof(reply));
+	stop_other(priority);
 }
 
 /* The slave must give up the line and report the fault. */
@@ -850,6 +898,11 @@ ZTEST(serial, test_uart_does_not_send_and_the_driver_calls)
 	line_driver.stuck = true;
 	line_driver.calls_until_disabled = true;
 	line_driver.fifo = 4U;
+	open_slave(&with_pins);
+	check_fault();
+	/* Now the UART takes nothing at all, because it is still full. */
+	line_sent_count = 0U;
+	omnimodbus_server_close(&server);
 	open_slave(&with_pins);
 	check_fault();
 }

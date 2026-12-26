@@ -43,9 +43,11 @@
 
 enum sending {
 	NOT_SENDING,
-	FILLING,  /* the UART does not have the whole frame yet */
-	DRAINING, /* it has; the timer runs to the end of the frame */
-	ASKING,   /* the transmit interrupt is on, so that the handler asks whether all has left */
+	STARTING,  /* the handler has not been called for the frame yet */
+	FILLING,   /* the UART does not have the whole frame yet */
+	REFILLING, /* the same, but the driver calls the handler in a loop, and the timer refills */
+	DRAINING,  /* it has; the timer runs to the end of the frame */
+	ASKING,    /* the transmit interrupt is on, so that the handler asks whether all has left */
 };
 
 static uint32_t divide_up(uint32_t dividend, uint32_t divisor)
@@ -253,27 +255,37 @@ static void fill_later(struct omnimodbus_serial *serial)
 	}
 }
 
+/* Whether uart_irq_tx_enable() calls the handler for the thread that sends. */
+static bool is_called_by_thread(const struct omnimodbus_serial *serial)
+{
+	return !k_is_in_isr() && atomic_get(&serial->enabling) != 0;
+}
+
 static void fill(struct omnimodbus_serial *serial)
 {
 	const struct device *uart = serial->uart;
 	const uint16_t filled = serial->filled;
 
-	if (filled == 0U) {
+	if (serial->sending == STARTING) {
+		serial->sending = FILLING;
 		serial->send_end_us = end_after(serial, serial->frame_length);
-	} else if (serial->room == 0U && !k_is_in_isr() && atomic_get(&serial->enabling) != 0) {
-		/* The second call inside uart_irq_tx_enable() of the thread. */
-		serial->room = filled;
+	} else if (filled > 0U && is_called_by_thread(serial)) {
+		/* The second call inside uart_irq_tx_enable(). */
+		serial->sending = REFILLING;
 	}
 	/* When the timer enables the interrupt, these drivers say that the UART is not ready, although
 	 * a part of its FIFO is free. */
-	if (uart_irq_tx_ready(uart) > 0 || serial->room > 0U) {
+	if (uart_irq_tx_ready(uart) > 0 || serial->sending == REFILLING) {
 		const int taken = uart_fifo_fill(uart, &serial->frame[filled],
 						 serial->frame_length - filled);
 
 		serial->filled += (uint16_t)(taken > 0 ? taken : 0);
+		if (filled == 0U) {
+			serial->room = serial->filled;
+		}
 	}
 	if (serial->filled < serial->frame_length) {
-		if (serial->room > 0U) {
+		if (serial->sending == REFILLING) {
 			fill_later(serial);
 		}
 		return;
@@ -318,7 +330,9 @@ static void handle_interrupt(const struct device *uart, void *user_data)
 	if (serial->open) {
 		uart_irq_update(uart);
 		take_received(serial);
-		if (serial->sending == FILLING) {
+		if (serial->sending == FILLING || serial->sending == REFILLING ||
+		    (serial->sending == STARTING &&
+		     (uart_irq_tx_ready(uart) > 0 || is_called_by_thread(serial)))) {
 			fill(serial);
 		} else if (serial->sending == ASKING) {
 			ask(serial);
@@ -357,11 +371,16 @@ static void handle_timer(struct k_timer *timer)
 			enable = true;
 			ask_later(serial);
 		}
+	} else if (serial->sending == STARTING && atomic_get(&serial->enabling) != 0) {
+		/* A more urgent thread runs before the interrupt is on. The time of the UART has not
+		 * begun. */
+		serial->send_end_us = end_after(serial, serial->frame_length);
+		ask_later(serial);
 	} else if (is_late(serial)) {
 		/* The transmit interrupt does not come. */
 		end_sending(serial, true);
 	} else {
-		enable = serial->sending == FILLING && serial->room > 0U;
+		enable = serial->sending == REFILLING;
 		/* If the handler sets no other time, to see whether the UART is late. */
 		ask_later(serial);
 	}
@@ -525,22 +544,16 @@ static enum omnimodbus_result serial_send(void *context, size_t channel, const u
 					  size_t length, size_t *count)
 {
 	struct omnimodbus_serial *serial = context;
-	k_spinlock_key_t key;
-	bool failed;
-	bool begins;
+	k_spinlock_key_t key = k_spin_lock(&serial->lock);
+	const bool failed = serial->failed;
+	const bool begins = !failed && serial->sending == NOT_SENDING;
 
 	(void)channel;
-	/* If another thread came before the interrupt is on, the UART would seem not to send. */
-	k_sched_lock();
-	key = k_spin_lock(&serial->lock);
-	failed = serial->failed;
-	begins = !failed && serial->sending == NOT_SENDING;
 	if (begins) {
 		serial->frame = data;
 		serial->frame_length = (uint16_t)length;
 		serial->filled = 0U;
-		serial->room = 0U;
-		serial->sending = FILLING;
+		serial->sending = STARTING;
 		serial->send_end_us = end_after(serial, serial->frame_length);
 		switch_pin(&serial->receiver_enable, 0);
 		switch_pin(&serial->driver_enable, 1);
@@ -550,10 +563,10 @@ static enum omnimodbus_result serial_send(void *context, size_t channel, const u
 	}
 	k_spin_unlock(&serial->lock, key);
 	if (begins) {
+		/* Without a lock of the scheduler, because some drivers wait in this call. */
 		uart_irq_tx_enable(serial->uart);
 		(void)atomic_set(&serial->enabling, 0);
 	}
-	k_sched_unlock();
 	*count = begins ? length : 0U;
 	return failed ? system_error(serial, EIO) : OMNIMODBUS_OK;
 }

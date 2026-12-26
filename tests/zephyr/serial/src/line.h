@@ -41,11 +41,13 @@ struct line_driver {
 	bool errors_of_last;    /* it reports only the errors of the byte that was read last */
 	bool read_clears_errors; /* it reports nothing after the byte is read */
 	/* The transmitter is so fast that a character is shorter than a tick. The clock then tells what
-	 * has left, and line_sent and the echo do not work. */
+	 * has left, and line_sent does not work. The FIFO holds any echo. */
 	uint32_t fast_character_us;
 	uint32_t late_us;       /* before the first interrupt of a frame, another one runs so long */
+	uint32_t begin_us;      /* the first interrupt of a frame comes so long after it is on */
 	uint32_t gap_us;        /* the interrupt after each character comes so late */
 	void (*before_enable)(void); /* called when a thread enables the transmit interrupt */
+	void (*after_first_call)(void); /* with calls_until_disabled: after the first of these */
 	struct uart_config settings;
 };
 

@@ -21,3 +21,6 @@ tests:
   omnimodbus.serial.ticks:
     extra_args:
       - EXTRA_CONF_FILE=ticks.conf
+    extra_configs:
+      # A processor that is fast enough for characters of 24 us; see scripts/test-zephyr.sh.
+      - platform:qemu_cortex_m3:CONFIG_QEMU_ICOUNT_SHIFT=4

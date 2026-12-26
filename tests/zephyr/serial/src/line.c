@@ -53,6 +53,9 @@ static uint64_t send_end_us;
 static uint32_t fast_end;
 static bool fast_begun;
 static bool fast_gap;
+static uint8_t fast_bytes[LINE_HISTORY]; /* of the last frame, for its echo */
+static size_t fast_count;
+static size_t fast_read;
 
 static struct k_timer arrive_timer;
 static struct k_timer leave_timer;
@@ -95,9 +98,16 @@ static bool wants_bytes(void)
 						  : 1U);
 }
 
+/* The bytes that wait in the receiver. */
+static size_t waiting(void)
+{
+	return line_driver.fast_character_us != 0U && echo ? fast_count - fast_unsent() - fast_read
+							  : received;
+}
+
 static bool wants_interrupt(void)
 {
-	return (receive_on && received > 0U) || (!line_driver.no_send_interrupt && wants_bytes());
+	return (receive_on && waiting() > 0U) || (!line_driver.no_send_interrupt && wants_bytes());
 }
 
 static void call_handler(void)
@@ -124,6 +134,9 @@ static void interrupt_later(struct k_timer *timer)
 	ARG_UNUSED(timer);
 	k_busy_wait(line_driver.late_us);
 	interrupt();
+	if (echo && fast_read < fast_count && handler != NULL) {
+		k_timer_start(&interrupt_timer, K_TICKS(1), K_NO_WAIT);
+	}
 }
 
 static bool pin_is_active(const struct gpio_dt_spec *pin)
@@ -260,6 +273,8 @@ void line_reset(void)
 	send_end_us = 0U;
 	fast_begun = false;
 	fast_gap = false;
+	fast_count = 0U;
+	fast_read = 0U;
 	in_handler = 0U;
 	first_call = true;
 	line_sent_count = 0U;
@@ -342,12 +357,15 @@ static void fill_fast(size_t count)
 
 static int line_fifo_fill(const struct device *dev, const uint8_t *bytes, int length)
 {
-	size_t taken = MIN((size_t)length, send_room());
+	const size_t room = send_room(); /* once, because the time goes on */
+	const size_t taken = MIN((size_t)length, room);
 
 	ARG_UNUSED(dev);
 	check_in_handler();
 	if (line_driver.fast_character_us != 0U) {
 		if (taken > 0U) {
+			memcpy(&fast_bytes[fast_count], bytes, taken);
+			fast_count += taken;
 			fill_fast(taken);
 		}
 		return (int)taken;
@@ -362,10 +380,16 @@ static int line_fifo_fill(const struct device *dev, const uint8_t *bytes, int le
 
 static int line_fifo_read(const struct device *dev, uint8_t *bytes, const int size)
 {
-	size_t taken = MIN((size_t)size, received);
+	const size_t count = waiting(); /* once, because the time goes on */
+	const size_t taken = MIN((size_t)size, count);
 
 	ARG_UNUSED(dev);
 	check_in_handler();
+	if (line_driver.fast_character_us != 0U) {
+		memcpy(bytes, &fast_bytes[fast_read], taken);
+		fast_read += taken;
+		return (int)taken;
+	}
 	memcpy(bytes, receive_fifo, taken);
 	if (taken > 0U && line_driver.errors_of_last) {
 		errors = receive_errors[taken - 1U];
@@ -386,8 +410,13 @@ static void line_tx_enable(const struct device *dev)
 	}
 	if (!k_is_in_isr()) {
 		fast_begun = false; /* a new frame */
+		fast_count = 0U;
+		fast_read = 0U;
 	}
 	send_on = true;
+	if (line_driver.fast_character_us != 0U && echo) {
+		k_timer_start(&interrupt_timer, K_TICKS(1), K_NO_WAIT);
+	}
 	if (line_driver.calls_until_disabled) {
 		unsigned int calls = 0U;
 
@@ -399,11 +428,17 @@ static void line_tx_enable(const struct device *dev)
 			call_handler();
 			k_busy_wait(CALL_US);
 			calls++;
+			if (calls == 1U && line_driver.after_first_call != NULL &&
+			    !k_is_in_isr()) {
+				line_driver.after_first_call();
+			}
 			zassert_true(!k_is_in_isr() || calls < CALLS_MAX,
 				     "the interrupt never ends");
 		}
 	} else if (line_driver.calls_at_once) {
 		interrupt();
+	} else if (line_driver.begin_us > 0U && !k_is_in_isr()) {
+		start_timer(&interrupt_timer, line_driver.begin_us);
 	} else {
 		k_timer_start(&interrupt_timer, K_NO_WAIT, K_NO_WAIT);
 	}
@@ -450,7 +485,7 @@ static int line_rx_ready(const struct device *dev)
 {
 	ARG_UNUSED(dev);
 	check_in_handler();
-	return received > 0U;
+	return waiting() > 0U;
 }
 
 static int line_is_pending(const struct device *dev)
