@@ -2,8 +2,8 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * The TCP transport for POSIX sockets, for a client. Modbus has no login and no encryption, so use
- * it only on a protected network.
+ * The TCP transport for POSIX sockets, for a client or a server. Modbus has no login and no
+ * encryption, so use it only on a protected network.
  */
 #ifndef OMNIMODBUS_TCP_H_
 #define OMNIMODBUS_TCP_H_
@@ -31,17 +31,26 @@ extern "C" {
 
 typedef struct pollfd omb_pollfd;
 
-/* The object must stay in place while a client uses it. The members except transport are
+/* Memory for one socket of a server. The member is private. */
+struct omb_tcp_slot {
+	omb_pollfd entry;
+};
+
+/* The object must stay in place while a client or server uses it. The members except transport are
  * private. */
 struct omb_tcp {
 	struct omb_transport transport;
-	struct omb_address addresses[OMB_TCP_ADDRESSES];
+	struct omb_address addresses[OMB_TCP_ADDRESSES]; /* a server uses the first */
 	uint8_t address_count;
 	uint8_t current; /* the address in use, or the next one to try */
 	uint8_t untried; /* addresses left in this attempt */
 	bool connecting;
-	int socket; /* -1: closed */
-	short events;
+	/* One for each channel, and for a server one more behind them, which listens. In entry, fd is
+	 * -1 when the socket is closed, and events are what wait() waits for. */
+	struct omb_tcp_slot *slots;
+	size_t slot_count;
+	struct omb_tcp_slot client_slot;
+	int accepted; /* a new client before assign() or reject(), else -1 */
 };
 
 /* Prepares a connection to a server and stores its address; omb_client_open() connects. host is an
@@ -55,9 +64,29 @@ struct omb_tcp {
  * uses. */
 enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host, uint16_t port);
 
-/* For an own event loop: fills the entries of poll() with what the connection waits for now, and
- * returns their number, 0 or 1. If that is more than size, only size entries are filled. Call it
- * again after each step. */
+/* Prepares a server and stores its address; omb_server_open() listens. address is the IPv4 or IPv6
+ * address of one interface of this computer, not a name. The server then takes clients only there:
+ * "127.0.0.1" and "::1" for clients on this computer only. "0.0.0.0" means all IPv4 addresses, and
+ * "::" all IPv6 addresses. An IPv6 server takes no IPv4 clients; open two servers for both.
+ *
+ * With port 0, the system chooses a free port each time the server opens; omb_tcp_port() tells it.
+ * On many systems, a port below 1024 needs a special right, and also OMB_TCP_PORT is one.
+ *
+ * slots has one member for each client that can be connected, and one more for listening: at least
+ * 2. It must stay in place as long as tcp.
+ *
+ * Returns OMB_OK, OMB_ERROR_ARGUMENT, or OMB_ERROR_SYSTEM. After an error, omb_server_open() refuses
+ * the object. Nothing has to be freed: the only resources are sockets, which omb_server_close()
+ * closes. Do not call this function for an object that a server uses. */
+enum omb_result omb_tcp_server(struct omb_tcp *tcp, const char *address, uint16_t port,
+			       struct omb_tcp_slot *slots, size_t slot_count);
+
+/* The port on which a server listens now, or 0 if it does not listen. */
+uint16_t omb_tcp_port(const struct omb_tcp *tcp);
+
+/* For an own event loop: fills the entries of poll() with what the connections wait for now, and
+ * returns their number: up to 1 for a client, up to slot_count for a server. If that is more than
+ * size, only size entries are filled. Call it again after each step. */
 size_t omb_tcp_poll_entries(const struct omb_tcp *tcp, omb_pollfd *entries, size_t size);
 
 #ifdef __cplusplus

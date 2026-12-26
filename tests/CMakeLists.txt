@@ -17,8 +17,8 @@ target_compile_options(omnimodbus PRIVATE -Wconversion -Wshadow)
 set(tests client convert random result rtu_frame rtu_random server tables tcp_client
   tcp_client_calls tcp_frame tcp_server)
 if(UNIX)
-  # tcp_socket uses sockets, on the loopback interface only. server_lock has a second thread.
-  list(APPEND tests server_lock tcp_socket)
+  # The two with sockets use the loopback interface only. server_lock has a second thread.
+  list(APPEND tests server_lock tcp_server_socket tcp_socket)
 endif()
 foreach(name IN LISTS tests)
   add_executable(omnimodbus_test_${name} test_${name}.c)
@@ -29,7 +29,8 @@ if(UNIX)
   find_package(Threads REQUIRED)
   target_link_libraries(omnimodbus_test_server_lock PRIVATE Threads::Threads)
   # Ends a test that hangs.
-  set_tests_properties(omnimodbus.server_lock omnimodbus.tcp_socket PROPERTIES TIMEOUT 60)
+  set_tests_properties(omnimodbus.server_lock omnimodbus.tcp_server_socket
+    omnimodbus.tcp_socket PROPERTIES TIMEOUT 60)
 endif()
 
 # Fuzz targets. Without a fuzzer, each runs a fixed row of random inputs.
