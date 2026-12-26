@@ -370,6 +370,8 @@ static void without_delays_only_the_transmitter_counts(void)
 	CHECK_EVENTS(0U, RTS_LOW, RTS_HIGH, WRITTEN, RTS_LOW);
 	CHECK_INT(port.times[2], port.times[1]);
 	check_time(3U, port.line_end_us);
+	/* If the program is killed while it sends, the system makes RTS low and so frees the line. */
+	CHECK((port.settings.c_cflag & HUPCL) != 0U);
 	omnimodbus_client_close(&client);
 }
 

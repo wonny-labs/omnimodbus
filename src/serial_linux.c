@@ -96,9 +96,10 @@ static enum omnimodbus_result set_line(struct omnimodbus_serial *serial)
 	if (tcgetattr(descriptor, &wanted) != 0) {
 		return system_error(serial, errno);
 	}
-	/* No flow control, and no modem lines but the one that hangs up. That one would make RTS low
-	 * when the port closes, which for some transceivers means to send for ever. */
-	if (switches(serial) && serial->settings.set_direction == NULL) {
+	/* No flow control, and no modem lines but the one that hangs up. That one makes RTS low when
+	 * the port closes, so it must be off if the transceiver then sends. */
+	if (switches(serial) && serial->settings.set_direction == NULL &&
+	    serial->settings.rts_on_send == OMNIMODBUS_RTS_LOW) {
 		wanted.c_cflag &= ~(tcflag_t)HUPCL;
 	}
 	wanted.c_cflag = (wanted.c_cflag & HUPCL) | CREAD | CLOCAL | CS8;
