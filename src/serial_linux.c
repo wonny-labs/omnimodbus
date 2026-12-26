@@ -40,14 +40,23 @@ static enum omnimodbus_result system_error(struct omnimodbus_serial *serial, int
 	return OMNIMODBUS_ERROR_SYSTEM;
 }
 
-/* For a call that sets up the port: whether the driver does not have it, or something else failed. */
+/* Whether a call failed because the driver does not have it. */
+static bool driver_lacks(int error)
+{
+	return error == ENOTTY || error == EINVAL || error == ENOSYS || error == ENOTSUP ||
+	       error == EOPNOTSUPP;
+}
+
+/* For a call that sets up the port. */
 static enum omnimodbus_result setup_error(struct omnimodbus_serial *serial, int error)
 {
-	if (error == ENOTTY || error == EINVAL || error == ENOSYS || error == ENOTSUP ||
-	    error == EOPNOTSUPP) {
-		return OMNIMODBUS_ERROR_NOT_SUPPORTED;
-	}
-	return system_error(serial, error);
+	return driver_lacks(error) ? OMNIMODBUS_ERROR_NOT_SUPPORTED : system_error(serial, error);
+}
+
+/* Whether the library switches the direction itself. */
+static bool switches(const struct omnimodbus_serial *serial)
+{
+	return serial->settings.mode == OMNIMODBUS_SERIAL_RTS;
 }
 
 /* The name of a baud rate, or B0 if it has none. */
@@ -77,7 +86,7 @@ static speed_t speed_of(uint32_t baud)
 
 static enum omnimodbus_result set_line(struct omnimodbus_serial *serial)
 {
-	const tcflag_t checked = CSIZE | PARENB | PARODD | CSTOPB;
+	tcflag_t checked = CSIZE | PARENB | PARODD | CSTOPB;
 	const speed_t named = speed_of(serial->settings.baud);
 	/* A rate without a name comes later; B0 would hang up. */
 	const speed_t speed = named != B0 ? named : B19200;
@@ -89,6 +98,16 @@ static enum omnimodbus_result set_line(struct omnimodbus_serial *serial)
 	/* Fails for a file that is no terminal. */
 	if (tcgetattr(descriptor, &wanted) != 0) {
 		return system_error(serial, errno);
+	}
+	/* HUPCL makes RTS low when the port closes or the program ends. If the library switches with
+	 * RTS, this must free the line, and never hold it. */
+	if (switches(serial) && serial->settings.set_direction == NULL) {
+		if (serial->settings.rts_on_send == OMNIMODBUS_RTS_LOW) {
+			wanted.c_cflag &= ~(tcflag_t)HUPCL;
+			checked |= HUPCL;
+		} else {
+			wanted.c_cflag |= HUPCL;
+		}
 	}
 	/* No flow control, and no modem lines but the one that hangs up. */
 	wanted.c_cflag = (wanted.c_cflag & HUPCL) | CREAD | CLOCAL | CS8;
@@ -185,6 +204,59 @@ static enum omnimodbus_result set_rs485(struct omnimodbus_serial *serial)
 }
 #endif
 
+/* Whether the RS-485 mode of the driver is on, for example from the devicetree or a program before.
+ * Linux then does not pass RTS on to the port. */
+static bool driver_switches(const struct omnimodbus_serial *serial)
+{
+#ifdef __linux__
+	struct serial_rs485 mode = {0};
+
+	return ioctl(serial->entry.fd, TIOCGRS485, &mode) == 0 &&
+	       (mode.flags & SER_RS485_ENABLED) != 0U;
+#else
+	(void)serial;
+	return false;
+#endif
+}
+
+/* Switches the transceiver to sending or to receiving. Returns 0 or an errno value. */
+static int set_direction(struct omnimodbus_serial *serial, bool sending)
+{
+	const struct omnimodbus_serial_settings *settings = &serial->settings;
+	int error = 0;
+
+	if (settings->set_direction != NULL) {
+		error = settings->set_direction(settings->direction_context, sending);
+	} else {
+		const bool high = sending == (settings->rts_on_send != OMNIMODBUS_RTS_LOW);
+		const int rts = TIOCM_RTS;
+
+		if (ioctl(serial->entry.fd, high ? TIOCMBIS : TIOCMBIC, &rts) != 0) {
+			error = errno;
+		}
+	}
+	/* After an error it may send all the same, and closing the port tries to end that. */
+	if (sending || error == 0) {
+		serial->driving = sending;
+	}
+	return error;
+}
+
+static enum omnimodbus_result begin_to_listen(struct omnimodbus_serial *serial)
+{
+	int error;
+
+	if (driver_switches(serial)) {
+		return OMNIMODBUS_ERROR_NOT_SUPPORTED;
+	}
+	error = set_direction(serial, false);
+	if (error == 0) {
+		return OMNIMODBUS_OK;
+	}
+	return serial->settings.set_direction != NULL ? system_error(serial, error)
+						      : setup_error(serial, error);
+}
+
 static void close_port(struct omnimodbus_serial *serial)
 {
 	if (serial->entry.fd != NO_PORT) {
@@ -194,6 +266,11 @@ static void close_port(struct omnimodbus_serial *serial)
 	serial->send_end_us = 0U;
 	serial->turnaround_us = 0U;
 	serial->mark = 0U;
+	serial->unwritten = NULL;
+	serial->unwritten_length = 0U;
+	serial->driving = false;
+	serial->failure = 0;
+	serial->transport.step_us = 0U;
 }
 
 static enum omnimodbus_result serial_open(void *context)
@@ -213,6 +290,9 @@ static enum omnimodbus_result serial_open(void *context)
 	result = set_line(serial);
 	if (result == OMNIMODBUS_OK && serial->settings.mode == OMNIMODBUS_SERIAL_RS485) {
 		result = set_rs485(serial);
+	}
+	if (result == OMNIMODBUS_OK && switches(serial)) {
+		result = begin_to_listen(serial);
 	}
 	if (result == OMNIMODBUS_OK && tcflush(serial->entry.fd, TCIFLUSH) != 0) {
 		result = system_error(serial, errno);
@@ -258,6 +338,9 @@ static enum omnimodbus_result serial_receive(void *context, size_t channel, uint
 
 	(void)channel;
 	*received = (struct omnimodbus_received){0};
+	if (serial->failure != 0) {
+		return system_error(serial, serial->failure);
+	}
 	/* Again only when all that came was a part of a mark. */
 	while (received->count == 0U && !received->damaged) {
 		ssize_t count;
@@ -280,16 +363,14 @@ static enum omnimodbus_result serial_receive(void *context, size_t channel, uint
 	return OMNIMODBUS_OK;
 }
 
-static enum omnimodbus_result serial_send(void *context, size_t channel, const uint8_t *data,
+static enum omnimodbus_result write_bytes(struct omnimodbus_serial *serial, const uint8_t *data,
 					  size_t length, size_t *count)
 {
-	struct omnimodbus_serial *serial = context;
 	/* Before the call, because it can return long after the first bytes have left. An end that is
 	 * calculated too late would make the client drop the start of the reply. */
 	uint64_t start_us = system_now_us(NULL) + serial->turnaround_us;
 	ssize_t written = write(serial->entry.fd, data, length);
 
-	(void)channel;
 	*count = 0U;
 	if (written < 0) {
 		return errno == EAGAIN || errno == EINTR ? OMNIMODBUS_OK
@@ -303,18 +384,137 @@ static enum omnimodbus_result serial_send(void *context, size_t channel, const u
 	return OMNIMODBUS_OK;
 }
 
-/* tcdrain() would wait. The number of unsent bytes is not enough, because it does not count those in
- * the transmitter; and the time is not enough, because the driver can start late. */
-static bool serial_sent(void *context, size_t channel)
+/* When the library switches the direction, this only begins: it takes the whole frame, which stays
+ * with the caller, and switches to sending. go_on_sending() does the rest. */
+static enum omnimodbus_result serial_send(void *context, size_t channel, const uint8_t *data,
+					  size_t length, size_t *count)
 {
 	struct omnimodbus_serial *serial = context;
-	int unsent = 0;
+	int error;
 
 	(void)channel;
+	if (!switches(serial)) {
+		return write_bytes(serial, data, length, count);
+	}
+	*count = 0U;
+	error = set_direction(serial, true);
+	if (error != 0) {
+		return system_error(serial, error);
+	}
+	serial->unwritten = data;
+	serial->unwritten_length = length;
+	serial->transport.step_us =
+		system_now_us(NULL) + (uint64_t)serial->settings.rts_before_ms * 1000U;
+	*count = length;
+	return OMNIMODBUS_OK;
+}
+
+/* tcdrain() would wait. The number of unsent bytes is not enough, because it does not count those in
+ * the transmitter; and the time is not enough, because the driver can start late. */
+static bool has_left(const struct omnimodbus_serial *serial, int *error)
+{
+	int unsent = 0;
+
+	*error = 0;
 	if (system_now_us(NULL) < serial->send_end_us) {
 		return false;
 	}
-	return ioctl(serial->entry.fd, TIOCOUTQ, &unsent) != 0 || unsent == 0;
+	if (ioctl(serial->entry.fd, TIOCOUTQ, &unsent) != 0) {
+		*error = driver_lacks(errno) ? 0 : errno;
+		return true;
+	}
+	return unsent == 0;
+}
+
+/* Whether the last bit has left, for a driver that can tell. Others count as empty. */
+static bool transmitter_is_empty(const struct omnimodbus_serial *serial, int *error)
+{
+	*error = 0;
+#ifdef TIOCSERGETLSR
+	int state = 0;
+
+	if (ioctl(serial->entry.fd, TIOCSERGETLSR, &state) != 0) {
+		*error = driver_lacks(errno) ? 0 : errno;
+		return true;
+	}
+	return (state & TIOCSER_TEMT) != 0;
+#else
+	(void)serial;
+	return true;
+#endif
+}
+
+/* Ends the frame, and lets the next receive() report the error. That can be much later, so the line is
+ * released now. If this fails, close() tries once more. */
+static bool fail_sending(struct omnimodbus_serial *serial, int error)
+{
+	(void)set_direction(serial, false);
+	serial->failure = error;
+	serial->transport.step_us = 0U;
+	return true;
+}
+
+/* Does what is due of these, and returns true after the last: wait for the first delay, write, wait
+ * until the last bit has left, wait for the second delay, switch back. transport.step_us is the end of
+ * a delay, or 0. Where it is 0, the caller asks again by itself. */
+static bool go_on_sending(struct omnimodbus_serial *serial)
+{
+	uint64_t *step_us = &serial->transport.step_us;
+	bool left;
+	int error;
+
+	/* The caller may ask once more after the end. */
+	if (!serial->driving || serial->failure != 0) {
+		return true;
+	}
+	if (system_now_us(NULL) < *step_us) {
+		return false;
+	}
+	if (serial->unwritten_length > 0U) {
+		size_t count;
+
+		if (write_bytes(serial, serial->unwritten, serial->unwritten_length, &count) !=
+		    OMNIMODBUS_OK) {
+			return fail_sending(serial, serial->transport.system_error);
+		}
+		serial->unwritten += count;
+		serial->unwritten_length -= count;
+		/* The driver takes a whole frame at once, unless something is in its way. */
+		*step_us = serial->unwritten_length > 0U ? system_now_us(NULL) + 1000U : 0U;
+		return false;
+	}
+	left = has_left(serial, &error);
+	if (left && error == 0) {
+		left = transmitter_is_empty(serial, &error);
+	}
+	if (error != 0) {
+		return fail_sending(serial, error);
+	}
+	if (!left) {
+		/* Also after the second delay: the driver can have said too early that all has left. */
+		*step_us = 0U;
+		return false;
+	}
+	if (*step_us == 0U && serial->settings.rts_after_ms > 0U) {
+		*step_us = system_now_us(NULL) + (uint64_t)serial->settings.rts_after_ms * 1000U;
+		return false;
+	}
+	error = set_direction(serial, false);
+	if (error != 0) {
+		return fail_sending(serial, error);
+	}
+	*step_us = 0U;
+	return true;
+}
+
+static bool serial_sent(void *context, size_t channel)
+{
+	struct omnimodbus_serial *serial = context;
+	int error;
+
+	(void)channel;
+	/* Without a line to release, an error can wait: the next receive() meets it too. */
+	return switches(serial) ? go_on_sending(serial) : has_left(serial, &error);
 }
 
 static void serial_want(void *context, size_t channel, unsigned int events)
@@ -356,6 +556,9 @@ static void serial_close(void *context, size_t channel)
 	if (serial->entry.fd != NO_PORT) {
 		/* Otherwise close() can wait for the unsent bytes. */
 		(void)tcflush(serial->entry.fd, TCIOFLUSH);
+		if (serial->driving) {
+			(void)set_direction(serial, false);
+		}
 	}
 	close_port(serial);
 }
@@ -385,8 +588,9 @@ static bool settings_are_valid(const struct omnimodbus_serial_settings *settings
 {
 	return settings->stop_bits <= 2U &&
 	       (unsigned int)settings->parity <= OMNIMODBUS_PARITY_NONE &&
-	       (unsigned int)settings->mode <= OMNIMODBUS_SERIAL_RS485 &&
+	       (unsigned int)settings->mode <= OMNIMODBUS_SERIAL_RTS &&
 	       (unsigned int)settings->rts_on_send <= OMNIMODBUS_RTS_LOW &&
+	       (settings->set_direction == NULL || settings->mode == OMNIMODBUS_SERIAL_RTS) &&
 	       settings->piece_gap_ms <= UINT32_MAX / 1000U;
 }
 

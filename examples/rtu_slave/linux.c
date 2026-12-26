@@ -17,11 +17,12 @@
 #include <unistd.h>
 
 #define USAGE                                                                                      \
-	"usage: %s [-b baud] [-P even|odd|none] [-s stop bits] [-r] [-e] [-u unit] device\n"       \
+	"usage: %s [-b baud] [-P even|odd|none] [-s stop bits] [-r | -t] [-e] [-u unit] device\n"  \
 	"Serves 100 coils, discrete inputs, holding registers and input registers until it is\n"   \
 	"interrupted. Modbus has no login, so everyone on the line can change the values.\n"       \
 	"  -r  the driver of the port switches an RS-485 transceiver with RTS; not for adapters\n" \
 	"      that switch by themselves\n"                                                        \
+	"  -t  the library does this, for a driver that cannot\n"                                  \
 	"  -e  the line returns the sent bytes\n"                                                  \
 	"Defaults: 19200 baud, even parity, 1 stop bit, unit 1\n"
 
@@ -63,7 +64,7 @@ static bool get_arguments(int argc, char **argv, struct omnimodbus_serial_settin
 
 	*line = (struct omnimodbus_serial_settings){0};
 	*unit = 1U;
-	while (good && (option = getopt(argc, argv, "b:P:s:reu:")) != -1) {
+	while (good && (option = getopt(argc, argv, "b:P:s:rteu:")) != -1) {
 		if (option == 'b') {
 			good = get_number(optarg, 1, UINT32_MAX, &number);
 			line->baud = (uint32_t)number;
@@ -74,6 +75,8 @@ static bool get_arguments(int argc, char **argv, struct omnimodbus_serial_settin
 			line->stop_bits = (uint8_t)number;
 		} else if (option == 'r') {
 			line->mode = OMNIMODBUS_SERIAL_RS485;
+		} else if (option == 't') {
+			line->mode = OMNIMODBUS_SERIAL_RTS;
 		} else if (option == 'e') {
 			line->local_echo = true;
 		} else if (option == 'u') {

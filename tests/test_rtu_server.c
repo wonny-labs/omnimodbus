@@ -26,7 +26,8 @@ static struct omnimodbus_server server;
 static struct omnimodbus_server_connection connection;
 static struct fake_server data;
 
-/* Opens a slave on the line as it is. The settings need no data, no connection and no unit. */
+/* Opens a slave on the line as it is. The settings need no data and no connection; without a unit it
+ * is UNIT. */
 static void start(const struct omnimodbus_server_settings *settings)
 {
 	struct omnimodbus_server_settings all = {0};
@@ -40,7 +41,9 @@ static void start(const struct omnimodbus_server_settings *settings)
 	all.context = &data;
 	all.connections = &connection;
 	all.connection_count = 1U;
-	all.unit = UNIT;
+	if (all.unit == 0U) {
+		all.unit = UNIT;
+	}
 	data.reads = 0U;
 	data.writes = 0U;
 	data.failing_call = 0U;
@@ -632,6 +635,22 @@ static void a_quiet_line_is_looked_at_twice_in_the_age(void)
 	omnimodbus_server_close(&server);
 }
 
+/* A transport that switches the line needs a step at a time of its own. */
+static void the_transport_can_ask_for_an_earlier_step(void)
+{
+	uint64_t own_us;
+
+	begin(NULL);
+	own_us = omnimodbus_server_deadline(&server);
+	CHECK(own_us > sim.now_us && own_us != OMNIMODBUS_NEVER);
+	sim.transport.step_us = own_us - 1U;
+	CHECK_INT(omnimodbus_server_deadline(&server), own_us - 1U);
+	sim.transport.step_us = own_us + 1U;
+	CHECK_INT(omnimodbus_server_deadline(&server), own_us);
+	omnimodbus_server_close(&server);
+	CHECK(omnimodbus_server_deadline(&server) == OMNIMODBUS_NEVER);
+}
+
 /* Of the master's request and its repetition, only the last can still be in time. */
 static void an_old_request_with_another_one_behind_it_is_not_carried_out(void)
 {
@@ -919,6 +938,37 @@ static void wrong_arguments_are_refused(void)
 	CHECK_INT(sim.closes, 1);
 }
 
+/* API-9: MSL 2.2 reserves the units 248 to 255, but some devices use them. */
+static void the_reserved_units_need_a_setting(void)
+{
+	const struct omnimodbus_server_settings settings = {.callbacks = &fake_callbacks,
+							    .context = &data,
+							    .connections = &connection,
+							    .connection_count = 1U,
+							    .unit = 249U,
+							    .unit_max = 248U};
+	uint8_t reply[REQUEST] = {0U, 0x06, 0x00, 0x03, 0x00, 0x09};
+
+	begin(&(const struct omnimodbus_server_settings){.unit = 255U, .unit_max = 255U});
+	ask(255U, 0x06, 3, 9);
+	run_for(AGE);
+	CHECK_INT(omnimodbus_rtu_frame_finish(reply, sizeof(reply), 255U, 255U, 5U), REQUEST);
+	CHECK_INT(sim.sent_count, REQUEST);
+	CHECK_BYTES(sim.sent, reply, REQUEST);
+	CHECK_INT(data.registers[0][3], 9);
+	CHECK_INT(data.unit, 255);
+	/* The other reserved units are other slaves. */
+	ask(254U, 0x06, 3, 1);
+	run_for(AGE);
+	CHECK_INT(sim.frames, 1);
+	CHECK_INT(data.registers[0][3], 9);
+	omnimodbus_server_close(&server);
+
+	/* It is a limit and not a switch. */
+	CHECK_INT(omnimodbus_server_open(&server, &sim.transport, &settings),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+}
+
 static void close_is_allowed_at_any_time(void)
 {
 	/* Inside a request, before the reply, inside the reply. */
@@ -1077,6 +1127,7 @@ int main(void)
 	RUN(a_request_that_can_be_too_old_is_dropped);
 	RUN(a_transport_that_knows_the_arrival_gives_the_exact_age);
 	RUN(a_quiet_line_is_looked_at_twice_in_the_age);
+	RUN(the_transport_can_ask_for_an_earlier_step);
 	RUN(an_old_request_with_another_one_behind_it_is_not_carried_out);
 	RUN(a_reply_that_comes_too_late_is_not_sent);
 	RUN(a_reply_that_the_driver_does_not_take_in_time_is_dropped);
@@ -1088,6 +1139,7 @@ int main(void)
 	RUN(a_port_that_fails_ends_the_server);
 	RUN(a_port_that_does_not_open_is_reported_at_once);
 	RUN(wrong_arguments_are_refused);
+	RUN(the_reserved_units_need_a_setting);
 	RUN(close_is_allowed_at_any_time);
 	RUN(one_lock_holds_for_the_whole_request);
 	RUN(the_trace_gets_each_frame_and_each_dropped_part);

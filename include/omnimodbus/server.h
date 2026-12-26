@@ -78,9 +78,13 @@ struct omnimodbus_server_settings {
 	struct omnimodbus_server_connection *connections;
 	size_t connection_count;
 
-	/* Serial line, and needed there: the unit of this slave, 1 to OMNIMODBUS_RTU_UNIT_MAX. A
-	 * TCP server answers every unit; the callbacks see which. */
+	/* Serial line, and needed there: the unit of this slave, 1 to unit_max. A TCP server answers
+	 * every unit; the callbacks see which. */
 	uint8_t unit;
+	/* Serial line: the highest unit that this slave may have: 247, OMNIMODBUS_RTU_UNIT_MAX. A
+	 * higher one, up to 255, is only for a line on which units from 248 to 255 are in use against
+	 * the specification, which reserves them (MSL 2.2). */
+	uint8_t unit_max;
 	/* Serial line: how old a request may be when its reply begins, from its last byte on: 500. An
 	 * older one is dropped, because a late reply would disturb the traffic of all units. If the
 	 * callbacks took too long, the request is carried out and gets no reply.
@@ -93,7 +97,10 @@ struct omnimodbus_server_settings {
 	 * The slave does not look while it sends a reply. If the program is busy when the reply ends,
 	 * the time of the reply counts for the next request too. The longest reply takes about 580 ms
 	 * at 4800 baud, so there and below, a request that is in time can then be dropped. A longer
-	 * time here prevents this. */
+	 * time here prevents this.
+	 *
+	 * The age counts until the port begins to send. With RS-485, that is the switch of the
+	 * direction, so the first bit of the reply comes later by the delay before it. */
 	uint32_t request_age_ms;
 
 	/* TCP: whether a new client may connect. Refuse it by its address, before anything is read from
@@ -157,9 +164,10 @@ enum omnimodbus_result omnimodbus_server_open(struct omnimodbus_server *server,
 					      struct omnimodbus_transport *transport,
 					      const struct omnimodbus_server_settings *settings);
 
-/* Closes all connections and stops listening, or closes the serial port. A reply that is not sent yet
- * is lost. Allowed at any time, also on a server that is zero-initialised or closed. The server can
- * then be opened again, on the same transport too. */
+/* Closes all connections and stops listening, or closes the serial port. A reply that is not sent
+ * yet is lost, and one that a serial line still sends is cut off. Allowed at any time, also on a
+ * server that is zero-initialised or closed. The server can then be opened again, on the same
+ * transport too. */
 void omnimodbus_server_close(struct omnimodbus_server *server);
 
 /* Waits until there is something to do, but at most wait_ms, and then does one step. Call it in a
