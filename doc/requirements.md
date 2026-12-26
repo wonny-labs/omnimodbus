@@ -126,7 +126,7 @@ What a user of the library can do, and where it is required. The README [says wh
 | ID | Requirement | Release | Accepted when |
 |---|---|---|---|
 | PLT-1 | Linux on 32-bit and 64-bit CPUs, with glibc and musl | 1.0 | Build and unit tests on x86-64 and 32-bit Arm, with both C libraries |
-| PLT-2 | Zephyr 3.7 (long-term support) and the newest release | 1.0 | Build and tests with Zephyr's test runner on both |
+| PLT-2 | Zephyr 4.5 | 1.0 | Build and tests with Zephyr's test runner |
 | PLT-3 | Only the APIs of the operating system: sockets and terminal devices on Linux; sockets, UART, GPIO and kernel services on Zephyr. No header, type or driver of a chip vendor | 1.0 | Build: an include check; the same source builds for boards of two chip vendors and for Zephyr's simulator |
 | PLT-4 | The protocol part builds alone with any C99 compiler | 1.0 | Build without an operating system |
 | PLT-5 | A user can supply an own transport without a change in the library, and all calls of section 5 work on it | 1.0 | Unit test: the simulated transport uses public headers only |
@@ -145,7 +145,7 @@ What a user of the library can do, and where it is required. The README [says wh
 
 | ID | Requirement | Release | Accepted when |
 |---|---|---|---|
-| EXA-1 | A program that runs for each role, TCP server, TCP client, RTU master and RTU slave, on Linux and on Zephyr | 1.0 | Linux: each client or master example reads from and writes to the matching server or slave example on one PC, serial over a pair of pseudo terminals. Zephyr, newest release: the same in Zephyr's simulator against the Linux examples. Zephyr 3.7: all four build |
+| EXA-1 | A program that runs for each role, TCP server, TCP client, RTU master and RTU slave, on Linux and on Zephyr | 1.0 | Linux: each client or master example reads from and writes to the matching server or slave example on one PC, serial over a pair of pseudo terminals. Zephyr: the same in Zephyr's simulator against the Linux examples |
 | EXA-2 | A user can run them without changing the source. Linux takes address, port, device, baud rate and unit on the command line; Zephyr takes them from its configuration | 1.0 | The commands in the user documentation run as written, in the automatic tests |
 
 The limit of 30 lines in API-1 and SRV-2 counts the Modbus part, without the command line.
@@ -184,7 +184,7 @@ Approved by the owner on 2026-12-25.
 | 6 | ASCII mode comes after 1.0 | It is optional in the specification |
 | 7 | Modbus Security (TLS) comes after 1.0 | It needs a TLS library on Linux, certificates and roles. PLT-5 keeps the way open |
 | 8 | The function codes and their priority are those of section 4 | – |
-| 9 | Zephyr 3.7 and the newest release | 3.7 has support until July 2029 |
+| 9 | Zephyr 4.5, and not the older long-term support release 3.7 (owner, 2026-12-26) | 4.5 is the newest release |
 | 10 | 0.x releases are published before 1.0 | Each step is usable by itself, and users find interface faults before the names are fixed |
 | 11 | The requirements and the documentation describe the library by its own features, without a comparison with libmodbus or a table of its calls (owner, 2026-12-26). The interop tests stay (QUA-9) | libmodbus was only the reference and the goal at the start |
 | 12 | Versions follow [Semantic Versioning](https://semver.org). The first one is 0.1.0-alpha. A version is a beta when all features for 1.0 are in it, and a release candidate (rc) after the bench runs. Only the owner decides on 1.0.0 (owner, 2026-12-26) | *Standard*. The mark tells a user how far the library is |
