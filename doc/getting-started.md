@@ -114,6 +114,8 @@ sh scripts/test-linux.sh
 
 With `-s`, it also looks for memory errors and undefined behaviour, and builds in `build-linux-sanitizers/`. Without the script, use `-DOMNIMODBUS_SANITIZERS=address,undefined` for CMake. If AddressSanitizer does not work on your computer, use `undefined` alone.
 
+On GitHub, every push and pull request runs this script on Ubuntu 24.04 with GCC and with Clang, each without and with `-s`, and with libmodbus installed; Zephyr is not tested there.
+
 **Against libmodbus.** The tests can also run each role against libmodbus, another Modbus library. On Ubuntu or Debian, install it and configure again. For a copy in an unusual place, add `-DCMAKE_PREFIX_PATH=<its folder>` to the second command:
 
 ```sh

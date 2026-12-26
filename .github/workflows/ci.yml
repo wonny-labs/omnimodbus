@@ -1,0 +1,41 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Runs scripts/test-linux.sh with GCC and with Clang, each without and with sanitizers, and with
+# libmodbus for the interop tests. Zephyr is not tested here.
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the tools and libmodbus
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake libmodbus-dev
+
+      - name: GCC
+        run: sh scripts/test-linux.sh
+
+      - name: GCC with sanitizers
+        run: sh scripts/test-linux.sh -s
+
+      - name: Clang
+        run: CC=clang CXX=clang++ sh scripts/test-linux.sh build-clang
+
+      - name: Clang with sanitizers
+        run: CC=clang CXX=clang++ sh scripts/test-linux.sh -s build-clang-sanitizers

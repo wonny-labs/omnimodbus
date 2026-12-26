@@ -127,7 +127,7 @@ Version numbers follow [Semantic Versioning](https://semver.org). Until 1.0.0, a
 
 | Mark | Meaning |
 |---|---|
-| `alpha` (now) | Usable, but features planned for 1.0 are missing |
+| `alpha` (now) | Usable; the calls can still change, and the step to beta has not been made |
 | `beta` | All features planned for 1.0 are there |
 | `rc` | The tests on real hardware have passed |
 
