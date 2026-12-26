@@ -70,7 +70,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	if (result == OMB_OK) {
-		result = open_server(&server, &tcp.transport);
+		result = open_server(&server, &tcp.transport, 0U);
 	}
 	if (result == OMB_OK) {
 		printf("listening on %s port %u; Ctrl-C ends it\n", address,

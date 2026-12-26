@@ -4,8 +4,8 @@
 #
 # Builds the library on Linux, also in WSL 2, and runs all tests, first without and then with
 # optimisation, because a compiler finds other faults then. After that it runs the server example and
-# the client example against it, on 127.0.0.1 and a free port, and the example of a serial master
-# against a test slave on a pseudo terminal, so it needs no serial port. Needs a C compiler, make and
+# the client example against it, on 127.0.0.1 and a free port, and the examples of a serial slave and
+# a serial master on two pseudo terminals, so it needs no serial port. Needs a C compiler, make and
 # CMake 3.20 or later. It installs nothing, needs no root, and writes only into the build folder,
 # apart from temporary files, which it removes. It ends the programs that it started.
 #
@@ -63,16 +63,22 @@ client=$build/Release/examples/omnimodbus_tcp_client
 sh "$root/tests/test_example_tcp_server.sh" "$server" "$client"
 
 title "running the example of a serial master against the test slave"
-slave=$build/Release/tests/omnimodbus_rtu_peer
+peer=$build/Release/tests/omnimodbus_rtu_peer
 master=$build/Release/examples/omnimodbus_rtu_master
-sh "$root/tests/test_example_rtu_master.sh" "$slave" "$master"
+sh "$root/tests/test_example_rtu_master.sh" "$peer" "$master"
+
+title "running the examples of a serial slave and a serial master against each other"
+pair=$build/Release/tests/omnimodbus_pty_pair
+slave=$build/Release/examples/omnimodbus_rtu_slave
+sh "$root/tests/test_example_rtu_slave.sh" "$pair" "$slave" "$master"
 
 echo
 echo "All tests passed."
 echo "To try it by hand, start the server in one terminal and the client in another:"
 echo "  $server -p 1502 127.0.0.1"
 echo "  $client -p 1502 -a 10 127.0.0.1 11 22 33"
-echo "And a serial line without a serial port: start the slave, which prints its device, such as"
-echo "/dev/pts/5, and give this device to the master in another terminal:"
-echo "  $slave"
-echo "  $master -P none -a 10 /dev/pts/5 11 22 33"
+echo "And a serial line without a serial port, in three terminals. The first program prints the two"
+echo "ends of the line, such as /dev/pts/5 and /dev/pts/6; give one to the slave, one to the master:"
+echo "  $pair"
+echo "  $slave -P none /dev/pts/5"
+echo "  $master -P none -a 10 /dev/pts/6 11 22 33"

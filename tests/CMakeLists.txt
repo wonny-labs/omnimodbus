@@ -18,8 +18,8 @@ set(tests client convert random result rtu_client rtu_frame rtu_random rtu_serve
   server tables tcp_client tcp_client_calls tcp_frame tcp_server)
 if(UNIX)
   # The two with sockets use the loopback interface only. server_lock has a second thread.
-  # serial_port has a pseudo terminal.
-  list(APPEND tests serial_calls serial_port server_lock tcp_server_socket tcp_socket)
+  # serial_port and serial_server have a pseudo terminal.
+  list(APPEND tests serial_calls serial_port serial_server server_lock tcp_server_socket tcp_socket)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND tests serial_baud)
@@ -33,8 +33,8 @@ if(UNIX)
   find_package(Threads REQUIRED)
   target_link_libraries(omnimodbus_test_server_lock PRIVATE Threads::Threads)
   # Ends a test that hangs.
-  set_tests_properties(omnimodbus.serial_port omnimodbus.server_lock omnimodbus.tcp_server_socket
-    omnimodbus.tcp_socket PROPERTIES TIMEOUT 60)
+  set_tests_properties(omnimodbus.serial_port omnimodbus.serial_server omnimodbus.server_lock
+    omnimodbus.tcp_server_socket omnimodbus.tcp_socket PROPERTIES TIMEOUT 60)
 endif()
 
 # Every header in C++. The library itself needs only a C compiler.
@@ -115,6 +115,28 @@ if(UNIX)
         $<TARGET_FILE:omnimodbus_rtu_peer> $<TARGET_FILE:omnimodbus_rtu_master>)
     set_tests_properties(omnimodbus.example_rtu_master PROPERTIES TIMEOUT 60)
   endif()
+  # Also to try the examples by hand; see README.md.
+  add_executable(omnimodbus_pty_pair pty_pair.c)
+  target_link_libraries(omnimodbus_pty_pair PRIVATE omnimodbus)
+  if(TARGET omnimodbus_rtu_slave)
+    add_test(NAME omnimodbus.example_rtu_slave
+      COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_example_rtu_slave.sh
+        $<TARGET_FILE:omnimodbus_pty_pair> $<TARGET_FILE:omnimodbus_rtu_slave>
+        $<TARGET_FILE:omnimodbus_rtu_master>)
+    set_tests_properties(omnimodbus.example_rtu_slave PROPERTIES TIMEOUT 120)
+  endif()
+
+  # Client and server of this library against each other, over TCP and over a serial line.
+  foreach(role IN ITEMS client server)
+    add_executable(omnimodbus_interop_${role} interop/${role}.c)
+    target_link_libraries(omnimodbus_interop_${role} PRIVATE omnimodbus)
+  endforeach()
+  add_test(NAME omnimodbus.interop_tcp
+    COMMAND omnimodbus_interop_server $<TARGET_FILE:omnimodbus_interop_client> {port})
+  add_test(NAME omnimodbus.interop_rtu
+    COMMAND omnimodbus_pty_pair $<TARGET_FILE:omnimodbus_interop_server> -d {a} 17
+      -- $<TARGET_FILE:omnimodbus_interop_client> {b} 17)
+  set_tests_properties(omnimodbus.interop_rtu omnimodbus.interop_tcp PROPERTIES TIMEOUT 60)
 
   # Interop against libmodbus, if it is installed. Only the programs libmodbus_* link it (LGPL).
   find_path(OMNIMODBUS_LIBMODBUS_INCLUDE_DIR modbus.h PATH_SUFFIXES modbus)
@@ -128,22 +150,20 @@ if(UNIX)
       target_include_directories(${target} SYSTEM PRIVATE ${OMNIMODBUS_LIBMODBUS_INCLUDE_DIR})
       target_link_libraries(${target} PRIVATE ${OMNIMODBUS_LIBMODBUS_LIBRARY})
     endforeach()
-    add_executable(omnimodbus_interop_client interop/client.c)
-    target_link_libraries(omnimodbus_interop_client PRIVATE omnimodbus)
-    add_executable(omnimodbus_interop_tcp_server interop/tcp_server.c)
-    target_link_libraries(omnimodbus_interop_tcp_server PRIVATE omnimodbus)
-    add_executable(omnimodbus_pty_pair pty_pair.c)
-    target_link_libraries(omnimodbus_pty_pair PRIVATE omnimodbus)
     add_test(NAME omnimodbus.interop_libmodbus_tcp_client
       COMMAND omnimodbus_interop_libmodbus_server $<TARGET_FILE:omnimodbus_interop_client>
         {port})
     add_test(NAME omnimodbus.interop_libmodbus_tcp_server
-      COMMAND omnimodbus_interop_tcp_server $<TARGET_FILE:omnimodbus_interop_libmodbus_client>
+      COMMAND omnimodbus_interop_server $<TARGET_FILE:omnimodbus_interop_libmodbus_client>
         {port})
     add_test(NAME omnimodbus.interop_libmodbus_rtu_master
       COMMAND omnimodbus_pty_pair $<TARGET_FILE:omnimodbus_interop_libmodbus_slave> {a}
         -- $<TARGET_FILE:omnimodbus_interop_client> {b} 17)
+    add_test(NAME omnimodbus.interop_libmodbus_rtu_slave
+      COMMAND omnimodbus_pty_pair $<TARGET_FILE:omnimodbus_interop_server> -d {a} 17
+        -- $<TARGET_FILE:omnimodbus_interop_libmodbus_client> {b} 17)
     set_tests_properties(omnimodbus.interop_libmodbus_rtu_master
+      omnimodbus.interop_libmodbus_rtu_slave
       omnimodbus.interop_libmodbus_tcp_client omnimodbus.interop_libmodbus_tcp_server
       PROPERTIES TIMEOUT 60)
   else()

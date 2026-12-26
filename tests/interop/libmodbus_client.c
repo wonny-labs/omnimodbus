@@ -2,14 +2,16 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * A TCP client that uses libmodbus, against the server of tcp_server.c, which says what its tables
+ * A TCP client or serial master that uses libmodbus, against server.c, which says what its tables
  * hold. It is a program of its own, so that no other program links libmodbus, and it is not
  * installed. Written from the public reference only: https://libmodbus.org/reference/
- * Usage: <program> <port on 127.0.0.1>
+ * Usage: <program> <port on 127.0.0.1>, or <program> <device> <unit> for a serial line with 115200
+ * baud and no parity
  */
 #include "../check.h"
 #include <errno.h>
 #include <modbus.h>
+#include <stdbool.h>
 #include <stdlib.h>
 
 #define TABLE_SIZE 2000
@@ -22,7 +24,8 @@
 #define READ_WRITE_REGISTERS 121
 
 static modbus_t *context;
-static modbus_t *second; /* connected at the same time */
+static modbus_t *second; /* connected at the same time; on a serial line, the same one */
+static int unit = 0xFF;
 
 static void bits_come_back(void)
 {
@@ -119,7 +122,10 @@ static void the_server_reports_its_id(void)
 
 static void exceptions_come_through(void)
 {
-	const uint8_t unknown[] = {0xFF, 0x41, 0x00}; /* unit, function code, data */
+	const uint8_t unknown[] = {(uint8_t)unit, 0x41, 0x00}; /* unit, function code, data */
+	const uint8_t expected[] = {(uint8_t)unit, 0xC1, 0x01};
+	/* Before the unit: 6 bytes of the TCP header. Behind the exception code: 2 of the CRC. */
+	const bool serial = modbus_get_header_length(context) == 1;
 	uint8_t reply[MODBUS_TCP_MAX_ADU_LENGTH];
 	uint16_t value = 0;
 
@@ -131,17 +137,52 @@ static void exceptions_come_through(void)
 	CHECK_INT(errno, EMBXILADD);
 	CHECK(modbus_send_raw_request(context, unknown, sizeof(unknown)) > 0);
 	errno = 0;
-	CHECK_INT(modbus_receive_confirmation(context, reply), 9);
-	CHECK_BYTES(&reply[6], "\xFF\xC1\x01", 3);
+	CHECK_INT(modbus_receive_confirmation(context, reply), serial ? 5 : 9);
+	CHECK_BYTES(&reply[serial ? 0 : 6], expected, 3);
 	/* The connection is still good. */
 	CHECK_INT(modbus_read_input_registers(context, 2, 1, &value), 1);
 	CHECK_INT(value, 62);
 }
 
-static modbus_t *connect_to(int port)
+/* The slave may start later than this program. */
+static void the_slave_answers(void)
 {
-	modbus_t *created = modbus_new_tcp("127.0.0.1", port);
+	uint16_t value = 0;
+	int count = -1;
 
+	for (int i = 0; i < 10 && count != 1; i++) {
+		count = modbus_read_input_registers(context, 3, 1, &value);
+	}
+	CHECK_INT(count, 1);
+	CHECK_INT(value, 93);
+}
+
+static void a_broadcast_is_carried_out(void)
+{
+	uint16_t value = 0;
+
+	CHECK_INT(modbus_write_register(context, 80, 0), 1);
+	CHECK_INT(modbus_set_slave(context, MODBUS_BROADCAST_ADDRESS), 0);
+	/* No slave answers it. Whether that is an error here is up to libmodbus. */
+	(void)modbus_write_register(context, 80, 0x2468);
+	CHECK_INT(modbus_set_slave(context, unit), 0);
+	CHECK_INT(modbus_read_registers(context, 80, 1, &value), 1);
+	CHECK_INT(value, 0x2468);
+}
+
+static void another_unit_does_not_answer(void)
+{
+	uint16_t value = 0;
+
+	CHECK_INT(modbus_set_slave(context, unit + 1), 0);
+	errno = 0;
+	CHECK_INT(modbus_read_registers(context, 0, 1, &value), -1);
+	CHECK_INT(errno, ETIMEDOUT);
+	CHECK_INT(modbus_set_slave(context, unit), 0);
+}
+
+static modbus_t *connect_with(modbus_t *created)
+{
 	if (created == NULL || modbus_connect(created) != 0) {
 		printf("no connection: %s\n", modbus_strerror(errno));
 		exit(1);
@@ -151,11 +192,20 @@ static modbus_t *connect_to(int port)
 
 int main(int argc, char **argv)
 {
-	if (argc != 2) {
+	if (argc == 2) {
+		context = connect_with(modbus_new_tcp("127.0.0.1", atoi(argv[1])));
+		second = connect_with(modbus_new_tcp("127.0.0.1", atoi(argv[1])));
+	} else if (argc == 3) {
+		unit = atoi(argv[2]);
+		context = connect_with(modbus_new_rtu(argv[1], 115200, 'N', 8, 1));
+		second = context;
+		CHECK_INT(modbus_set_slave(context, unit), 0);
+		RUN(the_slave_answers);
+		RUN(a_broadcast_is_carried_out);
+		RUN(another_unit_does_not_answer);
+	} else {
 		return 2;
 	}
-	context = connect_to(atoi(argv[1]));
-	second = connect_to(atoi(argv[1]));
 	RUN(bits_come_back);
 	RUN(inputs_are_read);
 	RUN(registers_come_back);
@@ -165,7 +215,9 @@ int main(int argc, char **argv)
 	RUN(exceptions_come_through);
 	modbus_close(context);
 	modbus_free(context);
-	modbus_close(second);
-	modbus_free(second);
+	if (second != context) {
+		modbus_close(second);
+		modbus_free(second);
+	}
 	return check_result();
 }
