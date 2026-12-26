@@ -229,8 +229,13 @@ static void run_request(struct omnimodbus_client *client,
 		result = omnimodbus_client_step(client);
 	}
 	/* The bytes that the slave sent earlier may still come for a while. */
-	if (sim.count > 0U && sim.times[sim.count - 1U] > silent_since) {
-		silent_since = sim.times[sim.count - 1U];
+	for (size_t i = sim.count; i > 0U; i--) {
+		/* The echo of a byte that is stuck in the driver never comes. */
+		if (sim.times[i - 1U] != OMNIMODBUS_NEVER) {
+			silent_since = sim.times[i - 1U] > silent_since ? sim.times[i - 1U]
+									: silent_since;
+			break;
+		}
 	}
 	REQUIRE(sim.now_us <= silent_since + (settings->retries + 1U) * (uint64_t)TRY_MAX_US);
 	REQUIRE(sim.frames - frames <= settings->retries + 1U);
