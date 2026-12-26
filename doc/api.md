@@ -101,6 +101,7 @@ In the settings, 0 means the default. Pass `NULL` for all defaults.
 | `broadcast_ms` | 100 | Serial line: wait after a broadcast |
 | `retries` | 0 | How often to repeat a request without a valid reply. A repeated write can be carried out twice |
 | `reconnect` | off | Connect again when a request finds the connection closed |
+| `unit_max` | 247 | Serial line: the highest unit of a request. Up to 255 for devices that use the reserved units |
 | `trace`, `trace_context` | none | A function that gets each frame |
 
 ## `server.h`
@@ -126,7 +127,8 @@ In the settings, 0 means the default. `callbacks`, `connections` and `connection
 |---|---|---|
 | `callbacks`, `context` | – | The data, and a pointer for the callbacks and for `accept`, `begin` and `end` |
 | `connections`, `connection_count` | – | Memory for the clients, and how many can be connected at the same time |
-| `unit` | – | Serial line: the unit of this slave, 1 to 247 |
+| `unit` | – | Serial line: the unit of this slave, 1 to `unit_max` |
+| `unit_max` | 247 | Serial line: the highest unit that this slave may have, up to 255 |
 | `request_age_ms` | 500 | Serial line: how old a request may be when its reply begins |
 | `accept` | every client | TCP: whether a new client may connect |
 | `begin`, `end` | none | Called around each request, for a lock |
@@ -172,9 +174,10 @@ In the settings, 0 means the default. Pass `NULL` for all defaults. There are al
 | `baud` | 19200 | Any rate that the driver accepts |
 | `parity` | `OMNIMODBUS_PARITY_EVEN` | Also `OMNIMODBUS_PARITY_ODD`, `OMNIMODBUS_PARITY_NONE` |
 | `stop_bits` | 1 | 1 or 2 |
-| `mode` | `OMNIMODBUS_SERIAL_RS232` | `OMNIMODBUS_SERIAL_RS485`: the driver switches the direction with RTS |
-| `rts_on_send` | `OMNIMODBUS_RTS_UNCHANGED` | RS-485: the level of RTS while the port sends: `OMNIMODBUS_RTS_HIGH`, `OMNIMODBUS_RTS_LOW` |
-| `rts_before_ms`, `rts_after_ms` | as the driver has them | RS-485: delays around the sent bytes |
+| `mode` | `OMNIMODBUS_SERIAL_RS232` | `OMNIMODBUS_SERIAL_RS485`: the driver switches the direction with RTS. `OMNIMODBUS_SERIAL_RTS`: the library does it |
+| `rts_on_send` | `OMNIMODBUS_RTS_UNCHANGED` | The level of RTS while the port sends: `OMNIMODBUS_RTS_HIGH`, `OMNIMODBUS_RTS_LOW` |
+| `rts_before_ms`, `rts_after_ms` | as the driver has them, or 0 | Delays around the sent bytes |
+| `set_direction`, `direction_context` | none | Only for `OMNIMODBUS_SERIAL_RTS`: your function that switches in place of RTS |
 | `silence_us` | 3.5 characters, or 1750 above 19200 baud | The silence that ends a frame |
 | `piece_gap_ms` | 20 | The longest delay that the adapter or driver adds inside a frame |
 | `local_echo` | off | The line returns the sent bytes |
@@ -275,7 +278,7 @@ The settings `baud`, `parity`, `stop_bits`, `silence_us` and `local_echo` are th
 
 | Name | Purpose |
 |---|---|
-| `struct omnimodbus_transport` | A connection or line. `system_error` has the `errno` value behind the last `OMNIMODBUS_ERROR_SYSTEM` |
+| `struct omnimodbus_transport` | A connection or line. `system_error` has the `errno` value behind the last `OMNIMODBUS_ERROR_SYSTEM`; `step_us` says when the transport itself needs a step |
 | `struct omnimodbus_transport_ops` | The functions of a transport |
 | `struct omnimodbus_received` | What a transport received |
 | `struct omnimodbus_trace_event` | One frame, for the function `trace` in the settings |

@@ -18,12 +18,13 @@
 #include <unistd.h>
 
 #define USAGE                                                                                      \
-	"usage: %s [-b baud] [-P even|odd|none] [-s stop bits] [-r] [-e] [-u unit] [-a address]\n" \
-	"       [-n quantity] device [value...]\n"                                                 \
+	"usage: %s [-b baud] [-P even|odd|none] [-s stop bits] [-r | -t] [-e] [-u unit]\n"       \
+	"       [-a address] [-n quantity] device [value...]\n"                                    \
 	"Writes the values to the holding registers from the address on, then reads quantity\n"    \
 	"registers from there. Without a value, it only reads.\n"                                  \
 	"  -r  the driver of the port switches an RS-485 transceiver with RTS; not for adapters\n" \
 	"      that switch by themselves\n"                                                        \
+	"  -t  the library does this, for a driver that cannot\n"                                  \
 	"  -e  the line returns the sent bytes\n"                                                  \
 	"Defaults: 19200 baud, even parity, 1 stop bit, unit 1, address 0, quantity: the number\n" \
 	"of values, or 1\n"
@@ -74,7 +75,7 @@ static bool get_arguments(int argc, char **argv, struct arguments *arguments)
 	int option;
 
 	*arguments = (struct arguments){.unit = 1U};
-	while (good && (option = getopt(argc, argv, "b:P:s:reu:a:n:")) != -1) {
+	while (good && (option = getopt(argc, argv, "b:P:s:rteu:a:n:")) != -1) {
 		if (option == 'b') {
 			good = get_number(optarg, 1, UINT32_MAX, &number);
 			arguments->line.baud = (uint32_t)number;
@@ -85,6 +86,8 @@ static bool get_arguments(int argc, char **argv, struct arguments *arguments)
 			arguments->line.stop_bits = (uint8_t)number;
 		} else if (option == 'r') {
 			arguments->line.mode = OMNIMODBUS_SERIAL_RS485;
+		} else if (option == 't') {
+			arguments->line.mode = OMNIMODBUS_SERIAL_RTS;
 		} else if (option == 'e') {
 			arguments->line.local_echo = true;
 		} else if (option == 'u') {

@@ -423,9 +423,10 @@ static void answer_line(const struct omnimodbus_server *server,
 	if (request->unit == OMNIMODBUS_RTU_BROADCAST) {
 		return;
 	}
+	/* omnimodbus_server_open() has checked the unit. */
 	connection->reply_length =
 		omnimodbus_rtu_frame_finish(connection->reply, sizeof(connection->reply),
-					    settings->unit, OMNIMODBUS_RTU_UNIT_MAX, length);
+					    settings->unit, UINT8_MAX, length);
 	connection->sent = 0U;
 	connection->left_us = 0U;
 	connection->limit_us =
@@ -731,6 +732,13 @@ static enum omnimodbus_result step_line(const struct omnimodbus_server *server)
 	return result;
 }
 
+static bool unit_is_valid(const struct omnimodbus_server_settings *settings)
+{
+	const uint8_t max = settings->unit_max != 0U ? settings->unit_max : OMNIMODBUS_RTU_UNIT_MAX;
+
+	return settings->unit != OMNIMODBUS_RTU_BROADCAST && settings->unit <= max;
+}
+
 /* Starts or goes on to listen, or to open the serial port. */
 static enum omnimodbus_result step_opening(struct omnimodbus_server *server)
 {
@@ -794,8 +802,7 @@ enum omnimodbus_result omnimodbus_server_open(struct omnimodbus_server *server,
 	if (server->transport != NULL) {
 		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
-	if (is_serial(transport) ? settings->unit == OMNIMODBUS_RTU_BROADCAST ||
-					   settings->unit > OMNIMODBUS_RTU_UNIT_MAX
+	if (is_serial(transport) ? !unit_is_valid(settings)
 				 : transport->ops->accept == NULL ||
 					   settings->connection_count > transport->channel_count) {
 		return OMNIMODBUS_ERROR_ARGUMENT;
@@ -874,6 +881,9 @@ uint64_t omnimodbus_server_deadline(const struct omnimodbus_server *server)
 		if (connection->phase != FREE && connection->deadline_us < deadline_us) {
 			deadline_us = connection->deadline_us;
 		}
+	}
+	if (server->transport != NULL && server->transport->step_us != 0U) {
+		deadline_us = earlier(deadline_us, server->transport->step_us);
 	}
 	return deadline_us;
 }

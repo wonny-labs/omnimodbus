@@ -109,7 +109,8 @@ struct omnimodbus_transport_ops {
 	/* Takes *count bytes. The caller keeps them unchanged until sent() is true. */
 	enum omnimodbus_result (*send)(void *context, size_t channel, const uint8_t *data, size_t length,
 				size_t *count);
-	/* TCP: always true. Serial line: the last stop bit has left and the line is released. */
+	/* TCP: always true. Serial line: the last stop bit has left and the line is released. A
+	 * transport may do its own work here, at step_us. */
 	bool (*sent)(void *context, size_t channel);
 
 	/* What wait() waits for on this channel: OMNIMODBUS_WANT_RECEIVE, OMNIMODBUS_WANT_SEND, both or 0. While
@@ -131,10 +132,13 @@ struct omnimodbus_transport {
 	uint32_t piece_gap_us;      /* RTU: the longest delay inside a frame, see section 6 */
 	bool local_echo;            /* RTU: the line returns the sent bytes, see section 6 */
 	int system_error;           /* errno value behind the last OMNIMODBUS_ERROR_SYSTEM */
+	uint64_t step_us;           /* when the transport itself needs a step; 0: never */
 };
 ```
 
 A *channel* is one connection. A client and a serial line use channel 0. A TCP server uses the channels from 0 to `channel_count - 1`, and `OMNIMODBUS_LISTENER` for `want` and `close` of the listening socket. A server without interest in a connection, for example while a gateway waits for the serial line, sets `want` to 0. Otherwise bytes that nobody takes would end every wait at once. A client without a request does the same, also while its connection is still opening: nobody would act on the end of that wait, so the program's loop would spin.
+
+A transport that has work at a time of its own, such as switching the direction of a line, sets `step_us`. The deadline of the client or server is then not later, so an own event loop needs nothing new (*project-specific*). After the calculated end of sending, the state machine still asks `sent()` every millisecond, also during a delay. The rejected alternative, to rely on these questions alone: the first one comes only after that calculated end, which is too late to begin the frame.
 
 The library's transports live in the caller's memory:
 
@@ -145,13 +149,14 @@ enum omnimodbus_result omnimodbus_tcp_server(struct omnimodbus_tcp *tcp, const c
 			       struct omnimodbus_tcp_slot *slots, size_t slot_count);
 uint16_t omnimodbus_tcp_port(const struct omnimodbus_tcp *tcp); /* on which a server listens now */
 
-/* serial_linux.h; settings: baud, parity, stop bits, RS-232 or RS-485 with the level and the delays
- * of RTS, silence_us, piece_gap_ms, local_echo. Step 9 adds the RTS mode with its function */
+/* serial_linux.h; settings: baud, parity, stop bits, who switches RS-485 (nobody, the driver, or the
+ * library with RTS or a function of the caller), the level and the delays of RTS, silence_us,
+ * piece_gap_ms, local_echo */
 enum omnimodbus_result omnimodbus_serial_linux(struct omnimodbus_serial *serial, const char *device,
 				 const struct omnimodbus_serial_settings *settings);
 
-/* serial_zephyr.h; settings: the same without RTS, and the GPIOs for driver and receiver enable. The
- * poll call takes a struct zsock_pollfd. */
+/* serial_zephyr.h; settings: the same without RTS and the function, and the GPIOs for driver and
+ * receiver enable. The poll call takes a struct zsock_pollfd. */
 enum omnimodbus_result omnimodbus_serial_zephyr(struct omnimodbus_serial *serial, const struct device *uart,
 				  const struct omnimodbus_serial_settings *settings);
 
@@ -271,7 +276,7 @@ while (result == OMNIMODBUS_OK) {
 omnimodbus_server_close(&server);
 ```
 
-A slave uses one connection, `omnimodbus_serial_linux()` or `omnimodbus_serial_zephyr()`, and sets `.unit`, which has no default. `.request_age_ms` changes the limit of SER-10 (section 6). Both have no effect on TCP. A failure of one client never ends `omnimodbus_server_run()`; only a failure of the listening socket or of the serial port does.
+A slave uses one connection, `omnimodbus_serial_linux()` or `omnimodbus_serial_zephyr()`, and sets `.unit`, which has no default. `.unit_max` allows a reserved unit, as for the client. `.request_age_ms` changes the limit of SER-10 (section 6). Both have no effect on TCP. A failure of one client never ends `omnimodbus_server_run()`; only a failure of the listening socket or of the serial port does.
 
 **Data functions.** Today's callbacks get only the application's context. They need the unit too (SRV-1), so the first argument becomes a structure. It can grow later without a change of every function (*project-specific*):
 
@@ -448,7 +453,7 @@ How the slave keeps them (*project-specific*):
 - While its reply leaves, it takes nothing but its echo, and other received bytes wait in the system. On a line without real timing, they can already be the next request.
 - If the reply has not left at its limit, the port is closed and `omnimodbus_server_run()` returns `OMNIMODBUS_ERROR_TIMEOUT`, because a part of the reply can still be in the driver. The limit comes before any more sending: what the driver takes after it is behind a gap and no frame. A program that does not step until the limit gets the same result, although the reply may have left.
 
-**Too late to reply.** A slave whose program was busy elsewhere finds an old request. A reply now would collide with other traffic. The slave therefore drops a request whose last byte came in more than 500 ms (settable) ago. If the data functions themselves took longer, or the driver does not take the reply in time, the request is carried out but gets no reply. This is *project-specific* and requirement SER-10.
+**Too late to reply.** A slave whose program was busy elsewhere finds an old request. A reply now would collide with other traffic. The slave therefore drops a request whose last byte came in more than 500 ms (settable) ago. If the data functions themselves took longer, or the driver does not take the reply in time, the request is carried out but gets no reply. The age counts until the port begins to send; an RS-485 delay before the first bit comes on top. This is *project-specific* and requirement SER-10.
 
 - On Zephyr, the interrupt handler notes the time of each byte, so the age is exact.
 - Linux does not tell when a byte came in. There the age counts from the last look at the line that found nothing, so it is never too short, but up to one look too long. The slave asks to be stepped at least every half of the time, 250 ms, also on a quiet line. So a request is in time if the program steps when asked and its data functions take less than about 200 ms. `omnimodbus_server_run()` steps by itself; an own event loop gets the time from the deadline. The price is four wake-ups each second.
@@ -472,9 +477,18 @@ How the slave keeps them (*project-specific*):
 | Settings that the driver does not take | The transport reads parity, stop bits and baud rate back, because `tcsetattr()` also succeeds when only a part was taken. Opening then fails with "not supported". Pseudo terminals of Linux have no parity, so tests on them use none | *standard* (POSIX) |
 | Damaged characters | `INPCK` and `PARMRK`: the system replaces a damaged character by three bytes, 0xFF 0x00 and the character, and doubles a good 0xFF. The transport removes all three bytes and reports `damaged`, and makes one 0xFF of two, also when they are split between two reads. Without the marks, a damaged character reads as 0 and would pass if a 0 was sent | *standard* (POSIX) |
 | RS-485 | The kernel switches the direction (`TIOCSRS485`). The level of RTS and the delays that the caller does not set stay as the driver has them, for example from the devicetree. If the driver refuses the mode, or a level or delay that the caller set, opening fails with "not supported", and the port gets its earlier mode back | *standard* |
-| RTS by the library or by the caller's function (API-7) | For drivers without RS-485 support. The delay of the system adds to the switching time, so the documentation recommends the kernel's way | *project-specific workaround* |
+| RTS by the library or by the caller's function (API-7) | For drivers without RS-485 support, see below. The delay of the system adds to the switching time, so the documentation recommends the kernel's way | *project-specific workaround* |
 
 `tcdrain()` waits until everything is sent, so the library does not use it. It computes the end of sending from length and baud rate, and then asks the driver whether its buffers are empty (`TIOCOUTQ`). A driver that cannot tell counts as empty. `close` first discards what is not sent (`tcflush()`), because closing a terminal can otherwise wait for its output.
+
+**RTS by the library.** No call waits for a delay (QUA-1). `send()` takes the whole frame and switches to sending; the caller keeps the bytes until `sent()` is true, as on Zephyr. `sent()` does the rest, each part at its time: it writes after the delay before, finds the end of the frame, and switches back after the delay after. An error goes to the next `receive()`.
+
+- RTS is set with `TIOCMBIS` and `TIOCMBIC` (*documented but optional*). A driver without them is "not supported", as with RS-485. So is a driver whose own RS-485 mode is on, because Linux then does not pass RTS on to the port. The rejected alternative, to switch that mode off: it would stay off for other programs, and the driver's way is the better one.
+- The frame has left when its calculated time is over, `TIOCOUTQ` is 0, and `TIOCSERGETLSR` reports an empty transmitter (*documented but optional*). `TIOCOUTQ` alone does not count what is in the transmitter. Not every driver has `TIOCSERGETLSR`; then only the first two count, and the delay after must cover the rest. Any other error of these two ends the frame, because it does not mean "empty".
+- `HUPCL` makes RTS low when the port closes or the program ends. It is switched on if this releases the line, and off if RTS is low while sending, because the port would then hold the line (*standard* flag, *project-specific* use). A driver that does not switch it off is "not supported".
+- **Known limit, a late release:** `poll()` counts in milliseconds, so the line is released up to about 2 ms after the last bit, plus the delay that the system adds. A device may answer after 3.5 characters, which is 1.75 ms above 19200 baud. The start of such a reply is lost. The rejected alternatives: a thread or a signal of the library breaks QUA-3, and a wait in the step breaks QUA-1.
+- **Known limit, a program that does not step** holds the line until its next step. If it is killed while it sends, the line stays taken, unless RTS is high while sending and the system makes it low.
+- The rejected alternative for the delay before: `send()` takes no byte until the delay is over. The slave could then drop its reply as too old after RTS was switched, and nobody would switch back.
 
 ### Zephyr
 
@@ -552,9 +566,9 @@ After exception 0x0B for a write, the device may still have carried it out. The 
 | Part, on a 32-bit CPU | Size | Source |
 |---|---|---|
 | TCP connection of a server: `struct omnimodbus_server_connection` | 0.6 KiB | *measured*, 32-bit Arm with GCC |
-| Serial line on Linux: received 264, own frame 256, state 100 bytes | 0.6 KiB | *estimated* |
-| Serial line on Zephyr, slave: `struct omnimodbus_server_connection` and `struct omnimodbus_serial` (448 bytes, or 472 with the event descriptor) | 1096 or 1120 bytes | *measured*, Cortex-M3 with GCC |
-| Serial line on Zephyr, master: `struct omnimodbus_client` and `struct omnimodbus_serial` | 1136 or 1160 bytes | *measured*, the same |
+| Serial line on Linux: received 264, own frame 256, state 130 bytes | 0.6 KiB | *estimated* |
+| Serial line on Zephyr, slave: `struct omnimodbus_server_connection` and `struct omnimodbus_serial` (456 bytes, or 480 with the event descriptor) | 1104 or 1128 bytes | *measured*, Cortex-M3 with GCC |
+| Serial line on Zephyr, master: `struct omnimodbus_client` and `struct omnimodbus_serial` | 1144 or 1168 bytes | *measured*, the same |
 | Client on TCP: `struct omnimodbus_client` and `struct omnimodbus_tcp` | 0.8 KiB | *measured*, 32-bit Arm with GCC |
 | Stack of the library's own functions at its deepest: `omnimodbus_server_run()` on TCP with the ready-made tables | 1.0 KiB | *measured*, the same: the largest sum along the call graph of GCC |
 | The same on a serial line of Zephyr, without the kernel and the drivers: slave, master, interrupt handler | 0.9, 0.6 and 0.1 KiB | *measured*, the same |
@@ -583,6 +597,7 @@ The promise: no input from outside makes a step wait or stops another connection
 | More bytes than the interrupt ring holds | The bytes are marked as damaged; the slave is out of step until a pause |
 | A parity error in a character that was 0 | The frame is dropped, although its checksum fits; on Zephyr, not with every driver (section 6) |
 | The UART stops in the middle of sending | The line is released; the request or the server ends with a system error |
+| RTS or the caller's function fails | The port tries again to release the line, at once and when it closes. The request or the server ends with a system error. After a damaged echo or a complete reply, it is the next request |
 | The program closes a serial line while it sends | The frame is cut, the line is released, and close does not wait |
 | The device restarts | Nothing is stored, so nothing can be damaged |
 
@@ -664,11 +679,11 @@ Besides the [sources of the requirements](requirements.md#9-sources), read on 20
 - POSIX: [terminal interface](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap11.html), [tcdrain](https://pubs.opengroup.org/onlinepubs/9799919799/functions/tcdrain.html)
 - Zephyr: [uart.h](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/include/zephyr/drivers/uart.h), [socket.h](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/include/zephyr/net/socket.h) and [socket options](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/lib/sockets/Kconfig) of 4.5.0, [poll options](https://github.com/zephyrproject-rtos/zephyr/blob/main/lib/os/zvfs/Kconfig) of the main branch, [clocks](https://docs.zephyrproject.org/latest/kernel/services/timing/clocks.html), [emulated UART](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/Kconfig.emul)
 - POSIX, serial port, read on 2026-12-26: [tcsetattr](https://pubs.opengroup.org/onlinepubs/9799919799/functions/tcsetattr.html)
-- Linux, read on 2026-12-26: [RS-485](https://docs.kernel.org/driver-api/serial/serial-rs485.html), [termios2](https://man7.org/linux/man-pages/man2/TCSETS2.2const.html), [TIOCOUTQ](https://man7.org/linux/man-pages/man2/TIOCOUTQ.2const.html)
+- Linux, read on 2026-12-26: [RS-485](https://docs.kernel.org/driver-api/serial/serial-rs485.html), [termios2](https://man7.org/linux/man-pages/man2/TCSETS2.2const.html), [TIOCOUTQ and TIOCSERGETLSR](https://man7.org/linux/man-pages/man2/TIOCOUTQ.2const.html), [TIOCMBIS and TIOCMBIC](https://man7.org/linux/man-pages/man2/TIOCMSET.2const.html), [HUPCL](https://man7.org/linux/man-pages/man3/termios.3.html), RTS when a port [opens and closes](https://docs.kernel.org/driver-api/tty/tty_port.html), [what "transmitter empty" means for a driver](https://docs.kernel.org/driver-api/serial/driver.html)
 - [libFuzzer](https://llvm.org/docs/LibFuzzer.html)
 - Zephyr 4.5.0, network, read on 2026-12-26: [TCP](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/ip/tcp.c) (`tcp_out_ext()`, `tcp_pkt_append()`, `net_tcp_queue()`, `net_tcp_put()`, `tcp_update_recv_wnd()`, and no half-close), [its option for the wait](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/ip/Kconfig.tcp), [sockets](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/lib/sockets/sockets_inet.c), [network limits](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/ip/Kconfig), [poll](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/lib/os/zvfs/zvfs_poll.c), [resolver](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/lib/dns/resolve.c) (every callback of a query runs under the lock of the resolver, and the last one comes before the query is released: `dispatcher_cb()`, `query_timeout()`, `dns_resolve_cancel_with_orig_hash()`, `dns_resolve_close_locked()`), [new names in 4.4](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/doc/releases/migration-guide-4.4.rst)
 - Zephyr, waiting: [event descriptor](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/include/zephyr/zvfs/eventfd.h), [work queues](https://docs.zephyrproject.org/4.5.0/kernel/services/threads/workqueue.html), [timers](https://docs.zephyrproject.org/4.5.0/kernel/services/timing/timers.html), driver for the [serial ports of the computer](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_native_tty.c)
 - Zephyr 4.5.0, UART drivers, read on 2026-12-26: [PL011](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_pl011.c) (calls the handler in a loop inside `uart_irq_tx_enable()`, and reports only the errors of the last byte), [Ambiq](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_ambiq.c) (the same loop, and never clears the errors), [STM32](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_stm32.c) (on F1, F2 and F4, clearing the errors reads the data register), [NS16550](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_ns16550.c) (a look at the state clears the errors), [Kinetis UART](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_mcux.c) with `UART_ClearStatusFlags()` of NXP's [hal](https://github.com/zephyrproject-rtos/hal_nxp) (it also empties the FIFO), and [Renesas RA SAU](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_renesas_ra_sau.c) (both read the data register in `uart_err_check()`), [APBUART](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_apbuart.c), [EM32](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_em32.c) and [SAM](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/usart_sam.c) (never clear the errors), [LPSCI](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_mcux_lpsci.c), [RV32M1 LPUART](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_rv32m1_lpuart.c) and [Renesas RX SCI](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_renesas_rx_sci.c) (clear the errors only in `uart_err_check()`)
 - Zephyr 4.5.0, kernel, read on 2026-12-26: [timeouts](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/kernel/timeout.c) (`z_add_timeout()`)
 - POSIX: [accept](https://pubs.opengroup.org/onlinepubs/9799919799/functions/accept.html), [bind](https://pubs.opengroup.org/onlinepubs/9799919799/functions/bind.html), [connect](https://pubs.opengroup.org/onlinepubs/9799919799/functions/connect.html), [poll](https://pubs.opengroup.org/onlinepubs/9799919799/functions/poll.html), [send](https://pubs.opengroup.org/onlinepubs/9799919799/functions/send.html)
-- Not verified: that every system chooses a free port for port 0, because POSIX `bind` says nothing about it (the tests rely on it on Linux, macOS and Zephyr); whether closing a Linux terminal waits for its output with every driver; that `termios2` and the query for an empty transmit buffer work with every Linux serial driver; how far a baud rate may be off before characters are read wrongly (the limit of 2 percent is ours); RS-485 with a real driver, which the tests only imitate; a build with musl; that all UART drivers of the boards in question support the interrupt-driven API; the behaviour of these drivers on their hardware, which was only read in the source; the Ambiq driver with `CONFIG_PM`, where `uart_irq_tx_disable()` between two refills allows the system to suspend while characters still leave; the examples on the FRDM-K64F, for which they were never built
+- Not verified: that every system chooses a free port for port 0, because POSIX `bind` says nothing about it (the tests rely on it on Linux, macOS and Zephyr); whether closing a Linux terminal waits for its output with every driver; that `termios2` and the query for an empty transmit buffer work with every Linux serial driver; how far a baud rate may be off before characters are read wrongly (the limit of 2 percent is ours); RS-485 and RTS with a real driver, which the tests only imitate, also how late the line is released, whether RTS is raised for a moment when a port opens, and which USB adapters report an empty transmitter; a build with musl; that all UART drivers of the boards in question support the interrupt-driven API; the behaviour of these drivers on their hardware, which was only read in the source; the Ambiq driver with `CONFIG_PM`, where `uart_irq_tx_disable()` between two refills allows the system to suspend while characters still leave; the examples on the FRDM-K64F, for which they were never built

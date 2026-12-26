@@ -81,7 +81,10 @@ struct omnimodbus_transport_ops {
 	enum omnimodbus_result (*send)(void *context, size_t channel, const uint8_t *data,
 				       size_t length, size_t *count);
 	/* TCP: always true. Serial line: the last stop bit has left and the line is released. This
-	 * may depend on the time only: the caller asks again, and needs no event for it. */
+	 * may depend on the time only: the caller asks again, and needs no event for it. So a transport
+	 * can also do its own work here, such as sending what send() took, at the time in
+	 * omnimodbus_transport.step_us. When this work fails, it returns true, and the next receive()
+	 * reports the error. */
 	bool (*sent)(void *context, size_t channel);
 
 	/* What wait() waits for, until the next call: OMNIMODBUS_WANT_RECEIVE,
@@ -96,6 +99,7 @@ struct omnimodbus_transport_ops {
 	void (*close)(void *context, size_t channel);
 };
 
+/* Initialise it with zeros and by member name, because a later release can add members. */
 struct omnimodbus_transport {
 	const struct omnimodbus_transport_ops *ops;
 	void *context; /* for the functions above */
@@ -108,6 +112,10 @@ struct omnimodbus_transport {
 	uint32_t piece_gap_us;
 	bool local_echo;  /* RTU: the line returns the sent bytes */
 	int system_error; /* errno value behind the last OMNIMODBUS_ERROR_SYSTEM */
+	/* When the transport itself needs the next step of the client or server at the latest, for
+	 * example to switch the direction of a line. 0: never. The transport may change it in every
+	 * call. */
+	uint64_t step_us;
 };
 
 /* One sent or received frame, for a trace. */

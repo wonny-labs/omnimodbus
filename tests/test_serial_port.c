@@ -142,6 +142,69 @@ static void a_request_and_its_reply_pass_the_port(void)
 	end();
 }
 
+/* API-7: how often the function of the caller has switched, and when the last time. */
+static struct {
+	unsigned int to_sending;
+	unsigned int to_receiving;
+	uint64_t last_us;
+} direction;
+
+static int count_direction(void *context, bool sending)
+{
+	CHECK(context == &direction);
+	if (sending) {
+		direction.to_sending++;
+	} else {
+		direction.to_receiving++;
+	}
+	direction.last_us = now_us();
+	return 0;
+}
+
+/* The clock and poll() are real here; test_serial_rts.c has the exact times. */
+static void the_function_of_the_caller_switches_around_a_request(void)
+{
+	const struct omnimodbus_serial_settings settings = {.baud = 115200,
+							    .parity = OMNIMODBUS_PARITY_NONE,
+							    .mode = OMNIMODBUS_SERIAL_RTS,
+							    .rts_before_ms = 20U,
+							    .rts_after_ms = 20U,
+							    .set_direction = count_direction,
+							    .direction_context = &direction};
+	const uint8_t request[] = {0x03, 0x00, 0x64, 0x00, 0x01};
+	const uint8_t answer[] = {0x03, 0x02, 0x12, 0x34};
+	const struct omnimodbus_request read = {.unit = UNIT,
+						.function = OMNIMODBUS_READ_HOLDING_REGISTERS,
+						.quantity = 1U,
+						.registers = &value};
+	uint8_t reply[OMNIMODBUS_PDU_MAX];
+	uint8_t received[8];
+	size_t length = 0U;
+
+	pty_open(&pty);
+	client = (struct omnimodbus_client){0};
+	CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, &settings), OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+	CHECK_INT(direction.to_receiving, 1);
+	CHECK_INT(omnimodbus_client_start(&client, &read), OMNIMODBUS_OK);
+	/* The request is on the line, and the port has not switched back. */
+	CHECK_INT(run_until(true), OMNIMODBUS_PENDING);
+	CHECK_INT(direction.to_sending, 1);
+	CHECK_INT(direction.to_receiving, 1);
+	CHECK(now_us() >= direction.last_us + 20000U);
+	pty_receive(&pty, received, sizeof(received));
+	omnimodbus_client_close(&client);
+	CHECK_INT(direction.to_receiving, 2);
+
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+	CHECK_INT(exchange(request, sizeof(request), answer, sizeof(answer), reply, &length),
+		  OMNIMODBUS_OK);
+	CHECK_BYTES(reply, answer, sizeof(answer));
+	CHECK_INT(direction.to_sending, 2);
+	CHECK_INT(direction.to_receiving, 4);
+	end();
+}
+
 /* A terminal gives many bytes a meaning: end of line, flow control, interrupt, end of file. And 0xFF
  * begins the mark of a damaged character. */
 static void every_byte_passes_unchanged(void)
@@ -362,15 +425,19 @@ static void the_first_request_reports_why_the_port_does_not_open(void)
 
 static void what_the_driver_cannot_do_is_not_supported(void)
 {
-	static const struct omnimodbus_serial_settings rs485 = {.parity = OMNIMODBUS_PARITY_NONE,
-								.mode = OMNIMODBUS_SERIAL_RS485};
+	static const struct omnimodbus_serial_settings switching[] = {
+		{.parity = OMNIMODBUS_PARITY_NONE, .mode = OMNIMODBUS_SERIAL_RS485},
+		{.parity = OMNIMODBUS_PARITY_NONE, .mode = OMNIMODBUS_SERIAL_RTS},
+	};
 
 	pty_open(&pty);
 	client = (struct omnimodbus_client){0};
-	CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, &rs485), OMNIMODBUS_OK);
-	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
-	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_NOT_SUPPORTED);
-	omnimodbus_client_close(&client);
+	for (size_t i = 0U; i < sizeof(switching) / sizeof(switching[0]); i++) {
+		CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, &switching[i]), OMNIMODBUS_OK);
+		CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+		CHECK_INT(read_one(1), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+		omnimodbus_client_close(&client);
+	}
 #ifdef __linux__
 	CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, NULL), OMNIMODBUS_OK);
 	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
@@ -466,7 +533,10 @@ static void wrong_arguments_are_refused(void)
 	static const struct omnimodbus_serial_settings wrong[] = {
 		{.stop_bits = 3U},
 		{.parity = (enum omnimodbus_parity)3},
-		{.mode = (enum omnimodbus_serial_mode)2},
+		{.mode = (enum omnimodbus_serial_mode)3},
+		/* Nobody would call the function. */
+		{.set_direction = count_direction},
+		{.mode = OMNIMODBUS_SERIAL_RS485, .set_direction = count_direction},
 		{.rts_on_send = (enum omnimodbus_rts_level)3},
 		{.piece_gap_ms = UINT32_MAX / 1000U + 1U},
 	};
@@ -493,6 +563,7 @@ int main(void)
 {
 	RUN(a_request_and_its_reply_pass_the_port);
 	RUN(every_byte_passes_unchanged);
+	RUN(the_function_of_the_caller_switches_around_a_request);
 	RUN(a_silent_line_ends_the_blocking_call);
 	RUN(no_step_waits);
 	RUN(the_entries_say_what_to_wait_for);
