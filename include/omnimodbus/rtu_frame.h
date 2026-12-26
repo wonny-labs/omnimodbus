@@ -55,10 +55,9 @@ size_t omnimodbus_rtu_frame_finish(uint8_t *frame, size_t size, uint8_t unit, ui
  * After OMNIMODBUS_ERROR_FRAME_TOO_LONG, OMNIMODBUS_ERROR_MALFORMED or OMNIMODBUS_ERROR_CHECKSUM,
  * and also when omnimodbus_reply_check() then returns OMNIMODBUS_ERROR_FUNCTION_MISMATCH or
  * OMNIMODBUS_ERROR_MALFORMED, send nothing until the response time-out of the failed request has
- *     passed; until then, the caller may
- * go on waiting for its reply. The bytes may have come before the reply, and RTU has no transaction
- * identifier: the reply that comes after a new request would pass for the reply to that one. MSL
- * 2.4.1 allows a retry without this wait.
+ * passed; until then, the caller may go on waiting for its reply. The bytes may have come before
+ * the reply, and RTU has no transaction identifier: the reply that comes after a new request would
+ * pass for the reply to that one. MSL 2.4.1 allows a retry without this wait.
  *
  * Discard received bytes before sending, and any echo of the own bytes: nothing in a late read
  * reply tells it apart, and the echo of a single write equals its reply. */
@@ -103,8 +102,7 @@ struct omnimodbus_rtu_request {
  * than OMNIMODBUS_RTU_FRAME_MAX always has free space after that.
  *
  * OMNIMODBUS_OK: *request is for this unit, or is a broadcast write (codes 5, 6, 15 and 16). Never
- *     with
- * OMNIMODBUS_RTU_ACTIVE.
+ *     with OMNIMODBUS_RTU_ACTIVE.
  * OMNIMODBUS_PENDING: no request yet. With OMNIMODBUS_RTU_PAUSED, there was none and all bytes are
  *     used up.
  * OMNIMODBUS_ERROR_CHECKSUM: the bytes are damaged, or do not begin at the start of a frame.

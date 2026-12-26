@@ -289,9 +289,9 @@ enum omnimodbus_result omnimodbus_reply_check(const uint8_t *request, size_t req
 /* The functions serve_*() carry out one request, whose function code is known and whose length is
  * at least 1. They write the reply after the function code, set its length and return
  * OMNIMODBUS_OK, or return an exception code. Each checks in the order of the state diagrams in APS
- *     6: the quantity
- * together with the length, then the address, then the access. A buffer is zero before a callback
- * fills it, so that a callback that leaves a part of it never sends old memory to the client. */
+ * 6: the quantity together with the length, then the address, then the access. A buffer is zero
+ * before a callback fills it, so that a callback that leaves a part of it never sends old memory to
+ * the client. */
 struct exchange {
 	const struct omnimodbus_server_callbacks *callbacks;
 	const struct omnimodbus_access *access;

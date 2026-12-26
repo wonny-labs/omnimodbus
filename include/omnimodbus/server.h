@@ -145,14 +145,12 @@ struct omnimodbus_server {
  *
  * Returns OMNIMODBUS_OK; OMNIMODBUS_ERROR_ARGUMENT, also when the transport is that of a TCP client
  * or has fewer channels than the server has connections, or when the unit for a serial line is not
- * valid; or
- * OMNIMODBUS_ERROR_SYSTEM, for example when another program uses the TCP port, when there is no
- *     such serial
- * port, or when there are more slots than the system lets one call of poll() take; see
- * omnimodbus_transport.system_error. OMNIMODBUS_ERROR_NOT_SUPPORTED: the driver of the serial port
- * cannot do what its settings ask for. After an error the server is closed, with one exception: if
- * it, or another server on this transport, is open already, the result is OMNIMODBUS_ERROR_ARGUMENT
- * and the open one goes on. */
+ * valid; or OMNIMODBUS_ERROR_SYSTEM, for example when another program uses the TCP port, when there
+ * is no such serial port, or when there are more slots than the system lets one call of poll()
+ * take; see omnimodbus_transport.system_error. OMNIMODBUS_ERROR_NOT_SUPPORTED: the driver of the
+ * serial port cannot do what its settings ask for. After an error the server is closed, with one
+ * exception: if it, or another server on this transport, is open already, the result is
+ * OMNIMODBUS_ERROR_ARGUMENT and the open one goes on. */
 enum omnimodbus_result omnimodbus_server_open(struct omnimodbus_server *server,
 					      struct omnimodbus_transport *transport,
 					      const struct omnimodbus_server_settings *settings);

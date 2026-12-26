@@ -202,7 +202,7 @@ if build server $native examples/tcp_server/zephyr -DCONFIG_EXAMPLE_PORT=0 "$@";
 	stop
 fi
 
-[ "$failures" -eq 0 ] && echo "all passed" || {
+[ "$failures" -eq 0 ] && echo "all passed${quick:+ (quick)}" || {
 	echo "$failures failed"
 	exit 1
 }

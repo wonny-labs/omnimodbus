@@ -10,7 +10,8 @@
 #include <zephyr/modbus/modbus.h>
 #endif
 
-/* The one header for all. It comes first, and it has a part only when Kconfig has that part. */
+/* The one header for all. It is included before the others, so that the check below sees what it
+ * brings in by itself: a part only when Kconfig has that part. */
 #include <omnimodbus.h>
 
 #if defined(CONFIG_OMNIMODBUS_CLIENT) != defined(OMNIMODBUS_CLIENT_H_) ||                          \

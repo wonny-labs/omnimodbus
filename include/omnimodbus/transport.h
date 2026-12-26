@@ -72,8 +72,7 @@ struct omnimodbus_transport_ops {
 	void (*reject)(void *context);
 
 	/* Stores up to size bytes, at least 1. OMNIMODBUS_OK with a count of 0: nothing is there
-	 * now.
-	 * OMNIMODBUS_ERROR_CLOSED: the peer closed, and all bytes before that were given out.
+	 * now. OMNIMODBUS_ERROR_CLOSED: the peer closed, and all bytes before that were given out.
 	 * OMNIMODBUS_ERROR_SYSTEM: the port or socket is gone. Damaged bytes are neither. */
 	enum omnimodbus_result (*receive)(void *context, size_t channel, uint8_t *data, size_t size,
 					  struct omnimodbus_received *received);
@@ -87,9 +86,9 @@ struct omnimodbus_transport_ops {
 
 	/* What wait() waits for, until the next call: OMNIMODBUS_WANT_RECEIVE,
 	 * OMNIMODBUS_WANT_SEND, both or 0. While open() is pending, any value but 0 means what the
-	 *     transport needs to open. With 0,
-	 * as at the start and after close(), nothing ends the wait but its time, not even a closed
-	 * connection. The channel may be closed at the time of the call. */
+	 * transport needs to open. With 0, as at the start and after close(), nothing ends the wait
+	 * but its time, not even a closed connection. The channel may be closed at the time of the
+	 * call. */
 	void (*want)(void *context, size_t channel, unsigned int events);
 	/* Waits until a wanted event is there or the time has come. It may return earlier. */
 	void (*wait)(void *context, uint64_t until_us);
