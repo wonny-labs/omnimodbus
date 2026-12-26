@@ -308,9 +308,10 @@ ZTEST(serial, test_slave_answers)
 	open_slave(&line_settings);
 	put_request(UNIT, 3U, 10U, 2U);
 	serve(50U);
-	/* 3.5 characters after the request (SER-2), and at most 4 ticks later. */
+	/* 3.5 characters after the request (SER-2), and at most one character later. */
 	silence_us = line_sent[0].start_us - line_put_end_us();
-	zassert_between_inclusive(silence_us, 3850U, 4300U, "%u us", (uint32_t)silence_us);
+	zassert_between_inclusive(silence_us, 3850U, 3850U + LINE_CHARACTER_US, "%u us",
+				  (uint32_t)silence_us);
 	check_sent(UNIT, reply, sizeof(reply));
 }
 
@@ -462,7 +463,70 @@ ZTEST(serial, test_request_is_too_old)
 	zassert_equal(line_sent_count, 8U);
 }
 
+/* The good bytes come first and unmarked, and then the mark for those that were lost. */
+ZTEST(serial, test_ring_is_full)
+{
+	static uint8_t sent[CONFIG_OMNIMODBUS_SERIAL_BUFFER_SIZE + 5U];
+	uint8_t bytes[sizeof(sent)];
+	const struct omnimodbus_transport_ops *ops;
+	struct omnimodbus_received received;
+
+	for (size_t i = 0U; i < sizeof(sent); i++) {
+		sent[i] = (uint8_t)i;
+	}
+	zassert_equal(prepare(line_settings), OMNIMODBUS_OK);
+	ops = serial.transport.ops;
+	zassert_equal(ops->open(&serial), OMNIMODBUS_OK);
+	line_put(sent, sizeof(sent), 0U, 0);
+	line_flush();
+	zassert_equal(ops->receive(&serial, 0U, bytes, 10U, &received), OMNIMODBUS_OK);
+	zassert_equal(received.count, 10U);
+	zassert_false(received.damaged);
+	zassert_equal(ops->receive(&serial, 0U, &bytes[10], sizeof(bytes), &received),
+		      OMNIMODBUS_OK);
+	zassert_equal(received.count, CONFIG_OMNIMODBUS_SERIAL_BUFFER_SIZE - 10U);
+	zassert_false(received.damaged);
+	zassert_equal(received.last_byte_us, line_put_end_us());
+	zassert_mem_equal(bytes, sent, CONFIG_OMNIMODBUS_SERIAL_BUFFER_SIZE);
+	zassert_equal(ops->receive(&serial, 0U, bytes, sizeof(bytes), &received), OMNIMODBUS_OK);
+	zassert_equal(received.count, 0U);
+	zassert_true(received.damaged);
+	zassert_equal(ops->receive(&serial, 0U, bytes, sizeof(bytes), &received), OMNIMODBUS_OK);
+	zassert_equal(received.count, 0U);
+	zassert_false(received.damaged);
+	ops->close(&serial, 0U);
+}
+
 /* Sending */
+
+/* What comes in while the port sends wakes the thread when the line is silent after that. */
+ZTEST(serial, test_bytes_while_sending)
+{
+	static const uint8_t frame[] = {1U, 2U, 3U, 4U};
+	const struct omnimodbus_transport_ops *ops;
+	uint64_t start_us;
+	size_t count = 0U;
+
+	line_echo(true);
+	zassert_equal(prepare(with_echo), OMNIMODBUS_OK);
+	ops = serial.transport.ops;
+	zassert_equal(ops->open(&serial), OMNIMODBUS_OK);
+	zassert_equal(ops->send(&serial, 0U, frame, sizeof(frame), &count), OMNIMODBUS_OK);
+	zassert_equal(count, sizeof(frame));
+	/* The port does not take a second frame. */
+	zassert_equal(ops->send(&serial, 0U, frame, sizeof(frame), &count), OMNIMODBUS_OK);
+	zassert_equal(count, 0U);
+	while (!ops->sent(&serial, 0U)) {
+		k_usleep(100);
+	}
+	ops->want(&serial, 0U, OMNIMODBUS_WANT_RECEIVE);
+	/* The end of sending has woken it already. */
+	ops->wait(&serial, now_us());
+	start_us = now_us();
+	ops->wait(&serial, start_us + 100U * MS);
+	zassert_true(now_us() - start_us <= 5U * MS);
+	ops->close(&serial, 0U);
+}
 
 /* Runs the slave until it has sent so many bytes, without sleeping. */
 static void serve_until_sent(size_t count)

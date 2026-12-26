@@ -263,8 +263,7 @@ static void handle_interrupt(const struct device *uart, void *user_data)
 	k_spinlock_key_t key = k_spin_lock(&serial->lock);
 
 	if (serial->open) {
-		/* It returns nothing since Zephyr 4.5, and a number that says nothing before that. */
-		(void)uart_irq_update(uart);
+		uart_irq_update(uart);
 		take_received(serial);
 		if (serial->sending == FILLING) {
 			fill(serial);
@@ -538,7 +537,8 @@ size_t omnimodbus_serial_poll_entries(const struct omnimodbus_serial *serial,
 }
 #endif
 
-/* The semaphore is exact to a tick, but zsock_poll() only to a millisecond. */
+/* The semaphore is exact to a tick, but zsock_poll() only to a millisecond. An old event ends the wait
+ * early, which is allowed. */
 static void serial_wait(void *context, uint64_t until_us)
 {
 	struct omnimodbus_serial *serial = context;
@@ -554,8 +554,6 @@ static void serial_wait(void *context, uint64_t until_us)
 		/* To return early is allowed. */
 		timeout = K_TICKS((k_ticks_t)(ticks < INT32_MAX ? ticks : INT32_MAX));
 	}
-	/* An old event; what matters of it is in the object. */
-	k_sem_reset(&serial->changed);
 	key = k_spin_lock(&serial->lock);
 	ready = is_ready(serial);
 	k_spin_unlock(&serial->lock, key);

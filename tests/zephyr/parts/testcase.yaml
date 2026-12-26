@@ -63,6 +63,7 @@ tests:
   # The serial line in the poll call of the program.
   omnimodbus.build.serial_poll:
     extra_configs:
+      - CONFIG_ZVFS=y
       - CONFIG_ZVFS_EVENTFD=y
       - CONFIG_OMNIMODBUS_SERIAL_POLL=y
   # Without interrupts of the UART, Kconfig leaves the serial line out.
