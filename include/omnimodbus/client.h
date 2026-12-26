@@ -44,9 +44,7 @@ struct omnimodbus_client_settings {
 	/* TCP: from one byte of a reply to the next: no limit. On a serial line, the transport has
 	 * this limit. */
 	uint32_t reply_gap_ms;
-	/* TCP: from the first to the last byte of a reply: 5000. If late replies to earlier requests
-	 * still arrive when reply_ms is over, the client reads on behind them for at most this time;
-	 * on a serial line, behind the frames of other units. */
+	/* TCP: from the first to the last byte of a reply: 5000. */
 	uint32_t whole_reply_ms;
 	/* Serial line: after a broadcast, before the call returns: 100. No slave replies to a
 	 * broadcast; they need this time to carry it out (MSL 2.4.1: 100 to 200 ms). */
@@ -98,7 +96,6 @@ struct omnimodbus_client {
 	uint64_t message_start_us;
 	uint64_t last_byte_us; /* serial line: also an own one, or when the port opened */
 	uint64_t reply_deadline_us;
-	uint64_t overtime_end_us; /* 0: the reply is not late */
 	uint64_t deadline_us; /* 0: step at once */
 
 	/* Serial line only, but for the first. */

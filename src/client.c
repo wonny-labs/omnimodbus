@@ -23,6 +23,8 @@
 #define SENT_AGAIN_US  1000U
 /* How often one step receives bytes that came too early; together more than the longest frame. */
 #define EARLY_ROUNDS   64U
+/* How many frames that are no reply to the open request one step reads past. */
+#define PASSED_MAX     16U
 
 #define FUNCTION_MAX           0x7FU
 #define EXCEPTION_REPLY_LENGTH 2U
@@ -260,7 +262,6 @@ static bool finish_frame(struct omnimodbus_client *client)
 static void begin_exchange(struct omnimodbus_client *client)
 {
 	client->sent = 0U;
-	client->overtime_end_us = 0U;
 	client->other_unit = false;
 	client->phase = client->connection == OPEN ? CLEARING : CONNECTING;
 	client->deadline_us = AT_ONCE;
@@ -701,49 +702,41 @@ static uint64_t message_deadline(const struct omnimodbus_client *client)
 			       WHOLE_REPLY_MS);
 	uint64_t gap = after(client->last_byte_us, client->settings.reply_gap_ms, 0U);
 
-	if (client->overtime_end_us != 0U && client->overtime_end_us < whole) {
-		whole = client->overtime_end_us;
-	}
 	return client->settings.reply_gap_ms != 0U && gap < whole ? gap : whole;
 }
 
-/* After a late reply to another request, when the time for the reply is over. The program may have
- * stepped late, and the right reply may wait behind the late one. So the next step looks once more,
- * but not for ever: late replies may come faster than the steps. */
-static bool may_look_once_more(struct omnimodbus_client *client, uint64_t now_us)
-{
-	if (client->overtime_end_us == 0U) {
-		client->overtime_end_us =
-			after(now_us, client->settings.whole_reply_ms, WHOLE_REPLY_MS);
-	}
-	return now_us < client->overtime_end_us;
-}
-
+/* A program may step late, and then the right reply may wait behind late replies to earlier
+ * requests. So a step reads past these first and looks at the time after that. */
 static enum omnimodbus_result step_receiving(struct omnimodbus_client *client, uint64_t now_us)
 {
+	const bool over = now_us >= client->reply_deadline_us;
+	unsigned int passed = 0U;
 	struct omnimodbus_tcp_frame frame;
-	enum omnimodbus_result result = receive_frame(client, now_us, &frame);
 
-	if (result != OMNIMODBUS_OK) {
-		return fail_and_close(client, result);
-	}
-	if (omnimodbus_tcp_reply_matches(&frame, client->transaction)) {
-		bool valid;
+	do {
+		enum omnimodbus_result result = receive_frame(client, now_us, &frame);
 
-		result = take_reply(client, frame.pdu, frame.pdu_length);
-		valid = result == OMNIMODBUS_OK || is_exception(result);
-		trace_received(client, valid ? OMNIMODBUS_OK : result, &frame);
-		return valid ? finish(client, result) : fail(client, result);
-	}
-	if (frame.pdu != NULL) {
-		trace_received(client, OMNIMODBUS_ERROR_TIMEOUT, &frame);
-		if (now_us >= client->reply_deadline_us && may_look_once_more(client, now_us)) {
-			client->deadline_us = AT_ONCE;
-			return OMNIMODBUS_PENDING;
+		if (result != OMNIMODBUS_OK) {
+			return fail_and_close(client, result);
 		}
-	}
-	client->deadline_us =
-		client->in_message ? message_deadline(client) : client->reply_deadline_us;
+		if (omnimodbus_tcp_reply_matches(&frame, client->transaction)) {
+			bool valid;
+
+			result = take_reply(client, frame.pdu, frame.pdu_length);
+			valid = result == OMNIMODBUS_OK || is_exception(result);
+			trace_received(client, valid ? OMNIMODBUS_OK : result, &frame);
+			return valid ? finish(client, result) : fail(client, result);
+		}
+		if (frame.pdu != NULL) {
+			trace_received(client, OMNIMODBUS_ERROR_TIMEOUT, &frame);
+			passed++;
+		}
+	} while (frame.pdu != NULL && passed < PASSED_MAX);
+	/* When the time is over, a part behind a late reply gets no time of its own: late replies
+	 * could go on like this for ever. */
+	client->deadline_us = client->in_message && !(over && passed > 0U)
+				      ? message_deadline(client)
+				      : client->reply_deadline_us;
 	if (now_us < client->deadline_us) {
 		return OMNIMODBUS_PENDING;
 	}
@@ -765,8 +758,9 @@ static enum omnimodbus_result fail_on_line(struct omnimodbus_client *client,
 	return fail(client, result);
 }
 
-/* A frame has ended. */
-static enum omnimodbus_result take_from_line(struct omnimodbus_client *client, uint64_t now_us)
+/* A frame has ended. OMNIMODBUS_ERROR_UNIT_MISMATCH: it is from another unit and is dropped, and the
+ * wait goes on (MSL 2.4.1). */
+static enum omnimodbus_result take_from_line(struct omnimodbus_client *client)
 {
 	const uint8_t *pdu;
 	size_t pdu_length;
@@ -775,15 +769,11 @@ static enum omnimodbus_result take_from_line(struct omnimodbus_client *client, u
 					   client->frame[0], &pdu, &pdu_length);
 
 	if (result == OMNIMODBUS_ERROR_UNIT_MISMATCH) {
-		/* The wait goes on (MSL 2.4.1), and the right reply may be there already. */
 		trace(client, false, result, client->decoder.buffer, client->decoder.length);
 		end_message(client);
 		client->other_unit = true;
 		client->unsettled = true;
-		client->deadline_us = AT_ONCE;
-		return now_us < client->reply_deadline_us || may_look_once_more(client, now_us)
-			       ? OMNIMODBUS_PENDING
-			       : fail(client, result);
+		return result;
 	}
 	if (result == OMNIMODBUS_OK) {
 		result = take_reply(client, pdu, pdu_length);
@@ -821,66 +811,70 @@ static enum omnimodbus_result step_after_broadcast(struct omnimodbus_client *cli
 	return finish(client, OMNIMODBUS_OK);
 }
 
+/* Reads past the frames of other units first, as step_receiving() does with late replies. */
 static enum omnimodbus_result step_receiving_line(struct omnimodbus_client *client, uint64_t now_us)
 {
-	size_t missing;
-	enum omnimodbus_result result;
+	const bool over = now_us >= client->reply_deadline_us;
+	unsigned int passed = 0U;
 
 	if (!client->echo_open && is_broadcast(client)) {
 		return step_after_broadcast(client, now_us);
 	}
-	result = client->echo_open && client->echo_wrong ? OMNIMODBUS_ERROR_LINE
-							 : receive_on_line(client, &missing);
-	if (result == OMNIMODBUS_ERROR_LINE) {
-		return fail_on_line(client, result);
-	}
-	if (result != OMNIMODBUS_OK) {
-		return fail_and_close(client, result);
-	}
-	if (missing > 0U && client->in_message) {
-		client->deadline_us = client->last_byte_us + client->transport->piece_gap_us;
-		if (now_us < client->deadline_us && client->overtime_end_us != 0U) {
-			/* After a frame of another unit, the next one gets no time of its own. */
-			if (now_us >= client->overtime_end_us) {
-				return fail_on_line(client, OMNIMODBUS_ERROR_UNIT_MISMATCH);
-			}
-			if (client->overtime_end_us < client->deadline_us) {
-				client->deadline_us = client->overtime_end_us;
-			}
+	while (passed < PASSED_MAX) {
+		size_t missing = 0U;
+		enum omnimodbus_result result = client->echo_open && client->echo_wrong
+							? OMNIMODBUS_ERROR_LINE
+							: receive_on_line(client, &missing);
+
+		if (result == OMNIMODBUS_ERROR_LINE) {
+			return fail_on_line(client, result);
 		}
-		if (now_us < client->deadline_us) {
-			return OMNIMODBUS_PENDING;
+		if (result != OMNIMODBUS_OK) {
+			return fail_and_close(client, result);
+		}
+		if (missing > 0U && (!client->in_message ||
+				     now_us < client->last_byte_us + client->transport->piece_gap_us)) {
+			break;
 		}
 		if (client->echo_open) {
-			return fail_on_line(client, OMNIMODBUS_ERROR_LINE);
-		}
-		/* Only a reply of unknown length ends at a pause. */
-		if (omnimodbus_rtu_reply_missing(client->decoder.buffer, client->decoder.length) !=
-		    OMNIMODBUS_RTU_LENGTH_UNKNOWN) {
-			return fail_on_line(client, OMNIMODBUS_ERROR_MALFORMED);
-		}
-		return take_from_line(client, now_us);
-	}
-	if (missing > 0U) {
-		client->deadline_us = client->reply_deadline_us;
-		if (now_us < client->deadline_us) {
+			if (missing > 0U) {
+				return fail_on_line(client, OMNIMODBUS_ERROR_LINE);
+			}
+			client->echo_open = false;
+			end_message(client);
+			client->deadline_us = AT_ONCE;
 			return OMNIMODBUS_PENDING;
 		}
-		if (is_broadcast(client)) {
-			/* Without its echo. Nobody would reply either, so this is no error. */
-			client->echo_open = false;
-			return step_after_broadcast(client, now_us);
+		/* Only a reply of unknown length ends at a pause. */
+		if (missing > 0U && omnimodbus_rtu_reply_missing(client->decoder.buffer,
+								 client->decoder.length) !=
+					    OMNIMODBUS_RTU_LENGTH_UNKNOWN) {
+			return fail_on_line(client, OMNIMODBUS_ERROR_MALFORMED);
 		}
-		return fail(client, client->other_unit ? OMNIMODBUS_ERROR_UNIT_MISMATCH
-						       : OMNIMODBUS_ERROR_TIMEOUT);
+		result = take_from_line(client);
+		if (result != OMNIMODBUS_ERROR_UNIT_MISMATCH) {
+			return result;
+		}
+		passed++;
 	}
-	if (client->echo_open) {
-		client->echo_open = false;
-		end_message(client);
-		client->deadline_us = AT_ONCE;
+	if (client->in_message) {
+		if (over && passed > 0U) {
+			return fail_on_line(client, OMNIMODBUS_ERROR_UNIT_MISMATCH);
+		}
+		client->deadline_us = client->last_byte_us + client->transport->piece_gap_us;
 		return OMNIMODBUS_PENDING;
 	}
-	return take_from_line(client, now_us);
+	client->deadline_us = client->reply_deadline_us;
+	if (!over) {
+		return OMNIMODBUS_PENDING;
+	}
+	if (is_broadcast(client)) {
+		/* Without its echo. Nobody would reply either, so this is no error. */
+		client->echo_open = false;
+		return step_after_broadcast(client, now_us);
+	}
+	return fail(client, client->other_unit ? OMNIMODBUS_ERROR_UNIT_MISMATCH
+					       : OMNIMODBUS_ERROR_TIMEOUT);
 }
 
 /* What a phase waits for. A serial port can almost always take bytes, so only SENDING wants that. */

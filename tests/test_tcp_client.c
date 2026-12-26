@@ -680,31 +680,72 @@ static void a_retry_needs_a_connection_and_a_request_connects_once(void)
 
 /* Late steps (TCP-4) */
 
-/* The program steps late, and the late reply to an earlier request waits before the right one. */
-static void a_late_step_reads_past_a_late_reply(void)
-{
-	static const uint8_t late[] = {0x77, 0x77, 0, 0, 0, 5, 0xFF, 0x03, 0x02, 0x11, 0x11};
-	uint8_t reply[OMNIMODBUS_TCP_FRAME_MAX];
+/* How many messages that are no reply to the request one step reads past. */
+#define PASSED_MAX 16U
 
-	/* The retry must not happen: it could write twice. */
-	begin(&(const struct omnimodbus_client_settings){.retries = 1});
+/* Leaves the request for register 0x22 open, with so many late replies to an earlier one in the
+ * system. */
+static size_t start_behind_late_replies(unsigned int count)
+{
+	uint8_t late[OMNIMODBUS_TCP_FRAME_MAX];
+	size_t length = time_out_request(0x11, late);
+
 	CHECK_INT(start_read(0x22), OMNIMODBUS_OK);
 	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
-	sim_peer_sends(&sim, late, sizeof(late), 10U * MS, 0U);
-	sim_peer_sends(&sim, late, sizeof(late), 10U * MS, 0U);
-	sim_peer_sends(&sim, reply, reply_to(reply, sim.sent), 20U * MS, 0U);
-	sim.now_us += 9000U * MS;
-	for (unsigned int i = 0U; i < 2U; i++) {
-		CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
-		CHECK(omnimodbus_client_deadline(&client) <= sim.now_us);
+	for (unsigned int i = 0U; i < count; i++) {
+		sim_peer_sends(&sim, late, length, 10U * MS, 0U);
 	}
+	return length;
+}
+
+/* The program steps late, and late replies to an earlier request wait before the right one. */
+static void a_late_step_reads_past_late_replies(void)
+{
+	uint8_t reply[OMNIMODBUS_TCP_FRAME_MAX];
+
+	begin(NULL);
+	(void)start_behind_late_replies(PASSED_MAX - 1U);
+	sim_peer_sends(&sim, reply, reply_to(reply, &sim.sent[12]), 20U * MS, 0U);
+	sim.now_us += 9000U * MS;
 	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_OK);
 	CHECK_INT(value, 0x22);
-	CHECK_INT(sim.frames, 1);
+	CHECK_INT(sim.frames, 2);
 	omnimodbus_client_close(&client);
 }
 
-/* Late replies that come faster than the steps end the request, too. */
+static void a_step_reads_past_a_limited_number_of_messages(void)
+{
+	uint8_t reply[OMNIMODBUS_TCP_FRAME_MAX];
+	size_t length;
+	size_t taken;
+
+	begin(NULL);
+	length = start_behind_late_replies(PASSED_MAX + 1U);
+	sim_peer_sends(&sim, reply, reply_to(reply, &sim.sent[12]), 20U * MS, 0U);
+	sim.now_us += 20U * MS;
+	taken = sim.taken;
+	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
+	CHECK_INT(sim.taken - taken, PASSED_MAX * length);
+	/* The others end the next wait at once. */
+	taken = sim.now_us;
+	sim_wait(&sim, omnimodbus_client_deadline(&client));
+	CHECK_INT(sim.now_us, taken);
+	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_OK);
+	CHECK_INT(value, 0x22);
+	omnimodbus_client_close(&client);
+
+	/* When the time is over, there is no next step. */
+	begin(NULL);
+	length = start_behind_late_replies(PASSED_MAX + 1U);
+	sim.now_us += 1000U * MS;
+	taken = sim.taken;
+	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_ERROR_TIMEOUT);
+	CHECK_INT(sim.taken - taken, PASSED_MAX * length);
+	CHECK_INT(sim.closes, 0);
+	omnimodbus_client_close(&client);
+}
+
+/* Late replies that come faster than the steps do not hold the request. */
 static void late_replies_without_a_pause_end_the_request(void)
 {
 	uint8_t late[OMNIMODBUS_TCP_FRAME_MAX];
@@ -717,46 +758,37 @@ static void late_replies_without_a_pause_end_the_request(void)
 	CHECK_INT(start_read(0x22), OMNIMODBUS_OK);
 	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
 	start = sim.now_us;
-	for (unsigned int i = 0U; i < 700U && result == OMNIMODBUS_PENDING; i++) {
+	while (result == OMNIMODBUS_PENDING && sim.now_us < start + 7000U * MS) {
+		sim.now_us += 10U * MS;
 		sim_peer_sends(&sim, late, length, 0U, 0U);
 		result = omnimodbus_client_step(&client);
-		sim.now_us += 10U * MS;
 	}
 	CHECK_INT(result, OMNIMODBUS_ERROR_TIMEOUT);
-	/* The first byte in 1 s, then no more than the time of one whole reply. */
-	CHECK(sim.now_us - start <= 6100U * MS);
+	CHECK_INT(sim.now_us - start, 1000U * MS);
 	omnimodbus_client_close(&client);
 }
 
-/* A message that begins at the end of that time gets no more of it, and the next request has all of
- * its own time again. */
-static void the_time_for_late_replies_is_that_of_one_reply(void)
+/* Otherwise such messages, each with a part of the next one behind it, would never end. But without a
+ * late reply before it, a part gets the time of a whole reply, also in a late step. */
+static void a_part_behind_a_late_reply_gets_no_time_of_its_own(void)
 {
 	uint8_t late[OMNIMODBUS_TCP_FRAME_MAX];
-	uint64_t end;
 	size_t length;
 
 	begin(&reconnecting);
 	length = time_out_request(0x11, late);
 	CHECK_INT(start_read(0x22), OMNIMODBUS_OK);
 	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
-	sim.now_us += 2000U * MS;
-	end = sim.now_us + 5000U * MS;
-	for (unsigned int i = 0U; i < 490U; i++) {
-		sim_peer_sends(&sim, late, length, 0U, 0U);
-		CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
-		sim.now_us += 10U * MS;
-	}
+	sim_peer_sends(&sim, late, length, 0U, 0U);
 	sim_peer_sends(&sim, late, 4U, 0U, 0U);
-	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
-	CHECK_INT(omnimodbus_client_deadline(&client), end);
-	sim.now_us = end;
+	sim.now_us += 1000U * MS;
 	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_ERROR_TIMEOUT);
 	CHECK_INT(sim.closes, 1);
 
 	CHECK_INT(start_read(0x33), OMNIMODBUS_OK);
 	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
 	sim_peer_sends(&sim, late, 4U, 0U, 0U);
+	sim.now_us += 1000U * MS;
 	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
 	CHECK_INT(omnimodbus_client_deadline(&client), sim.now_us + 5000U * MS);
 	omnimodbus_client_close(&client);
@@ -899,9 +931,10 @@ int main(void)
 	RUN(a_retry_needs_a_connection_and_a_request_connects_once);
 	RUN(the_trace_gets_each_frame_once);
 	RUN(the_trace_says_why_bytes_were_dropped);
-	RUN(a_late_step_reads_past_a_late_reply);
+	RUN(a_late_step_reads_past_late_replies);
+	RUN(a_step_reads_past_a_limited_number_of_messages);
 	RUN(late_replies_without_a_pause_end_the_request);
-	RUN(the_time_for_late_replies_is_that_of_one_reply);
+	RUN(a_part_behind_a_late_reply_gets_no_time_of_its_own);
 	RUN(the_client_fits_into_one_kibibyte);
 	return check_result();
 }

@@ -62,7 +62,7 @@ Offer both forms from one core (*project-specific*):
 A blocking call is: start, then step and wait in turn until the result is there. **Recommendation for users:** the blocking form, with one thread for each serial line and one for each TCP server.
 
 - `step` never waits, with two exceptions on Zephyr: TCP (section 5, "Zephyr's own network") and a serial line with some UART drivers (section 6, "Drivers that call the handler in a loop"). It takes what has arrived, sends what fits, checks the time limits and returns.
-- A step does a limited amount of work, so that no peer can hold it: at most one new client, and one request for each connection; for a client, one received message. The next step starts with the next connection. What is left makes the next wait return at once.
+- A step does a limited amount of work, so that no peer can hold it: at most one new client, and one request for each connection; for a client, the reply and at most 16 other messages before it. The next step starts with the next connection. What is left makes the next wait return at once.
 - The time is a 64-bit count of microseconds from a clock that never goes back. It does not wrap, so no comparison needs care.
 - Apart from these, only the lookup of a host name waits. It happens once, in `omnimodbus_tcp_client()`. A reconnect uses the addresses that it found; otherwise a step could wait.
 
@@ -356,7 +356,7 @@ The library does not report errors through `errno`, because an exception from a 
 | Event | What the client does | Label |
 |---|---|---|
 | Time-out while it waits for the reply | The connection stays open. The transaction identifier tells a late reply apart (TCP-4). A part of a reply stays in the decoder, so that the rest completes it later | *standard* (TCP guide 4.4.1.3) |
-| Late replies are still waiting when the time for the reply is over | Reads on, one message for each step, for at most the time of one whole reply. A program that steps late thus still finds the right reply behind them, and does not repeat a write for nothing | *project-specific* |
+| Late replies to earlier requests wait before the right one | One step reads past up to 16 of them and only then looks at the time. A program that steps late thus still finds the right reply behind them, and does not repeat a write for nothing. When the time is over, the request ends in this step, also if a part of a further message is there. Rejected: read on for some time, which needs a second time limit and more states | *project-specific* |
 | Time-out while it sends | Closes the connection. The server has a part of the request, and the next one would continue it | *project-specific* |
 | A reply that began does not end in its time | Closes the connection | *project-specific* |
 | Broken header | Closes the connection, because the start of the next message is unknown | *project-specific* |
@@ -444,7 +444,7 @@ How the master keeps these rules (*project-specific*):
 - It reports a damaged reply at once. The next request, or the repeated one, then waits for the rest of the time. After damaged or dropped bytes, also after a frame of another unit, it waits for a pause of `piece_gap`, because the rest of a frame can still be on its way. Closing the client forgets both waits.
 - If the line is not silent within the time for a reply, at least twice `piece_gap`, the request ends with `OMNIMODBUS_ERROR_TIMEOUT`. Nothing is sent after this limit, and the port stays open.
 - Bytes that come before the request has left are no reply and are dropped, unless `local_echo` is set. The price: a line without real timing, such as a pseudo terminal, must not answer faster than the baud rate allows. The rejected alternative keeps these bytes; then an echo that nobody expects passes for the reply to codes 5 and 6.
-- When the time for the reply is over and frames of other units still come, the client reads on for at most the time of one whole reply. A frame that has not ended by then is dropped.
+- Frames of other units are read past in the same way as late replies on TCP (section 5): up to 16 in one step, and then the time counts.
 - If the request itself does not leave in time, the port is closed: a part of it is still in the driver, and the next request would continue it.
 - After a broadcast, received bytes are dropped until the wait is over.
 

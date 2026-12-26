@@ -801,6 +801,27 @@ static void a_stream_of_other_frames_does_not_hold_the_request(void)
 	omnimodbus_client_close(&client);
 }
 
+/* The program steps late, and frames of another unit wait before the right reply. */
+static void a_late_step_reads_past_frames_of_another_unit(void)
+{
+	begin(NULL);
+	sim.on_request = NULL;
+	CHECK_INT(start_read(55), OMNIMODBUS_OK);
+	while (sim.frames == 0U || !sim_sent(&sim, 0U)) {
+		CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
+		sim_wait(&sim, omnimodbus_client_deadline(&client));
+	}
+	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
+	for (unsigned int i = 0U; i < 3U; i++) {
+		slave_sends(UNIT + 1U, (const uint8_t[]){0x03, 0x02, 0x01, 0x02}, 4U);
+	}
+	slave_sends(UNIT, (const uint8_t[]){0x03, 0x02, 0x10, 0x37}, 4U);
+	sim.now_us += 60000U * MS;
+	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_OK);
+	CHECK_INT(value, 0x1037);
+	omnimodbus_client_close(&client);
+}
+
 /* The reply of the other unit ends when the time for the reply is over. The reply of this unit begins
  * at the same moment and comes byte by byte, so that the line never pauses. */
 static void send_slowly_after_another_unit(struct sim *peer, const uint8_t *frame, size_t length)
@@ -814,10 +835,10 @@ static void send_slowly_after_another_unit(struct sim *peer, const uint8_t *fram
 
 static void a_slow_frame_after_the_time_of_the_reply_does_not_hold_the_request(void)
 {
-	begin(&(const struct omnimodbus_client_settings){.reply_ms = 100, .whole_reply_ms = 60});
+	begin(&(const struct omnimodbus_client_settings){.reply_ms = 100});
 	sim.on_request = send_slowly_after_another_unit;
 	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_UNIT_MISMATCH);
-	CHECK_INT(sim.now_us - sim.frame_us, (REQUEST + 6U) * CHARACTER + (95U + 60U) * MS);
+	CHECK_INT(sim.now_us - sim.frame_us, (REQUEST + 6U) * CHARACTER + 95U * MS);
 	CHECK_INT(value, 0x7777);
 	omnimodbus_client_close(&client);
 }
@@ -1231,6 +1252,7 @@ int main(void)
 	RUN(a_request_without_a_reply_is_repeated_as_often_as_set);
 	RUN(the_reply_of_another_unit_does_not_end_the_wait);
 	RUN(a_stream_of_other_frames_does_not_hold_the_request);
+	RUN(a_late_step_reads_past_frames_of_another_unit);
 	RUN(a_slow_frame_after_the_time_of_the_reply_does_not_hold_the_request);
 	RUN(the_line_pauses_after_a_frame_of_another_unit);
 	RUN(a_broadcast_waits_and_expects_no_reply);
