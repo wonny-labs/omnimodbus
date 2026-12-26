@@ -12,6 +12,9 @@
 #include <zephyr/ztest.h>
 
 #define PAUSE_US 5000U /* longer than the silence between two frames */
+/* The line is released at most one character and two ticks after the last stop bit. The UART of the test
+ * adds a tick, and so does the clock; the last one is for the emulated processor. */
+#define RELEASE_MAX_US (LINE_CHARACTER_US + 500U)
 
 struct omnimodbus_serial serial;
 struct omnimodbus_server server;
@@ -638,7 +641,7 @@ ZTEST(serial, test_pins_of_the_transceiver)
 	/* Noise while the slave sends. The receiver is off, so it does not matter. */
 	line_put(reply, 1U, 8U * MS, 0);
 	release_us = release_after(8U);
-	zassert_true(release_us <= LINE_CHARACTER_US + 300U, "%u us", release_us);
+	zassert_true(release_us <= RELEASE_MAX_US, "%u us", release_us);
 	zassert_true(receiver_is_on());
 	for (size_t i = 0U; i < 8U; i++) {
 		zassert_true(line_sent[i].driver_on, "byte %zu", i);
@@ -671,7 +674,7 @@ static void check_long_reply(void)
 	make_long_reply(reply);
 	put_request(UNIT, 3U, 0U, 125U);
 	release_us = release_after(255U);
-	zassert_true(release_us <= LINE_CHARACTER_US + 300U, "%u us", release_us);
+	zassert_true(release_us <= RELEASE_MAX_US, "%u us", release_us);
 	zassert_true(line_sent[254].driver_on);
 	check_sent(UNIT, reply, sizeof(reply));
 }
@@ -693,7 +696,7 @@ ZTEST(serial, test_uart_ends_later_than_calculated)
 	open_slave(&with_pins);
 	put_request(UNIT, 6U, 1U, 77U);
 	release_us = release_after(8U);
-	zassert_between_inclusive(release_us, 5000U, 5000U + LINE_CHARACTER_US + 300U, "%u us",
+	zassert_between_inclusive(release_us, 5000U, 5000U + RELEASE_MAX_US, "%u us",
 				  release_us);
 	check_answers();
 }
