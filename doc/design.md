@@ -566,9 +566,9 @@ After exception 0x0B for a write, the device may still have carried it out. The 
 | Part, on a 32-bit CPU | Size | Source |
 |---|---|---|
 | TCP connection of a server: `struct omnimodbus_server_connection` | 0.6 KiB | *measured*, 32-bit Arm with GCC |
-| Serial line on Linux: received 264, own frame 256, state 100 bytes | 0.6 KiB | *estimated* |
-| Serial line on Zephyr, slave: `struct omnimodbus_server_connection` and `struct omnimodbus_serial` (448 bytes, or 472 with the event descriptor) | 1096 or 1120 bytes | *measured*, Cortex-M3 with GCC |
-| Serial line on Zephyr, master: `struct omnimodbus_client` and `struct omnimodbus_serial` | 1136 or 1160 bytes | *measured*, the same |
+| Serial line on Linux: received 264, own frame 256, state 130 bytes | 0.6 KiB | *estimated* |
+| Serial line on Zephyr, slave: `struct omnimodbus_server_connection` and `struct omnimodbus_serial` (456 bytes, or 480 with the event descriptor) | 1104 or 1128 bytes | *measured*, Cortex-M3 with GCC |
+| Serial line on Zephyr, master: `struct omnimodbus_client` and `struct omnimodbus_serial` | 1144 or 1168 bytes | *measured*, the same |
 | Client on TCP: `struct omnimodbus_client` and `struct omnimodbus_tcp` | 0.8 KiB | *measured*, 32-bit Arm with GCC |
 | Stack of the library's own functions at its deepest: `omnimodbus_server_run()` on TCP with the ready-made tables | 1.0 KiB | *measured*, the same: the largest sum along the call graph of GCC |
 | The same on a serial line of Zephyr, without the kernel and the drivers: slave, master, interrupt handler | 0.9, 0.6 and 0.1 KiB | *measured*, the same |
