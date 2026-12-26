@@ -584,12 +584,32 @@ static enum omnimodbus_result step_replying_line(const struct omnimodbus_server 
 		 * would take now is behind a gap, and no frame any more. */
 		return end_line(server, OMNIMODBUS_ERROR_TIMEOUT);
 	}
+	if (transport->local_echo && connection->sent == 0U) {
+		struct omnimodbus_received received = {0};
+
+		/* What comes before the first byte of the reply is not its echo, but can be equal to
+		 * it: the same request again. This does not change the age of the open request. */
+		result = transport->ops->receive(transport->context, LINE, connection->input.line,
+						 sizeof(connection->input.line), &received);
+		if (result != OMNIMODBUS_OK) {
+			return end_line(server, result);
+		}
+		if (received.count > 0U || received.damaged) {
+			trace_line(server, OMNIMODBUS_ERROR_UNIT_MISMATCH, received.count);
+			/* If no reply follows, the rest of a frame can still come. */
+			connection->out_of_step = true;
+			connection->last_byte_us = received.last_byte_us;
+			connection->deadline_us = AT_ONCE; /* there can be more */
+			return OMNIMODBUS_OK;
+		}
+	}
 	result = transport->ops->send(transport->context, LINE, &connection->reply[connection->sent],
 				      connection->reply_length - connection->sent, &count);
 	if (result != OMNIMODBUS_OK) {
 		return end_line(server, result);
 	}
 	if (count > 0U) {
+		connection->out_of_step = false; /* the echo comes next */
 		connection->sent += count;
 		connection->left_us = later(connection->left_us, time_us) +
 				      (uint64_t)count * transport->character_us;

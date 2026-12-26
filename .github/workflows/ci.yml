@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Runs scripts/test-linux.sh with GCC and with Clang, each without and with sanitizers, and with
-# libmodbus for the interop tests. Zephyr is not tested here.
+# libmodbus and pymodbus for the interop tests; then the tests with threads under ThreadSanitizer.
+# platforms.yml has 32-bit Arm and musl, and fuzz.yml the long fuzzing. Zephyr is not tested here.
 name: CI
 
 on: [push, pull_request]
@@ -28,6 +29,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake libmodbus-dev
 
+      - name: Install pymodbus
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pymodbus"
+          "$RUNNER_TEMP/pymodbus/bin/pip" install --require-hashes --only-binary :all: \
+            -r tests/interop/pymodbus-requirements.txt
+          echo "$RUNNER_TEMP/pymodbus/bin" >> "$GITHUB_PATH"
+
       - name: GCC
         run: sh scripts/test-linux.sh
 
@@ -39,3 +47,11 @@ jobs:
 
       - name: Clang with sanitizers
         run: CC=clang CXX=clang++ sh scripts/test-linux.sh -s build-clang-sanitizers
+
+      - name: Threads with ThreadSanitizer
+        run: |
+          cmake -S . -B build-threads -DCMAKE_BUILD_TYPE=Debug -DOMNIMODBUS_SANITIZERS=thread
+          cmake --build build-threads --parallel \
+            --target omnimodbus_test_threads omnimodbus_test_server_lock
+          ctest --test-dir build-threads --output-on-failure --no-tests=error \
+            -R '^omnimodbus\.(threads|server_lock)$'

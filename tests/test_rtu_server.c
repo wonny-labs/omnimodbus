@@ -507,6 +507,62 @@ static void the_echo_of_a_reply_is_no_request(void)
 	omnimodbus_server_close(&server);
 }
 
+/* The slave is slow, so the master sends the same request again before the reply has begun. What came
+ * before the first byte of the reply is not its echo, although it is equal to it. */
+static void a_repeated_request_is_not_taken_for_the_echo(void)
+{
+	begin_with_echo();
+	sim.send_free_us = sim.now_us + 50U * MS;
+	ask(UNIT, 0x06, 3, 0x0BB0);
+	run_for(20U * MS);
+	CHECK_INT(data.writes, 1);
+	CHECK_INT(sim.sent_count, 0);
+	ask(UNIT, 0x06, 3, 0x0BB0);
+	run_for(30U * MS + REQUEST * CHARACTER + SILENCE);
+	CHECK_INT(sim.frames, 1);
+	CHECK_INT(data.writes, 1);
+	/* The echo was taken, so the next request needs only the silence before it. */
+	ask(UNIT, 0x06, 4, 0x0CC0);
+	run_for(AGE);
+	CHECK_INT(sim.frames, 2);
+	CHECK_INT(data.writes, 2);
+	a_good_request_follows();
+	omnimodbus_server_close(&server);
+}
+
+/* The first part of a frame for another unit is dropped before the reply, and then the reply is too
+ * late. The rest of that frame holds a valid write for this unit, which nobody has sent. */
+static void the_rest_of_a_dropped_frame_is_no_request(void)
+{
+	/* Code 16 with 4 registers; the data are the write. */
+	uint8_t other[17] = {0x05, 0x10, 0x00, 0x00, 0x00, 0x04, 0x08};
+	uint8_t *const write = &other[7];
+	uint64_t start_us;
+
+	memcpy(&write[1], (const uint8_t[]){0x06, 0x00, 0x04, 0x0C, 0xC0}, 5U);
+	CHECK_INT(omnimodbus_rtu_frame_finish(write, REQUEST, UNIT, 247U, 5U), REQUEST);
+	CHECK_INT(omnimodbus_rtu_frame_finish(other, sizeof(other), 5U, 247U, 14U), sizeof(other));
+
+	begin_with_echo();
+	start_us = sim.now_us;
+	sim.send_free_us = start_us + 2U * AGE;
+	ask(UNIT, 0x06, 3, 0x0BB0);
+	run_until(start_us + AGE - 2U * MS);
+	CHECK_INT(data.writes, 1);
+	sim_peer_sends(&sim, other, 7U, 0U, 0U);
+	run_until(start_us + AGE + 5U * MS);
+	CHECK_INT(sim.taken, REQUEST + 7U);
+	sim_peer_sends(&sim, write, REQUEST, 0U, 0U);
+	run_for(SILENCE + MS);
+	sim_peer_sends(&sim, &other[15], 2U, 0U, 0U);
+	run_for(100U * MS);
+	CHECK_INT(sim.sent_count, 0);
+	CHECK_INT(data.writes, 1);
+	CHECK_INT(data.registers[0][4], 0x2004);
+	a_good_request_follows();
+	omnimodbus_server_close(&server);
+}
+
 /* As the port on Zephyr does. */
 static void a_port_that_holds_less_than_the_echo(void)
 {
@@ -1121,6 +1177,8 @@ int main(void)
 	RUN(a_line_that_never_pauses_holds_no_step);
 	RUN(a_broadcast_is_carried_out_without_a_reply);
 	RUN(the_echo_of_a_reply_is_no_request);
+	RUN(a_repeated_request_is_not_taken_for_the_echo);
+	RUN(the_rest_of_a_dropped_frame_is_no_request);
 	RUN(a_port_that_holds_less_than_the_echo);
 	RUN(a_wrong_echo_is_dropped_until_a_pause);
 	RUN(a_slave_does_not_wait_for_ever_for_an_echo);

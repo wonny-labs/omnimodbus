@@ -19,7 +19,7 @@ OmniModbus is a C99 library for Modbus on Linux and Zephyr. It is for developers
 - **Two ways to call it:** blocking calls, one for each request; or steps for your own event loop, which do not wait, with [three exceptions](doc/event-loop.md#when-a-call-can-wait).
 - **Your program supplies all memory.** The library does not use the heap and starts no thread. On Linux, only the host name lookup of the C library may use the heap.
 - **Not there yet:** a gateway between TCP and a serial line, ASCII mode, and TLS (Modbus Security).
-- **Tested so far** with TCP on Linux inside one computer, on simulated serial lines, and with TCP and serial lines on Zephyr 4.5.0, in its simulator and on an emulated Arm Cortex-M3. It is not yet tested with real serial ports, RS-485 or a real Zephyr board.
+- **Tested so far** with TCP on Linux inside one computer (x86-64, and 32-bit Arm in an emulator, each with glibc and musl), on simulated serial lines, and with TCP and serial lines on Zephyr 4.5.0, in its simulator and on an emulated Arm Cortex-M3. It is not yet tested with real serial ports, RS-485 or a real Zephyr board.
 
 ## Quick start on Linux
 

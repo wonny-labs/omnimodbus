@@ -138,7 +138,8 @@ struct omnimodbus_trace_event {
 	 *
 	 * For the slave of a serial line: OMNIMODBUS_ERROR_UNIT_MISMATCH on frames that it does not
 	 * answer, because they are for or from another unit, or because more bytes followed at
-	 * once. OMNIMODBUS_ERROR_TIMEOUT on a request that is too old. OMNIMODBUS_ERROR_CHECKSUM
+	 * once; with local_echo also on bytes that came before the reply to the last request
+	 * began. OMNIMODBUS_ERROR_TIMEOUT on a request that is too old. OMNIMODBUS_ERROR_CHECKSUM
 	 * also on bytes that do not begin at the start of a frame.
 	 *
 	 * OMNIMODBUS_OK on a received request means that the slave carries it out, not that it

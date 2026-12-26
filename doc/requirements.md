@@ -200,5 +200,5 @@ Read on 2026-12-25, unless marked.
 - libmodbus, for the interop tests: [reference](https://libmodbus.org/reference/)
 - Zephyr: [Modbus](https://docs.zephyrproject.org/latest/services/connectivity/modbus/index.html) and its [serial source](https://github.com/zephyrproject-rtos/zephyr/blob/main/subsys/modbus/modbus_serial.c), [UART](https://docs.zephyrproject.org/latest/hardware/peripherals/uart.html), [sockets](https://docs.zephyrproject.org/latest/services/connectivity/networking/api/sockets.html), [releases](https://docs.zephyrproject.org/latest/releases/index.html)
 - Linux: [RS-485](https://docs.kernel.org/driver-api/serial/serial-rs485.html). USB adapter delay: [FTDI](https://www.ftdichip.com/Support/Knowledgebase/settingacustomdefaultlaten.htm), read only as a search result
-- Other libraries: [nanoMODBUS](https://github.com/debevv/nanoMODBUS), [pymodbus](https://github.com/pymodbus-dev/pymodbus). Which function codes pymodbus offers is not verified
+- Other libraries: [nanoMODBUS](https://github.com/debevv/nanoMODBUS), [pymodbus](https://github.com/pymodbus-dev/pymodbus). Version 3.16.3 has client calls for all function codes of section 4 except 43/13 (its source, read on 2026-12-26)
 - [Semantic Versioning 2.0.0](https://semver.org), read on 2026-12-26

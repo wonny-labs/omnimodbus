@@ -190,18 +190,23 @@ static enum omnimodbus_result sim_server_send(void *context, size_t channel, con
 {
 	struct sim_server *sim = context;
 	struct sim_peer *peer = sim_server_peer(sim, channel);
+	const size_t space = SIM_PEER_BYTES - peer->received_count;
 
-	if (length == 0U || length > SIM_PEER_BYTES - peer->received_count) {
+	if (length == 0U) {
 		sim_server_fail("wrong call of send()");
 	}
 	*count = 0U;
 	if (peer->send_error != OMNIMODBUS_OK) {
 		return peer->send_error;
 	}
+	if (space == 0U) {
+		peer->send_free_us = OMNIMODBUS_NEVER; /* a client that does not read any more */
+	}
 	if (sim->now_us < peer->send_free_us) {
 		return OMNIMODBUS_OK;
 	}
 	*count = length < peer->send_max ? length : peer->send_max;
+	*count = *count < space ? *count : space;
 	memcpy(&peer->received[peer->received_count], data, *count);
 	peer->received_count += *count;
 	peer->received_us = sim->now_us;

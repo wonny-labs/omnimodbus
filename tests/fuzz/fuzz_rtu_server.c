@@ -13,14 +13,15 @@
 #include <omnimodbus/rtu_frame.h>
 #include <omnimodbus/server.h>
 
-#define MS        1000U
-#define STEPS_MAX 20000U
-#define UNIT      5U
-#define CHARACTER (sim.transport.character_us)
-#define SILENCE   (sim.transport.silence_us)
-#define GAP       (sim.transport.piece_gap_us)
-#define AGE       (100U * (uint64_t)MS)
-#define REPLY     (300U * (uint64_t)MS)
+#define MS         1000U
+#define STEPS_MAX  20000U
+#define UNIT       5U
+#define LINE_BYTES (SIM_BYTES / 3U) /* leaves space for the echoes */
+#define CHARACTER  (sim.transport.character_us)
+#define SILENCE    (sim.transport.silence_us)
+#define GAP        (sim.transport.piece_gap_us)
+#define AGE        (100U * (uint64_t)MS)
+#define REPLY      (300U * (uint64_t)MS)
 
 static struct sim sim;
 static struct fake_server data_of_server;
@@ -112,7 +113,7 @@ static void send_frame(uint8_t kind, uint8_t value, const uint8_t **data, size_t
 	uint8_t *pdu = &frame[1];
 	size_t length = 5U;
 
-	if (sim.count + sizeof(frame) > SIM_BYTES) {
+	if (sim.count + sizeof(frame) > LINE_BYTES) {
 		return;
 	}
 	pdu[0] = functions[value % sizeof(functions)];
@@ -158,7 +159,7 @@ static void next_event(const uint8_t **data, size_t *size)
 		sim.now_us += value * (uint64_t)MS;
 		break;
 	case 1:
-		for (; value > 0U && *size > 0U && sim.count < SIM_BYTES / 2U; value--) {
+		for (; value > 0U && *size > 0U && sim.count < LINE_BYTES; value--) {
 			uint8_t byte = take_byte(data, size);
 
 			sim_peer_sends(&sim, &byte, 1U, 0U, 0U);

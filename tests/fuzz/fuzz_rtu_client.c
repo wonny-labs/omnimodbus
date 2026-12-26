@@ -24,6 +24,7 @@
 #define CHARACTER  1146U
 #define SILENCE    4011U
 #define GAP        20000U
+#define LINE_BYTES (SIM_BYTES / 3U) /* leaves space for the echoes */
 
 static struct sim sim;
 static struct fake_server server;
@@ -62,7 +63,7 @@ static void send_reply(uint8_t unit, uint8_t changed, uint64_t gap_us)
 	uint8_t reply[OMNIMODBUS_RTU_FRAME_MAX];
 	size_t length;
 
-	if (request_length == 0U || sim.count + sizeof(reply) > SIM_BYTES || !sim.connected) {
+	if (request_length == 0U || sim.count + sizeof(reply) > LINE_BYTES || !sim.connected) {
 		return;
 	}
 	server.registers[0][0] = number;
@@ -98,7 +99,7 @@ static void next_event(const uint8_t **data, size_t *size)
 		break;
 	case 1:
 		certain = false;
-		for (; value > 0U && *size > 0U && sim.count < SIM_BYTES; value--) {
+		for (; value > 0U && *size > 0U && sim.count < LINE_BYTES; value--) {
 			uint8_t byte = take_byte(data, size);
 
 			sim_peer_sends(&sim, &byte, 1U, 0U, 0U);
@@ -229,8 +230,13 @@ static void run_request(struct omnimodbus_client *client,
 		result = omnimodbus_client_step(client);
 	}
 	/* The bytes that the slave sent earlier may still come for a while. */
-	if (sim.count > 0U && sim.times[sim.count - 1U] > silent_since) {
-		silent_since = sim.times[sim.count - 1U];
+	for (size_t i = sim.count; i > 0U; i--) {
+		/* The echo of a byte that is stuck in the driver never comes. */
+		if (sim.times[i - 1U] != OMNIMODBUS_NEVER) {
+			silent_since = sim.times[i - 1U] > silent_since ? sim.times[i - 1U]
+									: silent_since;
+			break;
+		}
 	}
 	REQUIRE(sim.now_us <= silent_since + (settings->retries + 1U) * (uint64_t)TRY_MAX_US);
 	REQUIRE(sim.frames - frames <= settings->retries + 1U);

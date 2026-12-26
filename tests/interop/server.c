@@ -43,6 +43,31 @@ static size_t report_server_id(const struct omnimodbus_access *access, uint8_t *
 	return sizeof(id);
 }
 
+/* The codes of other_codes_client.c and pymodbus_peer.py: 8 with sub-function 0, whose reply is the
+ * request (APS 6.8.1), and 43/14 with the basic identification (APS 6.21). */
+static size_t other_function(const struct omnimodbus_access *access, const uint8_t *request,
+			     size_t request_length, uint8_t *reply, size_t reply_size)
+{
+	static const uint8_t echo[] = {0x08, 0x00, 0x00};
+	static const uint8_t identify[] = {0x2B, 0x0E, 0x01, 0x00};
+	static const uint8_t identity[] = {0x2B, 0x0E, 0x01, 0x83, 0x00, 0x00, 0x03, 0x00,
+					   0x04, 'o',  'm',  'n',  'i',  0x01, 0x02, 'i',
+					   'o',  0x02, 0x03, '4',  '.',  '2'};
+
+	(void)access;
+	loopback_require(reply_size >= OMNIMODBUS_PDU_MAX, "space for the reply");
+	if (request_length >= sizeof(echo) && memcmp(request, echo, sizeof(echo)) == 0) {
+		memcpy(reply, request, request_length);
+		return request_length;
+	}
+	if (request_length == sizeof(identify) &&
+	    memcmp(request, identify, sizeof(identify)) == 0) {
+		memcpy(reply, identity, sizeof(identity));
+		return sizeof(identity);
+	}
+	return 0U;
+}
+
 static enum omnimodbus_result serve_line(struct omnimodbus_server *server, const char *device,
 					 const struct omnimodbus_server_settings *settings)
 {
@@ -104,6 +129,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	callbacks.report_server_id = report_server_id;
+	callbacks.other_function = other_function;
 	for (unsigned int i = 0U; i < TABLE_SIZE; i++) {
 		omnimodbus_set_bit(discrete_inputs, i, i % 3U == 0U);
 		input_registers[i] = (uint16_t)(31U * i);
