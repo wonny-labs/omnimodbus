@@ -54,9 +54,9 @@ struct omnimodbus_received {
  * omnimodbus_transport.system_error. */
 struct omnimodbus_transport_ops {
 	uint64_t (*now_us)(void *context);
-	/* Starts to open, or continues: OMNIMODBUS_PENDING while it goes on. After any other error,
-	 * and after close(), the next call starts again. For a TCP server, this starts to listen;
-	 * OMNIMODBUS_ERROR_ARGUMENT if it listens already, and then nothing changes. */
+	/* Starts to open, or continues: OMNIMODBUS_PENDING while it goes on. For a TCP server, this
+	 * starts to listen. OMNIMODBUS_ERROR_ARGUMENT, for every transport: it is open already, and
+	 * nothing changes. After any other error, and after close(), the next call starts again. */
 	enum omnimodbus_result (*open)(void *context);
 
 	/* TCP server only; NULL otherwise. accept() takes one new client from the system and tells
