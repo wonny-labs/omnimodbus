@@ -341,10 +341,7 @@ static void a_client_that_is_not_open_refuses_calls(void)
 
 	CHECK_INT(omb_client_open(&client, NULL, NULL), OMB_ERROR_ARGUMENT);
 	CHECK_INT(omb_client_open(NULL, &sim.transport, NULL), OMB_ERROR_ARGUMENT);
-	sim.transport.framing = OMB_FRAMING_RTU;
-	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_ERROR_NOT_SUPPORTED);
 	/* The transport of a server. */
-	sim.transport.framing = OMB_FRAMING_TCP;
 	sim.transport.ops = &server_ops;
 	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_ERROR_ARGUMENT);
 	sim.transport.ops = NULL;

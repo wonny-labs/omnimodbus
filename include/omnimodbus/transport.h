@@ -78,7 +78,8 @@ struct omb_transport_ops {
 	 * true. The errors are those of receive(). */
 	enum omb_result (*send)(void *context, size_t channel, const uint8_t *data, size_t length,
 				size_t *count);
-	/* TCP: always true. Serial line: the last stop bit has left and the line is released. */
+	/* TCP: always true. Serial line: the last stop bit has left and the line is released. This
+	 * may depend on the time only: a client asks again, and needs no event for it. */
 	bool (*sent)(void *context, size_t channel);
 
 	/* What wait() waits for, until the next call: OMB_WANT_RECEIVE, OMB_WANT_SEND, both or 0.
@@ -98,9 +99,12 @@ struct omb_transport {
 	enum omb_framing framing;
 	size_t channel_count;  /* TCP server: how many clients can be connected at the same time */
 	bool knows_arrival;    /* last_byte_us is exact, not the time of the call */
+	uint32_t character_us; /* RTU: one character, rounded up. Says when to ask sent() first */
 	uint32_t silence_us;   /* RTU: 3.5 characters (MSL 2.5.1.1) */
-	uint32_t piece_gap_us; /* RTU: the longest delay that the system adds inside a frame */
-	int system_error;      /* errno value behind the last OMB_ERROR_SYSTEM */
+	/* RTU: the longest delay that the system adds inside a frame, and at least silence_us. */
+	uint32_t piece_gap_us;
+	bool local_echo;  /* RTU: the line returns the sent bytes */
+	int system_error; /* errno value behind the last OMB_ERROR_SYSTEM */
 };
 
 /* One sent or received frame, for a trace. */
@@ -108,8 +112,9 @@ struct omb_trace_event {
 	uint64_t time_us;
 	size_t channel;
 	bool sent; /* else received */
-	/* OMB_OK, or why received bytes were dropped. OMB_ERROR_TIMEOUT on a whole TCP frame: it
-	 * belongs to no open request, such as a late reply. */
+	/* OMB_OK, or why received bytes were dropped. OMB_ERROR_TIMEOUT on a whole TCP frame, or on
+	 * bytes that a serial line held before a request: they belong to no open request, such as a
+	 * late reply. */
 	enum omb_result result;
 	const uint8_t *data; /* the whole frame, or the part that came; valid only during the call */
 	size_t length;

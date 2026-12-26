@@ -2,14 +2,17 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * A Modbus client on a transport, such as that of tcp.h. There are two forms of the same calls:
+ * A Modbus client on a transport: a TCP client with tcp.h, or the master of a serial line with
+ * serial_linux.h. There are two forms of the same calls:
  *   - blocking: one call for each request, which returns its result;
  *   - steps: omb_client_start(), then omb_client_step() until the result is there. A step never
  *     waits, so one thread can run many clients in its own event loop.
  *
  * One client has one open request at a time, and belongs to one thread at a time. It allocates
- * nothing. This version works on TCP; a serial line follows. The calls may change with each 0.x
- * release.
+ * nothing. The calls may change with each 0.x release.
+ *
+ * On a serial line, the client is the only master. It keeps the line silent for 3.5 characters
+ * before each request, and drops what came before it.
  */
 #ifndef OMNIMODBUS_CLIENT_H_
 #define OMNIMODBUS_CLIENT_H_
@@ -29,21 +32,29 @@ extern "C" {
 /* Initialise it with zeros and by member name: 0 always means the default. Times are in
  * milliseconds. */
 struct omb_client_settings {
-	/* For one attempt to connect: 5000. It starts when a request needs the connection. */
+	/* TCP: for one attempt to connect: 5000. It starts when a request needs the connection. */
 	uint32_t connect_ms;
 	/* From the end of the request to the first byte of its reply: 1000. The server also has this
-	 * time to take the request. */
+	 * time to take the request. On a serial line, choose it longer than the slowest device needs:
+	 * a reply that comes later can pass for the reply to the next request, because RTU has no
+	 * transaction identifier. */
 	uint32_t reply_ms;
-	/* From one byte of a reply to the next: no limit. */
+	/* TCP: from one byte of a reply to the next: no limit. On a serial line, the transport has
+	 * this limit. */
 	uint32_t reply_gap_ms;
-	/* From the first to the last byte of a reply: 5000. If late replies to earlier requests still
-	 * arrive when reply_ms is over, the client reads on behind them for at most this time. */
+	/* TCP: from the first to the last byte of a reply: 5000. If late replies to earlier requests
+	 * still arrive when reply_ms is over, the client reads on behind them for at most this time;
+	 * on a serial line, behind the frames of other units. */
 	uint32_t whole_reply_ms;
+	/* Serial line: after a broadcast, before the call returns: 100. No slave replies to a
+	 * broadcast; they need this time to carry it out (MSL 2.4.1: 100 to 200 ms). */
+	uint32_t broadcast_ms;
 	/* How often to send a request again that got no valid reply: 0. An exception is a valid
 	 * reply. The server may have carried out a request although its reply was lost, so a repeated
 	 * write can be carried out twice. The result is that of the last try. */
 	uint32_t retries;
-	/* Connect again when a request finds the connection closed. A request tries this once. */
+	/* Connect again, or open the port again, when a request finds the connection closed. A request
+	 * tries this once. */
 	bool reconnect;
 	/* Gets each frame that is sent, received or dropped, in the thread that calls the client. It
 	 * must not call the same client. */
@@ -59,8 +70,9 @@ struct omb_client {
 	int phase;
 	enum omb_result failure; /* why there is no connection, until a request has reported it */
 
-	uint8_t frame[OMB_TCP_FRAME_MAX]; /* the open request */
+	uint8_t frame[OMB_TCP_FRAME_MAX]; /* the open request, for TCP or for a serial line */
 	size_t frame_length;
+	size_t pdu_length;
 	size_t sent;
 	uint16_t transaction; /* of the open request */
 	uint16_t next_transaction;
@@ -73,21 +85,28 @@ struct omb_client {
 	uint8_t *reply;
 	size_t *reply_length;
 
-	struct omb_tcp_decoder decoder;
+	struct omb_tcp_decoder decoder; /* a serial line uses only its buffer and length */
 	bool in_message; /* the decoder holds the first part of a frame */
 	uint64_t message_start_us;
-	uint64_t last_byte_us;
+	uint64_t last_byte_us; /* serial line: also an own one, or when the port opened */
 	uint64_t reply_deadline_us;
 	uint64_t overtime_end_us; /* 0: the reply is not late */
 	uint64_t deadline_us; /* 0: step at once */
+
+	/* Serial line only, but for the first. */
+	uint64_t limit_us; /* when a phase fails that is stepped more often */
+	uint64_t quiet_until_us; /* nothing is sent before, after a damaged reply */
+	bool unsettled; /* more of the last bytes may still come */
+	bool echo_open; /* the echo of the request has not ended */
+	bool other_unit; /* another unit has replied to the open request */
 };
 
-/* Starts to connect and never waits; settings may be NULL for the defaults. The first request waits
- * for the connection and reports a failure. The client must be zero-initialised or closed. The
- * transport must stay in place until omb_client_close(), and serves one client.
+/* Starts to connect, or opens the port, and never waits; settings may be NULL for the defaults. The
+ * first request waits for the connection and reports a failure, also that of the port. The client
+ * must be zero-initialised or closed. The transport must stay in place until omb_client_close(), and
+ * serves one client.
  *
- * Returns OMB_OK, OMB_ERROR_ARGUMENT, also for the transport of a server, or OMB_ERROR_NOT_SUPPORTED
- * for a serial line. */
+ * Returns OMB_OK or OMB_ERROR_ARGUMENT, also for the transport of a server. */
 enum omb_result omb_client_open(struct omb_client *client, struct omb_transport *transport,
 				const struct omb_client_settings *settings);
 
@@ -96,22 +115,35 @@ enum omb_result omb_client_open(struct omb_client *client, struct omb_transport 
 void omb_client_close(struct omb_client *client);
 
 /* The blocking calls. Each sends one request to a unit, OMB_UNIT_TCP for a device that is connected
- * directly, and waits for the reply within the time limits of the settings. Results:
+ * directly by TCP, and waits for the reply within the time limits of the settings.
+ *
+ * On a serial line, the units are 1 to 247. Unit 0, OMB_RTU_BROADCAST, sends a write (codes 5, 6, 15
+ * and 16) to all slaves. Then OMB_OK says only that it was sent, because no slave replies.
+ *
+ * Results:
  *
  * OMB_OK: done. A read has filled the whole array; otherwise the array is unchanged.
  * 1 to 0x0B: the exception of the server. A write was not carried out, with two exceptions (APS 7):
  *     after OMB_ACKNOWLEDGE the server is still working on it, and after OMB_GATEWAY_TARGET_FAILED
  *     only the reply of the device may be missing.
- * OMB_ERROR_ARGUMENT, OMB_ERROR_BUSY: nothing was sent. The quantity or address range is not valid,
- *     a pointer is NULL, or the client is not open; or a request started with omb_client_start()
- *     is still open.
+ * OMB_ERROR_ARGUMENT, OMB_ERROR_BUSY: nothing was sent. The quantity, the address range or the unit
+ *     is not valid, a pointer is NULL, or the client is not open; or a request started with
+ *     omb_client_start() is still open.
  * OMB_ERROR_TIMEOUT: a time limit has passed. If only the reply is missing, the connection stays
  *     open and its late reply is dropped. In all other cases the client closes the connection, also
  *     when the caller chose the transaction identifier of the request.
  * OMB_ERROR_CLOSED: the peer closed the connection, or it was closed before this request. Without
  *     omb_client_settings.reconnect, close and open the client to connect again.
- * OMB_ERROR_SYSTEM: a system call failed; see omb_transport.system_error.
- * Any other: the reply was wrong. After a broken TCP header, the client closes the connection.
+ * OMB_ERROR_SYSTEM: a system call failed; see omb_transport.system_error. The client closes the
+ *     connection or port.
+ * OMB_ERROR_UNIT_MISMATCH: serial line: in the time for the reply, only another unit replied.
+ * OMB_ERROR_LINE: serial line: a character with a parity or framing error, or a wrong echo.
+ * Any other: the reply was wrong, or the port could not be opened. After a broken TCP header, the
+ *     client closes the connection.
+ *
+ * After a damaged or wrong reply on a serial line, the result comes at once. But the next request,
+ * also a repeated one, goes out only when reply_ms of the failed one is over: until then the right
+ * reply can still come, and it would pass for the next one.
  *
  * After every other error than OMB_ERROR_ARGUMENT and OMB_ERROR_BUSY, the server may have carried
  * out the request.
@@ -156,7 +188,8 @@ enum omb_result omb_write_read_registers(struct omb_client *client, uint8_t unit
 
 /* Any function code from 1 to 0x7F: a whole request PDU of 1 to OMB_PDU_MAX bytes, and the whole
  * reply PDU. reply_size is at least OMB_PDU_MAX. Only the function code of the reply is checked, and
- * an exception gives its code as the result; the caller checks the rest. */
+ * an exception gives its code as the result; the caller checks the rest. After a broadcast,
+ * *reply_length is 0. On a serial line, the reply to a code that is not public ends at a pause. */
 enum omb_result omb_raw_request(struct omb_client *client, uint8_t unit, const uint8_t *request,
 				size_t request_length, uint8_t *reply, size_t reply_size,
 				size_t *reply_length);
@@ -197,8 +230,8 @@ enum omb_result omb_client_start(struct omb_client *client, const struct omb_req
 /* Goes on with the open request, without waiting: OMB_PENDING, or its result, as for the blocking
  * calls. Without an open request, OMB_ERROR_ARGUMENT.
  *
- * Step again when the transport has something to receive or send, for which tcp.h fills the entries
- * of poll(), and at the latest at the deadline. This loop is the blocking call:
+ * Step again when the transport has something to receive or send, for which tcp.h and serial_linux.h
+ * fill the entries of poll(), and at the latest at the deadline. This loop is the blocking call:
  *
  *   while ((result = omb_client_step(&client)) == OMB_PENDING) {
  *           transport->ops->wait(transport->context, omb_client_deadline(&client));

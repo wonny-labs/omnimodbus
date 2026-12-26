@@ -2,9 +2,9 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * A transport without a network and without real time, for one TCP connection of a client. It uses
- * the public headers only, as the transport of a user would. A test sets what happens and when; the
- * clock moves only in wait().
+ * A transport without a network and without real time, for one TCP connection or serial line of a
+ * client. It uses the public headers only, as the transport of a user would. A test sets what
+ * happens and when; the clock moves only in wait().
  */
 #ifndef SIM_TRANSPORT_H_
 #define SIM_TRANSPORT_H_
@@ -40,8 +40,10 @@ struct sim {
 	/* What the peer sends, each byte with its time. */
 	uint8_t bytes[SIM_BYTES];
 	uint64_t times[SIM_BYTES];
+	bool damaged[SIM_BYTES]; /* a character with a parity error: it is reported, not given out */
 	size_t count;
 	size_t taken;
+	uint64_t received_us;          /* when the client last got a byte */
 	uint64_t closed_us;            /* the peer closes; OMB_NEVER if it does not */
 	enum omb_result receive_error; /* for the next receive(), if not OMB_OK */
 	size_t receive_max;            /* bytes for each call */
@@ -54,12 +56,32 @@ struct sim {
 	size_t send_max;       /* bytes for each call */
 	uint64_t send_free_us; /* takes nothing before this time */
 	enum omb_result send_error;
+	uint64_t line_free_us; /* serial line: the end of the last stop bit; OMB_NEVER if it is stuck */
+	bool small_buffer;     /* serial line: takes the next bytes only when the others have left */
+	uint64_t sent_late_us; /* serial line: sent() is true only this much later */
+	bool echoes;           /* serial line: the line returns the sent bytes */
+	uint64_t frame_us;     /* when the last whole frame was taken */
 	/* Called for each whole request frame. */
 	void (*on_request)(struct sim *sim, const uint8_t *frame, size_t length);
 
 	unsigned int events;
 	unsigned int waits;
 };
+
+/* The peer sends these bytes, the first after delay_us and each later one after gap_us more. */
+static void sim_peer_sends(struct sim *sim, const uint8_t *data, size_t length, uint64_t delay_us,
+			   uint64_t gap_us)
+{
+	if (length > SIM_BYTES - sim->count) {
+		printf("  sim: too many bytes\n");
+		exit(2);
+	}
+	for (size_t i = 0U; i < length; i++) {
+		sim->bytes[sim->count] = data[i];
+		sim->times[sim->count] = sim->now_us + delay_us + i * gap_us;
+		sim->count++;
+	}
+}
 
 static uint64_t sim_now(void *context)
 {
@@ -99,14 +121,25 @@ static enum omb_result sim_receive(void *context, size_t channel, uint8_t *data,
 		exit(2);
 	}
 	*received = (struct omb_received){.last_byte_us = sim->now_us};
+	if (sim->transport.knows_arrival && sim->taken < sim->count) {
+		received->last_byte_us = sim->times[sim->taken];
+	}
 	if (sim->receive_error != OMB_OK) {
 		return sim->receive_error;
 	}
 	while (received->count < size && received->count < sim->receive_max &&
 	       sim->taken < sim->count && sim->times[sim->taken] <= sim->now_us) {
+		if (sim->damaged[sim->taken]) {
+			received->damaged = true;
+			sim->taken++;
+			break;
+		}
 		data[received->count++] = sim->bytes[sim->taken++];
 	}
-	if (received->count == 0U && sim->closed_us <= sim->now_us) {
+	if (received->count > 0U || received->damaged) {
+		sim->received_us = sim->now_us;
+	}
+	if (received->count == 0U && !received->damaged && sim->closed_us <= sim->now_us) {
 		return OMB_ERROR_CLOSED;
 	}
 	return OMB_OK;
@@ -132,8 +165,22 @@ static enum omb_result sim_send(void *context, size_t channel, const uint8_t *da
 	*count = length < sim->send_max ? length : sim->send_max;
 	memcpy(&sim->sent[sim->sent_count], data, *count);
 	sim->sent_count += *count;
+	for (size_t i = 0U; sim->transport.framing == OMB_FRAMING_RTU && i < *count; i++) {
+		if (sim->line_free_us != OMB_NEVER) {
+			sim->line_free_us = sim->transport.character_us +
+					    (sim->line_free_us > sim->now_us ? sim->line_free_us
+									     : sim->now_us);
+		}
+		if (sim->echoes) {
+			sim_peer_sends(sim, &data[i], 1U, sim->line_free_us - sim->now_us, 0U);
+		}
+	}
+	if (sim->small_buffer) {
+		sim->send_free_us = sim->line_free_us;
+	}
 	if (*count == length) {
 		sim->frames++;
+		sim->frame_us = sim->now_us;
 		if (sim->on_request != NULL) {
 			sim->on_request(sim, &sim->sent[sim->frame_start],
 					sim->sent_count - sim->frame_start);
@@ -145,9 +192,11 @@ static enum omb_result sim_send(void *context, size_t channel, const uint8_t *da
 
 static bool sim_sent(void *context, size_t channel)
 {
-	(void)context;
+	const struct sim *sim = context;
+
 	(void)channel;
-	return true;
+	return sim->line_free_us != OMB_NEVER &&
+	       sim->now_us >= sim->line_free_us + sim->sent_late_us;
 }
 
 static void sim_want(void *context, size_t channel, unsigned int events)
@@ -193,6 +242,7 @@ static void sim_close(void *context, size_t channel)
 	sim->connected = false;
 	sim->opening = false;
 	sim->taken = sim->count;
+	sim->line_free_us = 0U;
 	sim->frame_start = sim->sent_count;
 	sim->closed_us = OMB_NEVER;
 	sim->receive_error = OMB_OK;
@@ -223,19 +273,14 @@ static void sim_init(struct sim *sim)
 	sim->send_max = SIM_BYTES;
 }
 
-/* The peer sends these bytes, the first after delay_us and each later one after gap_us more. */
-static void sim_peer_sends(struct sim *sim, const uint8_t *data, size_t length, uint64_t delay_us,
-			   uint64_t gap_us)
+/* A serial line with 9600 baud and 11 bits for each character. */
+static inline void sim_init_line(struct sim *sim)
 {
-	if (length > SIM_BYTES - sim->count) {
-		printf("  sim: too many bytes\n");
-		exit(2);
-	}
-	for (size_t i = 0U; i < length; i++) {
-		sim->bytes[sim->count] = data[i];
-		sim->times[sim->count] = sim->now_us + delay_us + i * gap_us;
-		sim->count++;
-	}
+	sim_init(sim);
+	sim->transport.framing = OMB_FRAMING_RTU;
+	sim->transport.character_us = 1146U;
+	sim->transport.silence_us = 4011U;
+	sim->transport.piece_gap_us = 20000U;
 }
 
 #endif /* SIM_TRANSPORT_H_ */
