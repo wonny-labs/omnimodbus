@@ -188,6 +188,7 @@ Approved by the owner on 2026-12-25.
 | 10 | 0.x releases are published before 1.0 | Each step is usable by itself, and users find interface faults before the names are fixed |
 | 11 | The requirements and the documentation describe the library by its own features, without a comparison with libmodbus or a table of its calls (owner, 2026-12-26). The interop tests stay (QUA-9) | libmodbus was only the reference and the goal at the start |
 | 12 | Versions follow [Semantic Versioning](https://semver.org). The first one is 0.1.0-alpha. A version is a beta when all features for 1.0 are in it, and a release candidate (rc) after the bench runs. Only the owner decides on 1.0.0 (owner, 2026-12-26) | *Standard*. The mark tells a user how far the library is |
+| 13 | The gateway, function code 43/14 and codes 7, 8, 11 and 12 come after 1.0 (owner, 2026-12-26) | The first goal is what libmodbus offers, on Linux and Zephyr |
 
 ## 9. Sources
 

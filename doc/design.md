@@ -618,7 +618,7 @@ The promise: no input from outside makes a step wait or stops another connection
 | Unit | Simulated transport and clock: short reads and writes, delays, closed connections, errors from every operation | Host; each step |
 | Serial line on Zephyr | A UART driver of the tests that has the time of a real line, reports errors and calls the handler in an interrupt. Zephyr's own emulated UART has no baud timing and calls the handler from a work queue. On the emulated Arm board also two UARTs with their real driver and interrupts, joined to a line. A real UART with its baud rate, parity and hardware buffer waits for the bench | Zephyr 4.5 |
 | Fuzzing | Message decoder, request and reply check, row of RTU frames, and whole connections with random times. libFuzzer gets only bug fixes today, so the targets keep to its plain entry function, which other fuzzers also accept | Linux with Clang |
-| Interop | Against the libmodbus package and pymodbus, each in its own process. Our helper programs use only the public documentation of libmodbus and are not installed. The serial tests use a pair of pseudo terminals, which have no parity. The program that joins them adds the time of a real line | Linux |
+| Interop | Against the libmodbus package, and after 1.0 also pymodbus, each in its own process. Our helper programs use only the public documentation of libmodbus and are not installed. The serial tests use a pair of pseudo terminals, which have no parity. The program that joins them adds the time of a real line | Linux |
 | Build checks | Names, heap calls, writable data, vendor headers, sizes, stack, licence lines | Linux and Zephyr |
 | Bench | RS-485 direction, silence, adapters | Hardware, before 1.0 |
 
@@ -661,9 +661,9 @@ These hold for all code and are checked in every step: PLT-1, PLT-3, PLT-4, PLT-
 
 SER-1, SER-6 and API-7 wait for the bench, because pseudo terminals have neither a baud rate nor parity nor a direction signal. The baud rates of SER-1 need two real adapters, or one adapter and one board.
 
-**First target, 2026-12-31:** steps 1 to 9 on Linux and Zephyr, as a 0.x release. Zephyr is part of this target, not an extra. If time runs short, step 9 is left out first. Not left out: a role, a platform, the examples, and the tests of a step. Step 13 comes after the target; steps 10 to 12 come after 1.0.
+**First target, 2026-12-31:** steps 1 to 9 on Linux and Zephyr, as a 0.x release. Zephyr is part of this target, not an extra. Step 13 comes after the target; steps 10 to 12 come after 1.0.
 
-**Versions** (requirements, decision 12): 0.1.0-alpha has steps 1 to 8. A beta has steps 1 to 12, and a release candidate follows the bench runs of step 13.
+**Versions** (requirements, decision 12): 0.1.0-alpha has steps 1 to 8. A beta has steps 1 to 9, and a release candidate follows the bench runs of step 13.
 
 After 1.0, each with its own page: ASCII (SER-9), several open requests (TCP-5), codes 20, 21 and 24 (FC-5), TLS (SEC-7). TLS fits behind `transport.h`; Zephyr has TLS sockets. Whether they give access to the role in the client's certificate, which Modbus Security needs, is not verified.
 
