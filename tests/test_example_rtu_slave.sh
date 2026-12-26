@@ -67,6 +67,9 @@ start() {
 	"$slave" "$@" "$a" >"$output" 2>&1 &
 	slave_pid=$!
 	await "the slave does not start" 's/^unit \([0-9]*\) on .*/\1/p'
+	# A slave drops what comes before the line was quiet for a while, because it can have opened the
+	# port inside a frame.
+	sleep 1
 }
 
 # ask <what> <expected exit code> <expected output> <argument of the master>...
