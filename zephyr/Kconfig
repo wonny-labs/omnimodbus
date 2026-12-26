@@ -64,6 +64,17 @@ config OMNIMODBUS_SERIAL_BUFFER_SIZE
 	  4.8 ms at 115200 baud and 32 ms at 19200 baud. A longer pause needs a larger buffer, or
 	  frames are lost. With the default, one serial line needs less than 1 KiB in all.
 
+config OMNIMODBUS_SERIAL_ERROR_CHECK
+	bool "Ask the UART driver for parity, framing and overrun errors"
+	default n if UART_MCUX || UART_RENESAS_RA_SAU
+	default y
+	help
+	  With this, a character with such an error damages its frame. Without it, only the checksum
+	  protects a frame. The library calls uart_err_check() before and after each byte that it
+	  reads. The drivers of the Kinetis UART and of the Renesas RA SAU read the data register in
+	  that function, so a byte that waits is lost, and frames with it. Therefore the default is n
+	  when one of them is in the program. Set it to n for another driver that does the same.
+
 config OMNIMODBUS_SERIAL_POLL
 	bool "Serial line in the poll call of the program"
 	depends on ZVFS_EVENTFD

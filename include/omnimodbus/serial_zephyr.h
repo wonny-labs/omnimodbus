@@ -54,7 +54,11 @@ struct omnimodbus_serial_settings {
 	 * is no such pin. Only for OMNIMODBUS_SERIAL_RS232. The driver enable (DE) is active while the
 	 * port sends, and the receiver enable (RE) while it does not. RE of most transceivers needs
 	 * GPIO_ACTIVE_LOW in the devicetree. The pins are set in interrupts, so a GPIO expander on I2C
-	 * or SPI does not work. */
+	 * or SPI does not work.
+	 *
+	 * The port stops sending when uart_irq_tx_complete() of the driver says that all has left. If
+	 * a driver says so too early, the last character is cut. For a driver without this function,
+	 * the library waits two characters more than the frame should take. */
 	struct gpio_dt_spec driver_enable;
 	struct gpio_dt_spec receiver_enable;
 
@@ -79,7 +83,8 @@ struct omnimodbus_serial_settings {
 
 /* The object must stay in place while a client or server uses it; best make it static. On a chip with
  * several cores, an interrupt that began before the port was closed can still read it for a moment
- * after that. The members except transport are private. */
+ * after that, so do not free it or prepare it again at once. The members except transport are
+ * private. */
 struct omnimodbus_serial {
 	struct omnimodbus_transport transport;
 	const struct device *uart;
@@ -94,13 +99,15 @@ struct omnimodbus_serial {
 	bool quiet;   /* the silence after the last byte is over */
 	bool damaged; /* a damaged byte came behind the first clean ones of the ring */
 	bool can_ask; /* the driver tells whether everything has left */
-	volatile bool enabling; /* the timer enables the transmit interrupt now */
+	uint8_t errors; /* what the driver reported last */
 	uint8_t sending;
 	uint16_t first; /* in the ring */
 	uint16_t count;
 	uint16_t clean;
 	uint16_t frame_length;
 	uint16_t filled; /* what the UART has of the frame */
+	uint16_t room;   /* characters that it takes; only if the timer must refill it, else 0 */
+	atomic_t enabling; /* a call that enables the transmit interrupt has not returned */
 	const uint8_t *frame;
 	uint64_t last_byte_us;
 	uint64_t send_end_us; /* when the last sent bit has left, by calculation */
@@ -128,8 +135,15 @@ struct omnimodbus_serial {
  * given here. If it does not, nothing checks them, so give the same: the library takes the silence
  * from them. OMNIMODBUS_SERIAL_RS485 is then not supported.
  *
- * The driver tells the library about parity, framing and overrun errors with uart_err_check(). With a
- * driver that has no such function, only the checksum protects a frame.
+ * The driver tells the library about parity, framing and overrun errors with uart_err_check(). Only the
+ * checksum protects a frame if the driver has no such function, or without
+ * CONFIG_OMNIMODBUS_SERIAL_ERROR_CHECK, which is off for drivers that lose bytes in it. If a driver
+ * never clears an error that it has reported, the next one of its kind goes unnoticed.
+ *
+ * No call waits for the line, with one exception: the drivers of the PL011 and of Ambiq call the
+ * library in a loop when it begins to send. If their FIFO lasts less than two ticks of the kernel, the
+ * step that sends waits until the UART has taken the whole frame. A higher
+ * CONFIG_SYS_CLOCK_TICKS_PER_SEC avoids this.
  *
  * If the UART does not send, the library releases the line at the latest 20 ms or 10 characters after
  * the calculated end of the frame, and the request or the server ends with OMNIMODBUS_ERROR_SYSTEM

@@ -354,13 +354,15 @@ ZTEST(serial, test_no_answer_to_bad_frames)
 	put_request(OTHER, 6U, 1U, 77U);
 	serve(50U);
 	zassert_equal(line_sent_count, 0U);
-	/* A parity error, although the checksum fits. */
-	line_put(frame, length, PAUSE_US, UART_ERROR_PARITY);
-	serve(50U);
-	line_put(frame, 4U, PAUSE_US, UART_ERROR_FRAMING);
-	line_put(&frame[4], length - 4U, 0U, 0);
-	serve(50U);
-	zassert_equal(line_sent_count, 0U);
+	if (IS_ENABLED(CONFIG_OMNIMODBUS_SERIAL_ERROR_CHECK)) {
+		/* A parity error, although the checksum fits. */
+		line_put(frame, length, PAUSE_US, UART_ERROR_PARITY);
+		serve(50U);
+		line_put(frame, 4U, PAUSE_US, UART_ERROR_FRAMING);
+		line_put(&frame[4], length - 4U, 0U, 0);
+		serve(50U);
+		zassert_equal(line_sent_count, 0U);
+	}
 	/* A wrong checksum. */
 	frame[length - 1U] ^= 1U;
 	line_put(frame, length, PAUSE_US, 0);
@@ -383,6 +385,46 @@ ZTEST(serial, test_driver_without_error_check)
 	serve(50U);
 	zassert_equal(registers[1], 0U);
 	check_answers();
+}
+
+/* The error is in the last byte, so nothing comes after it in which the library could still see it. */
+ZTEST(serial, test_drivers_that_tell_an_error_once)
+{
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
+	const size_t length = make_request(frame, UNIT, 6U, 1U, 77U);
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_OMNIMODBUS_SERIAL_ERROR_CHECK);
+	open_slave(&line_settings);
+	for (unsigned int i = 0U; i < 3U; i++) {
+		line_driver.errors_of_last = i > 0U;
+		line_driver.keeps_errors = i == 2U;
+		line_driver.read_clears_errors = i == 0U;
+		line_put(frame, length, PAUSE_US, UART_ERROR_PARITY);
+		serve(50U);
+		zassert_equal(registers[1], 0U, "driver %u", i);
+		/* And the first byte of this one is good. */
+		check_answers();
+	}
+}
+
+/* Some drivers report an error until the program ends. It may not damage every frame after it. */
+ZTEST(serial, test_driver_keeps_the_errors)
+{
+	static const int kinds[] = {UART_ERROR_OVERRUN, UART_ERROR_PARITY,
+				    UART_ERROR_FRAMING | UART_BREAK};
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
+	const size_t length = make_request(frame, UNIT, 6U, 1U, 77U);
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_OMNIMODBUS_SERIAL_ERROR_CHECK);
+	line_driver.keeps_errors = true;
+	open_slave(&line_settings);
+	for (size_t i = 0U; i < ARRAY_SIZE(kinds); i++) {
+		line_put(frame, length, PAUSE_US, kinds[i]);
+		serve(50U);
+		zassert_equal(registers[1], 0U, "kind %zu", i);
+		check_answers();
+		check_answers();
+	}
 }
 
 ZTEST(serial, test_broadcast)
@@ -497,6 +539,39 @@ ZTEST(serial, test_ring_is_full)
 	ops->close(&serial, 0U);
 }
 
+/* Bytes that are damaged stay marked, also if they are not all taken at once. */
+ZTEST(serial, test_two_damaged_bytes)
+{
+	static const uint8_t sent[] = {1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U};
+	uint8_t bytes[sizeof(sent)];
+	const struct omnimodbus_transport_ops *ops;
+	struct omnimodbus_received received;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_OMNIMODBUS_SERIAL_ERROR_CHECK);
+	zassert_equal(prepare(line_settings), OMNIMODBUS_OK);
+	ops = serial.transport.ops;
+	zassert_equal(ops->open(&serial), OMNIMODBUS_OK);
+	line_put(sent, 3U, 0U, UART_ERROR_PARITY);
+	line_put(&sent[3], 4U, 0U, UART_ERROR_PARITY);
+	line_put(&sent[7], 1U, 0U, 0);
+	line_flush();
+	zassert_equal(ops->receive(&serial, 0U, bytes, sizeof(bytes), &received), OMNIMODBUS_OK);
+	zassert_equal(received.count, 2U);
+	zassert_false(received.damaged);
+	/* 4, 5 and 6 are clean, but the frame that they belong to is not. */
+	zassert_equal(ops->receive(&serial, 0U, bytes, 1U, &received), OMNIMODBUS_OK);
+	zassert_equal(received.count, 1U);
+	zassert_true(received.damaged);
+	zassert_equal(ops->receive(&serial, 0U, bytes, sizeof(bytes), &received), OMNIMODBUS_OK);
+	zassert_equal(received.count, 3U);
+	zassert_equal(bytes[2], 8U);
+	zassert_true(received.damaged);
+	zassert_equal(ops->receive(&serial, 0U, bytes, sizeof(bytes), &received), OMNIMODBUS_OK);
+	zassert_equal(received.count, 0U);
+	zassert_false(received.damaged);
+	ops->close(&serial, 0U);
+}
+
 /* Sending */
 
 /* What comes in while the port sends wakes the thread when the line is silent after that. */
@@ -575,23 +650,37 @@ ZTEST(serial, test_pins_of_the_transceiver)
 	zassert_false(driver_is_on());
 }
 
-ZTEST(serial, test_long_reply_with_small_fifo)
+/* Fills the registers and gives the reply to a request for 125 of them. */
+static void make_long_reply(uint8_t reply[2U + 250U])
 {
-	uint8_t reply[2U + 250U] = {3U, 250U};
-	uint32_t release_us;
-
+	reply[0] = 3U;
+	reply[1] = 250U;
 	for (size_t i = 0U; i < 125U; i++) {
 		registers[i] = (uint16_t)(i * 259U);
 		reply[2U + 2U * i] = (uint8_t)(registers[i] >> 8);
 		reply[3U + 2U * i] = (uint8_t)registers[i];
 	}
-	line_driver.fifo = 1U;
-	open_slave(&with_pins);
+}
+
+/* A long reply through the pins of the transceiver. */
+static void check_long_reply(void)
+{
+	uint8_t reply[2U + 250U];
+	uint32_t release_us;
+
+	make_long_reply(reply);
 	put_request(UNIT, 3U, 0U, 125U);
 	release_us = release_after(255U);
 	zassert_true(release_us <= LINE_CHARACTER_US + 300U, "%u us", release_us);
 	zassert_true(line_sent[254].driver_on);
 	check_sent(UNIT, reply, sizeof(reply));
+}
+
+ZTEST(serial, test_long_reply_with_small_fifo)
+{
+	line_driver.fifo = 1U;
+	open_slave(&with_pins);
+	check_long_reply();
 	line_driver.fifo = 16U;
 	check_answers();
 }
@@ -623,6 +712,19 @@ ZTEST(serial, test_driver_cannot_tell_the_end)
 	check_answers();
 }
 
+/* Each byte reaches the UART late, so the frame takes longer than its characters. */
+ZTEST(serial, test_driver_cannot_tell_the_end_and_is_late)
+{
+	line_driver.can_complete = false;
+	line_driver.fifo = 1U;
+	line_driver.gap_us = 1000U;
+	open_slave(&with_pins);
+	put_request(UNIT, 6U, 1U, 77U);
+	(void)release_after(8U);
+	zassert_true(line_sent[7].end_us - line_sent[0].start_us > 15U * MS);
+	zassert_true(line_sent[7].driver_on);
+}
+
 /* Some drivers call the handler in uart_irq_tx_enable(), so the library may hold no lock there. */
 ZTEST(serial, test_driver_calls_the_handler_at_once)
 {
@@ -631,6 +733,88 @@ ZTEST(serial, test_driver_calls_the_handler_at_once)
 	open_slave(&with_pins);
 	check_answers();
 	check_answers();
+}
+
+/* Sends a long reply and returns the longest time of a step. */
+static uint32_t longest_step(void)
+{
+	const uint64_t end_us = now_us() + 500U * MS;
+	uint32_t longest_us = 0U;
+
+	put_request(UNIT, 3U, 0U, 125U);
+	while (line_sent_count < 255U) {
+		const uint64_t start_us = now_us();
+
+		zassert_true(start_us < end_us, "%zu bytes sent", line_sent_count);
+		zassert_equal(omnimodbus_server_step(&server), OMNIMODBUS_OK);
+		longest_us = MAX(longest_us, (uint32_t)(now_us() - start_us));
+		k_busy_wait(100U);
+	}
+	return longest_us;
+}
+
+/* Others call it until it disables the interrupt. No call may wait for the frame (QUA-1). */
+ZTEST(serial, test_driver_calls_the_handler_until_disabled)
+{
+	static const size_t fifos[] = {16U, 4U, 2U};
+	uint8_t reply[2U + 250U];
+
+	line_driver.calls_until_disabled = true;
+	open_slave(&with_pins);
+	make_long_reply(reply);
+	for (size_t i = 0U; i < ARRAY_SIZE(fifos); i++) {
+		uint32_t longest_us;
+
+		line_driver.fifo = fifos[i];
+		longest_us = longest_step();
+		/* The frame takes 280 ms. The emulated board computes for half of this limit. */
+		zassert_true(longest_us <= 3U * MS, "a step takes %u us", longest_us);
+		for (size_t k = 1U; k < 255U; k++) {
+			zassert_true(line_sent[k].start_us - line_sent[k - 1U].end_us <= 100U,
+				     "a gap before byte %zu", k);
+		}
+		check_sent(UNIT, reply, sizeof(reply));
+		serve(20U);
+	}
+	registers[7] = 0U;
+	check_answers();
+}
+
+static K_SEM_DEFINE(other_starts, 0, 1);
+static K_THREAD_STACK_DEFINE(other_stack, 1024);
+static struct k_thread other_thread;
+
+static void wake_other(void)
+{
+	k_sem_give(&other_starts);
+}
+
+/* Takes the processor for longer than the library waits for a UART that does not send. */
+static void run_other(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+	for (;;) {
+		(void)k_sem_take(&other_starts, K_FOREVER);
+		k_busy_wait(60U * MS);
+	}
+}
+
+/* An urgent thread comes when the frame has been given to the port, but its interrupt is still off. */
+ZTEST(serial, test_other_thread_when_sending_begins)
+{
+	const int priority = k_thread_priority_get(k_current_get());
+
+	(void)k_thread_create(&other_thread, other_stack, K_THREAD_STACK_SIZEOF(other_stack),
+			      run_other, NULL, NULL, NULL, K_PRIO_PREEMPT(1), 0, K_NO_WAIT);
+	k_thread_priority_set(k_current_get(), K_PRIO_PREEMPT(5));
+	line_driver.before_enable = wake_other;
+	open_slave(&with_pins);
+	check_answers();
+	check_answers();
+	k_thread_abort(&other_thread);
+	k_thread_priority_set(k_current_get(), priority);
 }
 
 /* The slave must give up the line and report the fault. */
@@ -653,6 +837,16 @@ static void check_fault(void)
 ZTEST(serial, test_uart_does_not_send)
 {
 	line_driver.stuck = true;
+	open_slave(&with_pins);
+	check_fault();
+}
+
+/* The same when only the timer goes on with the frame. */
+ZTEST(serial, test_uart_does_not_send_and_the_driver_calls)
+{
+	line_driver.stuck = true;
+	line_driver.calls_until_disabled = true;
+	line_driver.fifo = 4U;
 	open_slave(&with_pins);
 	check_fault();
 }
@@ -695,6 +889,28 @@ ZTEST(serial, test_echo)
 	serve(200U);
 	/* The echo equals a request to write again. */
 	check_sent(UNIT, reply, sizeof(reply));
+	check_answers();
+}
+
+/* Longer than the ring. */
+ZTEST(serial, test_long_echo)
+{
+	static const struct omnimodbus_serial_settings with_long_gap = {
+		.baud = LINE_BAUD, .local_echo = true, .piece_gap_ms = 30U};
+	uint8_t reply[2U + 250U];
+
+	line_echo(true);
+	open_slave(&with_long_gap);
+	serve(30U);
+	make_long_reply(reply);
+	put_request(UNIT, 3U, 0U, 125U);
+	serve_until_sent(255U);
+	/* The master asks again at once, and the slave has not lost its step. */
+	put_request(UNIT, 3U, 0U, 125U);
+	serve(20U);
+	zassert_true(line_sent_count > 255U);
+	line_sent_count = 0U;
+	serve(350U);
 	check_answers();
 }
 
@@ -758,6 +974,34 @@ ZTEST(serial, test_master_reads)
 	zassert_true(line_sent[0].start_us > now_us() - 500U * MS);
 }
 
+/* The echo of the request is longer than the ring. */
+ZTEST(serial, test_master_writes_with_echo)
+{
+	static const uint16_t values[OMNIMODBUS_WRITE_REGISTERS_MAX] = {1U, 2U, 3U};
+	const struct omnimodbus_request write = {.unit = UNIT,
+						 .function = OMNIMODBUS_WRITE_MULTIPLE_REGISTERS,
+						 .address = 0U,
+						 .quantity = ARRAY_SIZE(values),
+						 .write_registers = values};
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX] = {0U, 16U, 0U, 0U, 0U, ARRAY_SIZE(values)};
+	const size_t length = finish(frame, UNIT, 5U);
+	bool replied = false;
+	enum omnimodbus_result result;
+
+	line_echo(true);
+	open_master(&with_echo);
+	zassert_equal(omnimodbus_client_start(&client, &write), OMNIMODBUS_OK);
+	while ((result = omnimodbus_client_step(&client)) == OMNIMODBUS_PENDING) {
+		if (!replied && line_sent_count == 9U + 2U * ARRAY_SIZE(values)) {
+			replied = true;
+			line_put(frame, length, PAUSE_US, 0);
+		}
+		serial.transport.ops->wait(serial.transport.context,
+					   MIN(omnimodbus_client_deadline(&client), now_us() + MS));
+	}
+	zassert_equal(result, OMNIMODBUS_OK, "%x", result);
+}
+
 ZTEST(serial, test_master_without_reply)
 {
 	uint16_t value;
@@ -774,6 +1018,7 @@ ZTEST(serial, test_master_gets_a_damaged_reply)
 	const size_t length = make_reply(frame, 4711U);
 	uint16_t value;
 
+	Z_TEST_SKIP_IFNDEF(CONFIG_OMNIMODBUS_SERIAL_ERROR_CHECK);
 	open_master(&line_settings);
 	zassert_equal(ask(frame, length, PAUSE_US, UART_ERROR_PARITY, &value),
 		      OMNIMODBUS_ERROR_LINE);

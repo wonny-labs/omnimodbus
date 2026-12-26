@@ -12,6 +12,7 @@
 #define FIFO_MAX 16U
 /* More calls of the handler than this in one interrupt mean that it would never end. */
 #define CALLS_MAX 1000U
+#define CALL_US   10U /* the time of one call, if a thread waits in a loop of them */
 
 struct arrival {
 	uint8_t byte;
@@ -33,7 +34,8 @@ static void *handler_data;
 static bool receive_on;
 static bool send_on;
 static bool echo;
-static bool in_handler;
+static volatile unsigned int in_handler; /* an interrupt can come inside a call from a thread */
+static bool first_call; /* the driver calls the handler itself when the interrupt is enabled */
 
 static struct arrival arrivals[LINE_HISTORY];
 static size_t arrival_first;
@@ -41,12 +43,16 @@ static size_t arrival_count;
 static uint64_t arrival_end_us;
 
 static uint8_t receive_fifo[FIFO_MAX];
+static uint8_t receive_errors[FIFO_MAX]; /* of each byte */
 static size_t received;
 static int errors;
 
 static uint8_t send_fifo[FIFO_MAX];
 static size_t unsent; /* with the character that is on the line */
 static uint64_t send_end_us;
+static uint32_t fast_end;
+static bool fast_begun;
+static bool fast_gap;
 
 static struct k_timer arrive_timer;
 static struct k_timer leave_timer;
@@ -65,10 +71,40 @@ static void start_timer(struct k_timer *timer, uint32_t after_us)
 		      K_NO_WAIT);
 }
 
+/* The characters in a fast transmitter. */
+static size_t fast_unsent(void)
+{
+	const int32_t left = (int32_t)(fast_end - k_cycle_get_32());
+
+	return !fast_begun || left <= 0
+		       ? 0U
+		       : k_cyc_to_us_ceil32((uint32_t)left) / line_driver.fast_character_us + 1U;
+}
+
+static size_t send_room(void)
+{
+	const size_t used = line_driver.fast_character_us != 0U ? fast_unsent() : unsent;
+
+	return used < line_driver.fifo ? line_driver.fifo - used : 0U;
+}
+
+static bool wants_bytes(void)
+{
+	return send_on && send_room() >= (line_driver.calls_until_disabled
+						  ? line_driver.fifo - line_driver.fifo / 8U
+						  : 1U);
+}
+
 static bool wants_interrupt(void)
 {
-	return (receive_on && received > 0U) ||
-	       (send_on && !line_driver.no_send_interrupt && unsent < line_driver.fifo);
+	return (receive_on && received > 0U) || (!line_driver.no_send_interrupt && wants_bytes());
+}
+
+static void call_handler(void)
+{
+	in_handler++;
+	handler(line_uart, handler_data);
+	in_handler--;
 }
 
 /* The interrupt of a UART stays pending as long as its cause. */
@@ -77,9 +113,7 @@ static void interrupt(void)
 	unsigned int calls = 0U;
 
 	while (handler != NULL && wants_interrupt()) {
-		in_handler = true;
-		handler(line_uart, handler_data);
-		in_handler = false;
+		call_handler();
 		calls++;
 		zassert_true(calls < CALLS_MAX, "the interrupt never ends");
 	}
@@ -88,6 +122,7 @@ static void interrupt(void)
 static void interrupt_later(struct k_timer *timer)
 {
 	ARG_UNUSED(timer);
+	k_busy_wait(line_driver.late_us);
 	interrupt();
 }
 
@@ -111,9 +146,12 @@ static void begin_character(void)
 
 static void take_in(uint8_t byte, int new_errors)
 {
-	errors |= new_errors;
+	if (!line_driver.errors_of_last) {
+		errors |= new_errors;
+	}
 	if (received < FIFO_MAX) {
 		receive_fifo[received] = byte;
+		receive_errors[received] = (uint8_t)new_errors;
 		received++;
 	} else {
 		errors |= UART_ERROR_OVERRUN;
@@ -138,7 +176,11 @@ static void leave(struct k_timer *timer)
 	if (unsent > 0U) {
 		begin_character();
 	}
-	interrupt();
+	if (line_driver.gap_us > 0U) {
+		start_timer(&interrupt_timer, line_driver.gap_us);
+	} else {
+		interrupt();
+	}
 }
 
 static void arrive(struct k_timer *timer)
@@ -216,12 +258,28 @@ void line_reset(void)
 	errors = 0;
 	unsent = 0U;
 	send_end_us = 0U;
+	fast_begun = false;
+	fast_gap = false;
+	in_handler = 0U;
+	first_call = true;
 	line_sent_count = 0U;
 	line_driver = (struct line_driver){.fifo = FIFO_MAX,
 					   .can_configure = true,
 					   .can_tell_settings = true,
 					   .can_check_errors = true,
-					   .can_complete = true};
+					   .can_complete = true,
+					   .check_takes_bytes = !IS_ENABLED(
+						   CONFIG_OMNIMODBUS_SERIAL_ERROR_CHECK)};
+}
+
+uint32_t line_fast_end(void)
+{
+	return fast_end;
+}
+
+bool line_fast_gap(void)
+{
+	return fast_gap;
 }
 
 /* The driver */
@@ -234,7 +292,12 @@ static int line_err_check(const struct device *dev)
 	if (!line_driver.can_check_errors) {
 		return -ENOSYS;
 	}
-	errors = 0;
+	if (line_driver.check_takes_bytes) {
+		received = 0U;
+	}
+	if (!line_driver.keeps_errors) {
+		errors = 0;
+	}
 	return found;
 }
 
@@ -262,15 +325,33 @@ static int line_config_get(const struct device *dev, struct uart_config *setting
 
 static void check_in_handler(void)
 {
-	zassert_true(in_handler, "allowed only in the interrupt handler");
+	zassert_true(in_handler > 0U, "allowed only in the interrupt handler");
+}
+
+static void fill_fast(size_t count)
+{
+	if (fast_unsent() == 0U) {
+		fast_gap = fast_gap || fast_begun;
+		fast_end = k_cycle_get_32();
+	}
+	fast_begun = true;
+	fast_end += line_driver.stuck
+			    ? k_us_to_cyc_ceil32(1000000U)
+			    : k_us_to_cyc_ceil32(count * line_driver.fast_character_us);
 }
 
 static int line_fifo_fill(const struct device *dev, const uint8_t *bytes, int length)
 {
-	size_t taken = MIN((size_t)length, line_driver.fifo - unsent);
+	size_t taken = MIN((size_t)length, send_room());
 
 	ARG_UNUSED(dev);
 	check_in_handler();
+	if (line_driver.fast_character_us != 0U) {
+		if (taken > 0U) {
+			fill_fast(taken);
+		}
+		return (int)taken;
+	}
 	memcpy(&send_fifo[unsent], bytes, taken);
 	unsent += taken;
 	if (unsent == taken && taken > 0U && !line_driver.stuck) {
@@ -286,16 +367,42 @@ static int line_fifo_read(const struct device *dev, uint8_t *bytes, const int si
 	ARG_UNUSED(dev);
 	check_in_handler();
 	memcpy(bytes, receive_fifo, taken);
+	if (taken > 0U && line_driver.errors_of_last) {
+		errors = receive_errors[taken - 1U];
+	} else if (taken > 0U && line_driver.read_clears_errors) {
+		errors = 0;
+	}
 	received -= taken;
 	memmove(receive_fifo, &receive_fifo[taken], received);
+	memmove(receive_errors, &receive_errors[taken], received);
 	return (int)taken;
 }
 
 static void line_tx_enable(const struct device *dev)
 {
 	ARG_UNUSED(dev);
+	if (line_driver.before_enable != NULL && !k_is_in_isr()) {
+		line_driver.before_enable();
+	}
+	if (!k_is_in_isr()) {
+		fast_begun = false; /* a new frame */
+	}
 	send_on = true;
-	if (line_driver.calls_at_once) {
+	if (line_driver.calls_until_disabled) {
+		unsigned int calls = 0U;
+
+		if (!first_call) {
+			return;
+		}
+		first_call = false;
+		while (send_on) {
+			call_handler();
+			k_busy_wait(CALL_US);
+			calls++;
+			zassert_true(!k_is_in_isr() || calls < CALLS_MAX,
+				     "the interrupt never ends");
+		}
+	} else if (line_driver.calls_at_once) {
 		interrupt();
 	} else {
 		k_timer_start(&interrupt_timer, K_NO_WAIT, K_NO_WAIT);
@@ -306,13 +413,14 @@ static void line_tx_disable(const struct device *dev)
 {
 	ARG_UNUSED(dev);
 	send_on = false;
+	first_call = true;
 }
 
 static int line_tx_ready(const struct device *dev)
 {
 	ARG_UNUSED(dev);
 	check_in_handler();
-	return send_on ? (int)(line_driver.fifo - unsent) : 0;
+	return wants_bytes() ? (int)send_room() : 0;
 }
 
 static int line_tx_complete(const struct device *dev)

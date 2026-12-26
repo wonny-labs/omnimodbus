@@ -31,6 +31,21 @@ struct line_driver {
 	bool stuck;             /* sends nothing */
 	bool no_send_interrupt;
 	bool calls_at_once;     /* uart_irq_tx_enable() calls the handler itself, as some drivers do */
+	/* uart_irq_tx_enable() calls the handler until that disables the interrupt, as the drivers of
+	 * the PL011 and of Ambiq do. Its interrupt also comes only at an eighth of the FIFO. */
+	bool calls_until_disabled;
+	/* uart_err_check() reads the data register, as the driver of the Kinetis UART does: what waits
+	 * in the receiver is lost. */
+	bool check_takes_bytes;
+	bool keeps_errors;      /* uart_err_check() does not clear what it reports */
+	bool errors_of_last;    /* it reports only the errors of the byte that was read last */
+	bool read_clears_errors; /* it reports nothing after the byte is read */
+	/* The transmitter is so fast that a character is shorter than a tick. The clock then tells what
+	 * has left, and line_sent and the echo do not work. */
+	uint32_t fast_character_us;
+	uint32_t late_us;       /* before the first interrupt of a frame, another one runs so long */
+	uint32_t gap_us;        /* the interrupt after each character comes so late */
+	void (*before_enable)(void); /* called when a thread enables the transmit interrupt */
 	struct uart_config settings;
 };
 
@@ -59,6 +74,10 @@ void line_flush(void);
 uint64_t line_put_end_us(void);
 /* Everything that the UART sends comes back. */
 void line_echo(bool on);
+/* The clock in cycles when the last character of a fast transmitter has left, and whether the line was
+ * silent inside the frame. */
+uint32_t line_fast_end(void);
+bool line_fast_gap(void);
 /* Both interrupts are off, and there is no handler. */
 bool line_is_released(void);
 

@@ -174,11 +174,12 @@ run_on() {
 boards="$native $arm"
 [ -z "$quick" ] || boards=$native
 
-# The serial line, with the time of a real one
+# The serial line, with the time of a real one. unchecked: a driver that loses bytes when it is asked for
+# errors. ticks: characters that are shorter than a tick of the kernel.
 for board in $boards; do
-	for kind in wait poll; do
+	for kind in wait poll unchecked ticks; do
 		option=
-		[ $kind = wait ] || option=-DEXTRA_CONF_FILE=poll.conf
+		[ $kind = wait ] || option=-DEXTRA_CONF_FILE=$kind.conf
 		name=serial_${kind}_${board%%/*}
 		if build "$name" $board tests/zephyr/serial $option "$@"; then
 			run_on "$name" $board 180
