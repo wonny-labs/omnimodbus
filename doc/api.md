@@ -53,7 +53,7 @@ Most calls that can fail return `enum omnimodbus_result`. **The calls that build
 | 0x10E | `OMNIMODBUS_ERROR_LINE` | Serial line: parity, framing, overrun or a wrong echo |
 | 0x200 | `OMNIMODBUS_PENDING` | Not finished yet, and not an error |
 
-The exceptions 7 and 9 have no name, but a server can send them.
+Any other value from 1 to 0xFF is an exception code that the specification does not define. Some devices send such codes; look in the manual of the device.
 
 ## Function codes
 

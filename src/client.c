@@ -26,7 +26,6 @@
 
 #define FUNCTION_MAX           0x7FU
 #define EXCEPTION_REPLY_LENGTH 2U
-#define EXCEPTION_CODE_MAX     0x0BU
 
 enum connection {
 	CLOSED,
@@ -342,7 +341,7 @@ static enum omnimodbus_result receive_frame(struct omnimodbus_client *client, ui
 
 static bool is_exception(enum omnimodbus_result result)
 {
-	return (unsigned int)result >= 1U && (unsigned int)result <= EXCEPTION_CODE_MAX;
+	return (unsigned int)result >= 1U && (unsigned int)result <= UINT8_MAX;
 }
 
 /* Checks a raw reply as far as the function code. */
@@ -355,7 +354,7 @@ static enum omnimodbus_result check_raw_reply(uint8_t function, const uint8_t *p
 	if (pdu[0] != (function | OMNIMODBUS_EXCEPTION_FLAG)) {
 		return OMNIMODBUS_ERROR_FUNCTION_MISMATCH;
 	}
-	if (pdu_length != EXCEPTION_REPLY_LENGTH || pdu[1] == 0U || pdu[1] > EXCEPTION_CODE_MAX) {
+	if (pdu_length != EXCEPTION_REPLY_LENGTH || pdu[1] == 0U) {
 		return OMNIMODBUS_ERROR_MALFORMED;
 	}
 	return (enum omnimodbus_result)pdu[1];

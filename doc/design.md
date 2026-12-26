@@ -330,7 +330,7 @@ It runs in the thread that calls `step`, once for each frame: when the transport
 
 ### Results
 
-One type for all calls, `enum omnimodbus_result`. 0 is success, 1 to 0x0B is the exception from the other side, and the library's own errors start at 0x100.
+One type for all calls, `enum omnimodbus_result`. 0 is success, 1 to 0xFF is the exception from the other side, and the library's own errors start at 0x100. The client hands on every exception code but 0, because devices also use codes that the specification does not define (*project-specific*). A server of this library sends only 1 to 0x0B.
 
 | Value | Name | Meaning |
 |---|---|---|

@@ -139,7 +139,7 @@ void omnimodbus_client_close(struct omnimodbus_client *client);
  * Results:
  *
  * OMNIMODBUS_OK: done. A read has filled the whole array; otherwise the array is unchanged.
- * 1 to 0x0B: the exception of the server. A write was not carried out, with two exceptions (APS 7):
+ * 1 to 0xFF: the exception of the server. A write was not carried out, with two exceptions (APS 7):
  *     after OMNIMODBUS_ACKNOWLEDGE the server is still working on it, and after
  *     OMNIMODBUS_GATEWAY_TARGET_FAILED only the reply of the device may be missing.
  * OMNIMODBUS_ERROR_ARGUMENT, OMNIMODBUS_ERROR_BUSY: nothing was sent. The quantity, the address

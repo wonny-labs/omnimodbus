@@ -189,14 +189,16 @@ static void the_largest_messages_fit(void)
 	check_request(request, sizeof(request));
 }
 
-/* APS 7. Also 7 and 9, which it does not define. */
+/* Also the codes that APS 7 does not define. */
 static void an_exception_is_the_result(void)
 {
 	uint16_t value = 0x7777;
 	uint8_t reply[OMNIMODBUS_PDU_MAX];
 	size_t length;
 
-	for (uint8_t code = 1U; code <= 0x0BU; code++) {
+	for (unsigned int value_of_code = 1U; value_of_code <= 0xFFU; value_of_code++) {
+		const uint8_t code = (uint8_t)value_of_code;
+
 		OPEN_WITH_REPLY(0x83, code);
 		CHECK_INT(omnimodbus_read_holding_registers(&client, UNIT, 0, 1, &value), code);
 		CHECK_INT(value, 0x7777);
@@ -249,7 +251,6 @@ static void a_wrong_reply_is_an_error_and_the_connection_stays(void)
 	CHECK_INT(raw_with_reply((const uint8_t[]){0x42}, 1), OMNIMODBUS_ERROR_FUNCTION_MISMATCH);
 	/* An exception with code 0 would pass for OMNIMODBUS_OK. */
 	CHECK_INT(raw_with_reply((const uint8_t[]){0xC1, 0x00}, 2), OMNIMODBUS_ERROR_MALFORMED);
-	CHECK_INT(raw_with_reply((const uint8_t[]){0xC1, 0x0C}, 2), OMNIMODBUS_ERROR_MALFORMED);
 	CHECK_INT(raw_with_reply((const uint8_t[]){0xC1, 0x02, 0x00}, 3),
 		  OMNIMODBUS_ERROR_MALFORMED);
 	CHECK_INT(raw_with_reply((const uint8_t[]){0xC1}, 1), OMNIMODBUS_ERROR_MALFORMED);

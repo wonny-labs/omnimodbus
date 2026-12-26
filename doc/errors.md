@@ -14,7 +14,7 @@ Every request returns an `enum omnimodbus_result`, and so does `omnimodbus_tcp_c
 | 1 to 3: `OMNIMODBUS_ILLEGAL_FUNCTION`, `OMNIMODBUS_ILLEGAL_DATA_ADDRESS`, `OMNIMODBUS_ILLEGAL_DATA_VALUE` | The device refuses the request | Compare the request with the manual of the device. The same request usually fails again |
 | 5: `OMNIMODBUS_ACKNOWLEDGE` | The server is still working on the request | Do not send a write again. Read the value back later |
 | 0x0B: `OMNIMODBUS_GATEWAY_TARGET_FAILED` | A gateway got no reply from the device. The device may have carried out a write all the same | Read the value back before you send a write again |
-| Any other from 4 to 0x0A | The device or a gateway has a problem | Try again later |
+| Any other from 4 to 0xFF | The device or a gateway has a problem. The specification defines no code above 0x0B; for one of these, look in the manual of the device | Try again later |
 | `OMNIMODBUS_ERROR_ARGUMENT`, `OMNIMODBUS_ERROR_BUSY` | The call is wrong, and nothing was sent | Correct the program |
 | `OMNIMODBUS_ERROR_TIMEOUT` | No reply in time, or no connection | Go on with the next call. If the connection was closed, that call says so. On a serial line, a late reply can pass for the reply to the next request, so [`reply_ms`](#time-limits) must be long enough |
 | `OMNIMODBUS_ERROR_CLOSED` | There is no connection any more | [Connect again](#connect-again) |

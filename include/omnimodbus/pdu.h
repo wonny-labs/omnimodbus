@@ -49,10 +49,10 @@ enum omnimodbus_function {
 
 /* The result of a call. Applications may store these values, so they are fixed.
  *
- * An exception code of a server is a result as it is, from 1 to 0x0B, also 7 and 9, which have no
- * name here because APS 7 does not define them. It is one byte on the line, so the errors that this
- * library finds start above one byte and never equal an exception code. Do not store a result in
- * 8 bits. */
+ * An exception code of a server is a result as it is, from 1 to 0xFF. A code that APS 7 does not
+ * define has no name here; some devices use such codes. An exception code is one byte on the line,
+ * so the errors that this library finds start above one byte and never equal one. Do not store a
+ * result in 8 bits. */
 enum omnimodbus_result {
 	OMNIMODBUS_OK = 0x00,
 	OMNIMODBUS_ILLEGAL_FUNCTION = 0x01,

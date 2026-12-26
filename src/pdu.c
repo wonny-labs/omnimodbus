@@ -240,10 +240,8 @@ enum omnimodbus_result omnimodbus_reply_check(const uint8_t *request, size_t req
 		return OMNIMODBUS_ERROR_MALFORMED;
 	}
 	if (reply[0] == (request[0] | OMNIMODBUS_EXCEPTION_FLAG)) {
-		/* 0 would pass for OMNIMODBUS_OK, and APS 7 defines no exception code above
-		 * 0x0B. */
-		if (reply_length != EXCEPTION_REPLY_LENGTH || reply[1] == 0U ||
-		    reply[1] > EXCEPTION_CODE_MAX) {
+		/* 0 would pass for OMNIMODBUS_OK. Devices use codes above those of APS 7 too. */
+		if (reply_length != EXCEPTION_REPLY_LENGTH || reply[1] == 0U) {
 			return OMNIMODBUS_ERROR_MALFORMED;
 		}
 		return (enum omnimodbus_result)reply[1];
