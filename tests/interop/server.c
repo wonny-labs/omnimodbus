@@ -65,10 +65,10 @@ static enum omnimodbus_result serve_tcp(struct omnimodbus_server *server, char *
 					const struct omnimodbus_server_settings *settings,
 					int *status)
 {
-	static struct omnimodbus_tcp_slot slots[CLIENTS + 1U];
+	static omnimodbus_pollfd entries[CLIENTS + 1U];
 	struct omnimodbus_tcp tcp;
 	enum omnimodbus_result result =
-		omnimodbus_tcp_server(&tcp, "127.0.0.1", 0U, slots, CLIENTS + 1U);
+		omnimodbus_tcp_server(&tcp, "127.0.0.1", 0U, entries, CLIENTS + 1U);
 	pid_t child;
 
 	if (result == OMNIMODBUS_OK) {

@@ -146,7 +146,7 @@ The library's transports live in the caller's memory:
 /* tcp.h, Linux and Zephyr */
 enum omnimodbus_result omnimodbus_tcp_client(struct omnimodbus_tcp *tcp, const char *host, uint16_t port);
 enum omnimodbus_result omnimodbus_tcp_server(struct omnimodbus_tcp *tcp, const char *address, uint16_t port,
-			       struct omnimodbus_tcp_slot *slots, size_t slot_count);
+			       omnimodbus_pollfd *entries, size_t entry_count);
 uint16_t omnimodbus_tcp_port(const struct omnimodbus_tcp *tcp); /* on which a server listens now */
 
 /* serial_linux.h; settings: baud, parity, stop bits, who switches RS-485 (nobody, the driver, or the
@@ -167,7 +167,7 @@ size_t omnimodbus_serial_poll_entries(const struct omnimodbus_serial *serial, st
 
 `serial_linux.h` names `struct pollfd` itself, because C99 does not allow the type name `omnimodbus_pollfd` in two headers.
 
-`struct omnimodbus_tcp` and `struct omnimodbus_serial` start with a `struct omnimodbus_transport`. `omnimodbus_tcp_server()` needs one slot for each connection and one for listening. It takes its address only in numbers, because a name could mean another interface than the caller thinks (SEC-5, *project-specific*). With port 0 the system chooses the port (common practice, but *not verified*: the POSIX pages in section 12 do not define it), and `omnimodbus_tcp_port()` tells it; the tests need this (*project-specific*).
+`struct omnimodbus_tcp` and `struct omnimodbus_serial` start with a `struct omnimodbus_transport`. `omnimodbus_tcp_server()` needs memory for one entry of `poll()` for each connection, and one more for listening. It takes its address only in numbers, because a name could mean another interface than the caller thinks (SEC-5, *project-specific*). With port 0 the system chooses the port (common practice, but *not verified*: the POSIX pages in section 12 do not define it), and `omnimodbus_tcp_port()` tells it; the tests need this (*project-specific*).
 
 ### Client (TCP client, RTU master)
 
@@ -255,7 +255,7 @@ In the settings, 0 means the default.
 static uint16_t holding[100];
 static struct omnimodbus_tables tables = {.holding_registers = {holding, 0, 100}};
 static struct omnimodbus_server_connection connections[4];
-static struct omnimodbus_tcp_slot slots[5];
+static omnimodbus_pollfd entries[5];
 
 struct omnimodbus_tcp tcp;
 struct omnimodbus_server server = {0};
@@ -266,7 +266,7 @@ const struct omnimodbus_server_settings settings = {
 	.connection_count = 4,
 };
 
-result = omnimodbus_tcp_server(&tcp, "0.0.0.0", OMNIMODBUS_TCP_PORT, slots, 5);
+result = omnimodbus_tcp_server(&tcp, "0.0.0.0", OMNIMODBUS_TCP_PORT, entries, 5);
 if (result == OMNIMODBUS_OK) {
 	result = omnimodbus_server_open(&server, &tcp.transport, &settings);
 }
@@ -608,7 +608,7 @@ The promise: no input from outside makes a step wait or stops another connection
 
 ### Traps for the implementation
 
-- **Zephyr, number of sockets:** one poll call takes 3 entries by default (`ZVFS_POLL_MAX`). An entry that waits for sending and receiving counts twice. A server with 4 clients needs 5. `omnimodbus_server_open()` returns `OMNIMODBUS_ERROR_SYSTEM` when the slots exceed the limit. The network stack has limits of its own: `NET_MAX_CONTEXTS` (6) and `NET_MAX_CONN` (4, or 8 with IPv4 and IPv6). A server with 4 clients needs 6 contexts: the listening one, the clients, and one for a new client that will be refused. Each serial line with an event descriptor needs one entry in the poll call and one in `ZVFS_EVENTFD_MAX`, which is 1 by default. The documentation and the example configuration name all four.
+- **Zephyr, number of sockets:** one poll call takes 3 entries by default (`ZVFS_POLL_MAX`). An entry that waits for sending and receiving counts twice. A server with 4 clients needs 5. `omnimodbus_server_open()` returns `OMNIMODBUS_ERROR_SYSTEM` when the entries exceed the limit. The network stack has limits of its own: `NET_MAX_CONTEXTS` (6) and `NET_MAX_CONN` (4, or 8 with IPv4 and IPv6). A server with 4 clients needs 6 contexts: the listening one, the clients, and one for a new client that will be refused. Each serial line with an event descriptor needs one entry in the poll call and one in `ZVFS_EVENTFD_MAX`, which is 1 by default. The documentation and the example configuration name all four.
 - **Zephyr, clock:** a kernel tick can be 10 ms on simulators and old drivers. The silence is rounded up to a tick and one is added, so replies get slower but no frame is cut. Real boards need at least 2000 ticks per second for 1.75 ms.
 - **Zephyr, hardware buffer:** if a UART interrupts only every 8 characters, 3.5 characters of silence appear inside a frame. `piece_gap` must then be larger. Only a board shows this.
 - **Zephyr, joined UARTs in QEMU:** the time of the emulated board runs ahead of the connection between the two. The test needs `CONFIG_QEMU_ICOUNT_SLEEP`.

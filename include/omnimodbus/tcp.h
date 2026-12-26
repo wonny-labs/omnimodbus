@@ -46,11 +46,6 @@ typedef struct zsock_pollfd omnimodbus_pollfd;
 typedef struct pollfd omnimodbus_pollfd;
 #endif
 
-/* Memory for one socket of a server. The member is private. */
-struct omnimodbus_tcp_slot {
-	omnimodbus_pollfd entry;
-};
-
 /* The object must stay in place while a client or server uses it. The members except transport are
  * private. */
 struct omnimodbus_tcp {
@@ -60,11 +55,11 @@ struct omnimodbus_tcp {
 	uint8_t current; /* the address in use, or the next one to try */
 	uint8_t untried; /* addresses left in this attempt */
 	bool connecting;
-	/* One for each channel, and for a server one more behind them, which listens. In entry, fd is
-	 * -1 when the socket is closed, and events are what wait() waits for. */
-	struct omnimodbus_tcp_slot *slots;
-	size_t slot_count;
-	struct omnimodbus_tcp_slot client_slot;
+	/* One for each channel, and for a server one more behind them, which listens. fd is -1 when
+	 * the socket is closed, and events are what wait() waits for. */
+	omnimodbus_pollfd *entries;
+	size_t entry_count;
+	omnimodbus_pollfd client_entry;
 	int accepted; /* a new client before assign() or reject(), else -1 */
 };
 
@@ -91,23 +86,25 @@ enum omnimodbus_result omnimodbus_tcp_client(struct omnimodbus_tcp *tcp, const c
  * tells it. On many systems, a port below 1024 needs a special right, and also OMNIMODBUS_TCP_PORT
  * is one.
  *
- * slots has one member for each client that can be connected, and one more for listening: at least
- * 2. It must stay in place as long as tcp. On Zephyr, CONFIG_ZVFS_POLL_MAX is the largest number;
- * with more, omnimodbus_server_open() returns OMNIMODBUS_ERROR_SYSTEM and system_error is ENOMEM.
+ * entries is memory for the sockets: one entry for each client that can be connected, and one more
+ * for listening, so at least 2. It must stay in place as long as tcp, and only the library uses it;
+ * for an own poll(), see omnimodbus_tcp_poll_entries(). On Zephyr, CONFIG_ZVFS_POLL_MAX is the
+ * largest number; with more, omnimodbus_server_open() returns OMNIMODBUS_ERROR_SYSTEM and
+ * system_error is ENOMEM.
  *
  * Returns OMNIMODBUS_OK, OMNIMODBUS_ERROR_ARGUMENT, or OMNIMODBUS_ERROR_SYSTEM. After an error,
  * omnimodbus_server_open() refuses the object. Nothing has to be freed: the only resources are
  * sockets, which omnimodbus_server_close() closes. Do not call this function for an object that a
  * server uses. */
 enum omnimodbus_result omnimodbus_tcp_server(struct omnimodbus_tcp *tcp, const char *address,
-					     uint16_t port, struct omnimodbus_tcp_slot *slots,
-					     size_t slot_count);
+					     uint16_t port, omnimodbus_pollfd *entries,
+					     size_t entry_count);
 
 /* The port on which a server listens now, or 0 if it does not listen. */
 uint16_t omnimodbus_tcp_port(const struct omnimodbus_tcp *tcp);
 
 /* For an own event loop: fills the entries of poll(), or of zsock_poll() on Zephyr, with what the
- * connections wait for now, and returns their number: up to 1 for a client, up to slot_count for a
+ * connections wait for now, and returns their number: up to 1 for a client, up to entry_count for a
  * server. If that is more than size, only size entries are filled. Call it again after each step. */
 size_t omnimodbus_tcp_poll_entries(const struct omnimodbus_tcp *tcp, omnimodbus_pollfd *entries,
 				   size_t size);

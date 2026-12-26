@@ -36,7 +36,7 @@
 #ifdef CONFIG_OMNIMODBUS_TCP
 #include <omnimodbus/tcp.h>
 
-BUILD_ASSERT(sizeof(struct omnimodbus_server_connection) + sizeof(struct omnimodbus_tcp_slot) <=
+BUILD_ASSERT(sizeof(struct omnimodbus_server_connection) + sizeof(omnimodbus_pollfd) <=
 	     CONNECTION_MAX);
 BUILD_ASSERT(sizeof(struct omnimodbus_client) + sizeof(struct omnimodbus_tcp) <= CONNECTION_MAX);
 #else

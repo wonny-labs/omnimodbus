@@ -67,7 +67,7 @@ static int begin_connect(struct omnimodbus_tcp *tcp)
 {
 	union os_address address;
 	os_socklen_t length = to_system_address(&tcp->addresses[tcp->current], &address);
-	int *descriptor = &tcp->client_slot.entry.fd;
+	int *descriptor = &tcp->client_entry.fd;
 	int error;
 
 	*descriptor = os_socket(address.any.sa_family, OS_SOCK_STREAM, OS_IPPROTO_TCP);
@@ -89,7 +89,7 @@ static int begin_connect(struct omnimodbus_tcp *tcp)
 /* The same for a connection that has begun. */
 static int continue_connect(struct omnimodbus_tcp *tcp)
 {
-	omnimodbus_pollfd entry = {.fd = tcp->client_slot.entry.fd, .events = OS_POLLOUT};
+	omnimodbus_pollfd entry = {.fd = tcp->client_entry.fd, .events = OS_POLLOUT};
 	int error = 0;
 	os_socklen_t length = sizeof(error);
 
@@ -100,7 +100,7 @@ static int continue_connect(struct omnimodbus_tcp *tcp)
 		error = errno;
 	}
 	if (error != 0) {
-		close_socket(&tcp->client_slot.entry.fd);
+		close_socket(&tcp->client_entry.fd);
 	}
 	return error;
 }
@@ -117,7 +117,7 @@ static enum omnimodbus_result tcp_open(void *context)
 
 	if (tcp->connecting) {
 		error = continue_connect(tcp);
-	} else if (tcp->client_slot.entry.fd != NO_SOCKET) {
+	} else if (tcp->client_entry.fd != NO_SOCKET) {
 		return OMNIMODBUS_ERROR_ARGUMENT;
 	} else {
 		tcp->untried = tcp->address_count;
@@ -161,7 +161,7 @@ static enum omnimodbus_result tcp_receive(void *context, size_t channel, uint8_t
 					  struct omnimodbus_received *received)
 {
 	struct omnimodbus_tcp *tcp = context;
-	ssize_t count = os_recv(tcp->slots[channel].entry.fd, data, size, 0);
+	ssize_t count = os_recv(tcp->entries[channel].fd, data, size, 0);
 
 	*received = (struct omnimodbus_received){.last_byte_us = system_now_us(context)};
 	if (count < 0) {
@@ -179,7 +179,7 @@ static enum omnimodbus_result tcp_send(void *context, size_t channel, const uint
 {
 	struct omnimodbus_tcp *tcp = context;
 	/* Without the flag, a closed connection ends the program with a signal. */
-	ssize_t sent = os_send(tcp->slots[channel].entry.fd, data, length, OS_MSG_NOSIGNAL);
+	ssize_t sent = os_send(tcp->entries[channel].fd, data, length, OS_MSG_NOSIGNAL);
 
 	*count = 0U;
 	if (sent < 0) {
@@ -197,15 +197,15 @@ static bool tcp_sent(void *context, size_t channel)
 	return true;
 }
 
-/* The slot of a channel, also of OMNIMODBUS_LISTENER. */
-static struct omnimodbus_tcp_slot *slot_of(struct omnimodbus_tcp *tcp, size_t channel)
+/* The entry of a channel, also of OMNIMODBUS_LISTENER. */
+static omnimodbus_pollfd *entry_of(struct omnimodbus_tcp *tcp, size_t channel)
 {
-	return &tcp->slots[channel == OMNIMODBUS_LISTENER ? tcp->slot_count - 1U : channel];
+	return &tcp->entries[channel == OMNIMODBUS_LISTENER ? tcp->entry_count - 1U : channel];
 }
 
 static void tcp_want(void *context, size_t channel, unsigned int events)
 {
-	slot_of(context, channel)->entry.events =
+	entry_of(context, channel)->events =
 		(short)(((events & OMNIMODBUS_WANT_RECEIVE) != 0U ? OS_POLLIN : 0) |
 			((events & OMNIMODBUS_WANT_SEND) != 0U ? OS_POLLOUT : 0));
 }
@@ -215,8 +215,8 @@ size_t omnimodbus_tcp_poll_entries(const struct omnimodbus_tcp *tcp, omnimodbus_
 {
 	size_t count = 0U;
 
-	for (size_t i = 0U; i < tcp->slot_count; i++) {
-		const omnimodbus_pollfd *from = &tcp->slots[i].entry;
+	for (size_t i = 0U; i < tcp->entry_count; i++) {
+		const omnimodbus_pollfd *from = &tcp->entries[i];
 		omnimodbus_pollfd entry = {.fd = from->fd, .events = from->events};
 
 		/* poll() reports a closed connection also without an event, so then there is no
@@ -248,15 +248,15 @@ static void client_wait(void *context, uint64_t until_us)
 static void tcp_close(void *context, size_t channel)
 {
 	struct omnimodbus_tcp *tcp = context;
-	struct omnimodbus_tcp_slot *slot = slot_of(tcp, channel);
+	omnimodbus_pollfd *entry = entry_of(tcp, channel);
 
 	if (tcp->connecting) {
 		/* This address did not answer in time, so the next attempt begins with another. */
 		take_next_address(tcp);
 	}
 	tcp->connecting = false;
-	slot->entry.events = 0;
-	close_socket(&slot->entry.fd);
+	entry->events = 0;
+	close_socket(&entry->fd);
 }
 
 static const struct omnimodbus_transport_ops client_ops = {
@@ -272,15 +272,9 @@ static const struct omnimodbus_transport_ops client_ops = {
 
 /* The server */
 
-/* poll() takes the slots of a server as its entries. */
-typedef char
-	slot_is_one_entry[sizeof(struct omnimodbus_tcp_slot) == sizeof(omnimodbus_pollfd) ? 1 : -1];
-
-static int poll_slots(struct omnimodbus_tcp *tcp, int timeout)
+static int poll_entries(struct omnimodbus_tcp *tcp, int timeout)
 {
-	/* Not &tcp->slots[0].entry: a C library that checks sizes takes that for one entry. */
-	return os_poll((omnimodbus_pollfd *)(void *)tcp->slots, (os_nfds_t)tcp->slot_count,
-		       timeout);
+	return os_poll(tcp->entries, (os_nfds_t)tcp->entry_count, timeout);
 }
 
 /* Listens on the address of the server. Returns 0 or an errno value; then there is no socket. */
@@ -288,13 +282,13 @@ static int begin_listen(struct omnimodbus_tcp *tcp)
 {
 	union os_address address;
 	os_socklen_t length = to_system_address(&tcp->addresses[0], &address);
-	int *descriptor = &slot_of(tcp, OMNIMODBUS_LISTENER)->entry.fd;
+	int *descriptor = &entry_of(tcp, OMNIMODBUS_LISTENER)->fd;
 	const int on = 1;
 	int error;
 
 #ifdef OS_POLL_MAX
 	/* Zephyr counts only open sockets, so the check below would not see this. */
-	if (tcp->slot_count > OS_POLL_MAX) {
+	if (tcp->entry_count > OS_POLL_MAX) {
 		return ENOMEM;
 	}
 #endif
@@ -317,7 +311,7 @@ static int begin_listen(struct omnimodbus_tcp *tcp)
 		error = errno;
 	}
 	/* The system may limit the entries of poll(). Then every wait would end at once. */
-	if (error == 0 && poll_slots(tcp, 0) < 0 && errno != EINTR) {
+	if (error == 0 && poll_entries(tcp, 0) < 0 && errno != EINTR) {
 		error = errno;
 	}
 	if (error != 0) {
@@ -330,7 +324,7 @@ static enum omnimodbus_result server_open(void *context)
 {
 	int error;
 
-	if (slot_of(context, OMNIMODBUS_LISTENER)->entry.fd != NO_SOCKET) {
+	if (entry_of(context, OMNIMODBUS_LISTENER)->fd != NO_SOCKET) {
 		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
 	error = begin_listen(context);
@@ -384,7 +378,7 @@ static enum omnimodbus_result server_accept(void *context, struct omnimodbus_add
 	union os_address address = {.v6 = {0}};
 	os_socklen_t length = sizeof(address);
 	int descriptor =
-		os_accept(slot_of(tcp, OMNIMODBUS_LISTENER)->entry.fd, &address.any, &length);
+		os_accept(entry_of(tcp, OMNIMODBUS_LISTENER)->fd, &address.any, &length);
 
 	if (descriptor < 0) {
 		return accept_error(tcp, errno);
@@ -402,7 +396,7 @@ static void server_assign(void *context, size_t channel)
 {
 	struct omnimodbus_tcp *tcp = context;
 
-	tcp->slots[channel].entry = (omnimodbus_pollfd){.fd = tcp->accepted};
+	tcp->entries[channel] = (omnimodbus_pollfd){.fd = tcp->accepted};
 	tcp->accepted = NO_SOCKET;
 }
 
@@ -412,11 +406,11 @@ static void server_reject(void *context)
 }
 
 /* poll() ignores a negative descriptor (POSIX, poll). This function makes one of the descriptor of
- * each slot without a wanted event, and in a second call the descriptor again. NO_SOCKET stays. */
+ * each entry without a wanted event, and in a second call the descriptor again. NO_SOCKET stays. */
 static void hide_or_show_unwanted(struct omnimodbus_tcp *tcp)
 {
-	for (size_t i = 0U; i < tcp->slot_count; i++) {
-		omnimodbus_pollfd *entry = &tcp->slots[i].entry;
+	for (size_t i = 0U; i < tcp->entry_count; i++) {
+		omnimodbus_pollfd *entry = &tcp->entries[i];
 
 		if (entry->events == 0) {
 			entry->fd = 2 * NO_SOCKET - entry->fd;
@@ -427,7 +421,7 @@ static void hide_or_show_unwanted(struct omnimodbus_tcp *tcp)
 static void server_wait(void *context, uint64_t until_us)
 {
 	hide_or_show_unwanted(context);
-	(void)poll_slots(context, system_poll_timeout(until_us));
+	(void)poll_entries(context, system_poll_timeout(until_us));
 	hide_or_show_unwanted(context);
 }
 
@@ -452,7 +446,7 @@ uint16_t omnimodbus_tcp_port(const struct omnimodbus_tcp *tcp)
 	struct omnimodbus_address found;
 
 	if (tcp->transport.ops != &server_ops ||
-	    os_getsockname(tcp->slots[tcp->slot_count - 1U].entry.fd, &address.any, &length) != 0 ||
+	    os_getsockname(tcp->entries[tcp->entry_count - 1U].fd, &address.any, &length) != 0 ||
 	    !from_system_address(&address, &found)) {
 		return 0U;
 	}
@@ -724,7 +718,7 @@ static void prepare(struct omnimodbus_tcp *tcp)
 {
 	*tcp = (struct omnimodbus_tcp){
 		.transport = {.context = tcp, .framing = OMNIMODBUS_FRAMING_TCP},
-		.client_slot = {{.fd = NO_SOCKET}},
+		.client_entry = {.fd = NO_SOCKET},
 		.accepted = NO_SOCKET,
 	};
 }
@@ -749,15 +743,15 @@ enum omnimodbus_result omnimodbus_tcp_client(struct omnimodbus_tcp *tcp, const c
 	if (result == OMNIMODBUS_OK) {
 		tcp->transport.ops = &client_ops;
 		tcp->transport.channel_count = 1U;
-		tcp->slots = &tcp->client_slot;
-		tcp->slot_count = 1U;
+		tcp->entries = &tcp->client_entry;
+		tcp->entry_count = 1U;
 	}
 	return result;
 }
 
 enum omnimodbus_result omnimodbus_tcp_server(struct omnimodbus_tcp *tcp, const char *address,
-					     uint16_t port, struct omnimodbus_tcp_slot *slots,
-					     size_t slot_count)
+					     uint16_t port, omnimodbus_pollfd *entries,
+					     size_t entry_count)
 {
 	enum omnimodbus_result result;
 
@@ -765,7 +759,7 @@ enum omnimodbus_result omnimodbus_tcp_server(struct omnimodbus_tcp *tcp, const c
 		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
 	prepare(tcp);
-	if (address == NULL || slots == NULL || slot_count < 2U) {
+	if (address == NULL || entries == NULL || entry_count < 2U) {
 		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
 	/* Not a name, and nothing else that the system takes for an address, such as "0" for all. */
@@ -776,12 +770,12 @@ enum omnimodbus_result omnimodbus_tcp_server(struct omnimodbus_tcp *tcp, const c
 	if (result != OMNIMODBUS_OK) {
 		return result;
 	}
-	for (size_t i = 0U; i < slot_count; i++) {
-		slots[i].entry = (omnimodbus_pollfd){.fd = NO_SOCKET};
+	for (size_t i = 0U; i < entry_count; i++) {
+		entries[i] = (omnimodbus_pollfd){.fd = NO_SOCKET};
 	}
 	tcp->transport.ops = &server_ops;
-	tcp->transport.channel_count = slot_count - 1U;
-	tcp->slots = slots;
-	tcp->slot_count = slot_count;
+	tcp->transport.channel_count = entry_count - 1U;
+	tcp->entries = entries;
+	tcp->entry_count = entry_count;
 	return OMNIMODBUS_OK;
 }

@@ -16,7 +16,7 @@ static uint16_t registers[100];
 /* The array, the address of its first register, the number of registers. */
 static struct omnimodbus_tables tables = {.holding_registers = {registers, 0, 100}};
 static struct omnimodbus_server_connection connections[4]; /* one for each client */
-static struct omnimodbus_tcp_slot slots[5];                /* one more than connections */
+static omnimodbus_pollfd entries[5];                       /* one more than connections */
 
 int main(void)
 {
@@ -28,7 +28,8 @@ int main(void)
 	};
 	struct omnimodbus_tcp tcp;
 	struct omnimodbus_server server = {0};
-	enum omnimodbus_result result = omnimodbus_tcp_server(&tcp, "127.0.0.1", OMNIMODBUS_TCP_PORT, slots, 5);
+	enum omnimodbus_result result = omnimodbus_tcp_server(&tcp, "127.0.0.1", OMNIMODBUS_TCP_PORT,
+							  entries, 5);
 
 	if (result == OMNIMODBUS_OK) {
 		result = omnimodbus_server_open(&server, &tcp.transport, &settings);

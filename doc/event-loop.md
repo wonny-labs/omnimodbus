@@ -75,7 +75,7 @@ enum omnimodbus_result run(struct omnimodbus_client *client, struct omnimodbus_t
 
 [`examples/machine`](../examples/machine/linux.c) is a server that shares one `poll()` with the work of its program. The code above is for Linux. On Zephyr, call `zsock_poll()` in place of `poll()`; `omnimodbus_pollfd` is the right type for both.
 
-- **Server:** use `omnimodbus_server_step()` with `omnimodbus_tcp_poll_entries()` and `omnimodbus_server_deadline()`. The array for `poll()` needs one entry for each slot. The deadline is often `OMNIMODBUS_NEVER`, when only a client can give the server something to do. A step of the server never returns `OMNIMODBUS_PENDING`: step again after each `poll()`.
+- **Server:** use `omnimodbus_server_step()` with `omnimodbus_tcp_poll_entries()` and `omnimodbus_server_deadline()`. The array for `poll()` needs as many entries as `omnimodbus_tcp_server()` got. The deadline is often `OMNIMODBUS_NEVER`, when only a client can give the server something to do. A step of the server never returns `OMNIMODBUS_PENDING`: step again after each `poll()`.
 - **Serial line:** use `omnimodbus_serial_poll_entries()` with a `struct pollfd` in place of `omnimodbus_tcp_poll_entries()`. Always step at the deadline: for a slave on Linux, it is never `OMNIMODBUS_NEVER`, and with `OMNIMODBUS_SERIAL_RTS` the port holds the line until you do.
 - **Serial line on Zephyr:** the call needs `CONFIG_OMNIMODBUS_SERIAL_POLL` and takes a `struct zsock_pollfd`. [Zephyr](zephyr.md#serial-line) has the options that go with it.
 - Get the entries again after each step, because they change.

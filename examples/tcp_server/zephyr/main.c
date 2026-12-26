@@ -10,11 +10,11 @@
 
 int main(void)
 {
-	static struct omnimodbus_tcp_slot slots[CLIENTS + 1U]; /* and one for listening */
+	static omnimodbus_pollfd entries[CLIENTS + 1U]; /* and one for listening */
 	static struct omnimodbus_tcp tcp;
 	static struct omnimodbus_server server;
 	enum omnimodbus_result result = omnimodbus_tcp_server(
-		&tcp, CONFIG_EXAMPLE_ADDRESS, CONFIG_EXAMPLE_PORT, slots, CLIENTS + 1U);
+		&tcp, CONFIG_EXAMPLE_ADDRESS, CONFIG_EXAMPLE_PORT, entries, CLIENTS + 1U);
 
 	if (result == OMNIMODBUS_OK) {
 		result = open_server(&server, &tcp.transport, 0U);

@@ -119,7 +119,7 @@ static enum omnimodbus_result run(struct omnimodbus_server *server, struct omnim
 int main(int argc, char **argv)
 {
 	static struct omnimodbus_server_connection connections[CLIENTS];
-	static struct omnimodbus_tcp_slot slots[CLIENTS + 1U]; /* and one for listening */
+	static omnimodbus_pollfd entries[CLIENTS + 1U]; /* and one for listening */
 	struct machine machine = {.temperature = 20.0f};
 	const struct omnimodbus_server_settings settings = {
 		.callbacks = &callbacks,
@@ -133,7 +133,7 @@ int main(int argc, char **argv)
 	uint16_t port;
 
 	if (argc == 3 && get_number(argv[2], 0, &port)) {
-		result = omnimodbus_tcp_server(&tcp, argv[1], port, slots, CLIENTS + 1U);
+		result = omnimodbus_tcp_server(&tcp, argv[1], port, entries, CLIENTS + 1U);
 	}
 	if (result == OMNIMODBUS_ERROR_ARGUMENT) {
 		fprintf(stderr,

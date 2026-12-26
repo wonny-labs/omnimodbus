@@ -150,8 +150,7 @@ In the settings, 0 means the default. `callbacks`, `connections` and `connection
 | `omnimodbus_tcp_port()` | The port on which a server listens now |
 | `omnimodbus_tcp_poll_entries()` | What to wait for, for your own `poll()` |
 | `struct omnimodbus_tcp` | The connection; give its member `transport` to the open call |
-| `struct omnimodbus_tcp_slot` | Memory for one socket of a server |
-| `omnimodbus_pollfd` | An entry of `poll()`, or of `zsock_poll()` on Zephyr |
+| `omnimodbus_pollfd` | An entry of `poll()`, or of `zsock_poll()` on Zephyr. A server needs memory for one for each client, and one more |
 | `OMNIMODBUS_TCP_PORT` | 502 |
 | `OMNIMODBUS_UNIT_TCP` | 255, the unit of a device that is connected directly by TCP |
 | `OMNIMODBUS_TCP_ADDRESSES` | How many addresses of a host name are kept: 4 |

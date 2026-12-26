@@ -55,7 +55,7 @@ static bool get_arguments(int argc, char **argv, const char **address, uint16_t 
 
 int main(int argc, char **argv)
 {
-	static struct omnimodbus_tcp_slot slots[CLIENTS + 1U]; /* and one for listening */
+	static omnimodbus_pollfd entries[CLIENTS + 1U]; /* and one for listening */
 	struct omnimodbus_tcp tcp;
 	struct omnimodbus_server server = {0};
 	enum omnimodbus_result result = OMNIMODBUS_ERROR_ARGUMENT;
@@ -63,7 +63,7 @@ int main(int argc, char **argv)
 	uint16_t port;
 
 	if (get_arguments(argc, argv, &address, &port)) {
-		result = omnimodbus_tcp_server(&tcp, address, port, slots, CLIENTS + 1U);
+		result = omnimodbus_tcp_server(&tcp, address, port, entries, CLIENTS + 1U);
 	}
 	if (result == OMNIMODBUS_ERROR_ARGUMENT) {
 		fprintf(stderr, USAGE, argv[0]);
