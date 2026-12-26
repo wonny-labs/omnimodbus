@@ -53,7 +53,9 @@ struct omnimodbus_client_settings {
 	uint32_t broadcast_ms;
 	/* How often to send a request again that got no valid reply: 0. An exception is a valid
 	 * reply. The server may have carried out a request although its reply was lost, so a repeated
-	 * write can be carried out twice. The result is that of the last try. */
+	 * write can be carried out twice. The result is that of the last try. After an error that
+	 * closes the connection or port, a retry also needs reconnect, and a request connects again
+	 * only once, however many retries it has. */
 	uint32_t retries;
 	/* Connect again, or open the port again, when a request finds the connection closed. A request
 	 * tries this once. */
@@ -115,7 +117,9 @@ struct omnimodbus_client {
  * must be zero-initialised or closed. The transport must stay in place until
  * omnimodbus_client_close(), and serves one client.
  *
- * Returns OMNIMODBUS_OK or OMNIMODBUS_ERROR_ARGUMENT, also for the transport of a server. */
+ * Returns OMNIMODBUS_OK or OMNIMODBUS_ERROR_ARGUMENT, also for the transport of a server, or when
+ * the client is open already; then it goes on. After an error of its connection, too, it is open
+ * until omnimodbus_client_close(). */
 enum omnimodbus_result omnimodbus_client_open(struct omnimodbus_client *client,
 					      struct omnimodbus_transport *transport,
 					      const struct omnimodbus_client_settings *settings);

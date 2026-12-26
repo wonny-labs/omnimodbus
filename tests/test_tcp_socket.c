@@ -384,6 +384,50 @@ static void no_socket_is_left_open(void)
 	(void)close(listener);
 }
 
+/* An open client goes on when a program opens it once more, while it connects and later. */
+static void a_second_open_is_refused_and_the_client_goes_on(void)
+{
+	uint16_t port = 0U;
+	int listener = loopback_listen(AF_INET, &port, 4);
+	int before = lowest_free_descriptor();
+	int peer = -1;
+
+	open_client("127.0.0.1", port, NULL);
+	CHECK(tcp.connecting);
+	CHECK_INT(omnimodbus_client_open(&client, &tcp.transport, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	exchange(listener, &peer, 1);
+	CHECK_INT(omnimodbus_client_open(&client, &tcp.transport, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	exchange(listener, &peer, 2);
+	omnimodbus_client_close(&client);
+	(void)close(peer);
+	CHECK_INT(lowest_free_descriptor(), before);
+	(void)close(listener);
+}
+
+/* A transport serves one client. Another one must not take the connection away. */
+static void a_second_client_on_an_open_transport_gets_an_error(void)
+{
+	struct omnimodbus_client other = {0};
+	uint16_t other_value = 0x7777U;
+	uint16_t port = 0U;
+	int listener = loopback_listen(AF_INET, &port, 4);
+	int before = lowest_free_descriptor();
+	int peer = -1;
+
+	open_client("127.0.0.1", port, NULL);
+	exchange(listener, &peer, 1);
+	CHECK_INT(omnimodbus_client_open(&other, &tcp.transport, NULL), OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_read_holding_registers(&other, OMNIMODBUS_UNIT_TCP, 1, 1, &other_value),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(other_value, 0x7777);
+	omnimodbus_client_close(&other);
+	exchange(listener, &peer, 2);
+	omnimodbus_client_close(&client);
+	(void)close(peer);
+	CHECK_INT(lowest_free_descriptor(), before);
+	(void)close(listener);
+}
+
 /* The client gives up an attempt when its time is over. */
 static void an_attempt_that_was_given_up_moves_on_to_the_next_address(void)
 {
@@ -478,6 +522,8 @@ int main(void)
 	RUN(a_wait_ends_with_the_event_or_the_time);
 	RUN(the_socket_has_its_options);
 	RUN(no_socket_is_left_open);
+	RUN(a_second_open_is_refused_and_the_client_goes_on);
+	RUN(a_second_client_on_an_open_transport_gets_an_error);
 	RUN(an_attempt_that_was_given_up_moves_on_to_the_next_address);
 	RUN(a_silent_address_ends_in_time_and_the_next_try_takes_the_other);
 	return check_result();

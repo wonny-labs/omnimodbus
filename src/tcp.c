@@ -117,6 +117,8 @@ static enum omnimodbus_result tcp_open(void *context)
 
 	if (tcp->connecting) {
 		error = continue_connect(tcp);
+	} else if (tcp->client_slot.entry.fd != NO_SOCKET) {
+		return OMNIMODBUS_ERROR_ARGUMENT;
 	} else {
 		tcp->untried = tcp->address_count;
 		error = begin_connect(tcp);

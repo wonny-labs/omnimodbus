@@ -423,6 +423,20 @@ static void the_first_request_reports_why_the_port_does_not_open(void)
 	}
 }
 
+/* Otherwise the client would forget the port, and nothing could close it. */
+static void a_second_open_is_refused_and_close_still_closes_the_port(void)
+{
+	begin(NULL);
+	CHECK(serial.entry.fd >= 0);
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	omnimodbus_client_close(&client);
+	CHECK_INT(serial.entry.fd, -1);
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+	CHECK(serial.entry.fd >= 0);
+	end();
+}
+
 static void what_the_driver_cannot_do_is_not_supported(void)
 {
 	static const struct omnimodbus_serial_settings switching[] = {
@@ -572,6 +586,7 @@ int main(void)
 	RUN(closing_does_not_wait_for_unsent_bytes);
 	RUN(sent_is_true_after_the_time_of_the_bytes);
 	RUN(the_first_request_reports_why_the_port_does_not_open);
+	RUN(a_second_open_is_refused_and_close_still_closes_the_port);
 	RUN(what_the_driver_cannot_do_is_not_supported);
 	RUN(a_port_that_is_gone_is_opened_again);
 	RUN(the_times_follow_from_the_settings);

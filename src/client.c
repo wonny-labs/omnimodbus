@@ -145,6 +145,10 @@ enum omnimodbus_result omnimodbus_client_open(struct omnimodbus_client *client,
 	if (client == NULL || transport == NULL || transport->ops == NULL) {
 		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
+	/* An open client would lose its connection or its port. */
+	if (client->transport != NULL) {
+		return OMNIMODBUS_ERROR_ARGUMENT;
+	}
 	/* A server's transport listens; it does not connect. */
 	if (transport->ops->accept != NULL) {
 		return OMNIMODBUS_ERROR_ARGUMENT;

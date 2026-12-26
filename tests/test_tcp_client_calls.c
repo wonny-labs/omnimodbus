@@ -383,6 +383,26 @@ static void a_closed_client_can_be_opened_again(void)
 	omnimodbus_client_close(&client);
 }
 
+/* The program must close the client first, also when the connection has ended. */
+static void an_open_client_refuses_a_second_open_and_goes_on(void)
+{
+	uint16_t value = 0;
+
+	OPEN_WITH_REPLY(0x03, 0x02, 0x00, 0x01);
+	CHECK_INT(omnimodbus_client_open(&client, &sim.transport, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(sim.opens, 1);
+	CHECK_INT(omnimodbus_read_holding_registers(&client, UNIT, 0, 1, &value), OMNIMODBUS_OK);
+	CHECK_INT(value, 1);
+
+	sim.closed_us = sim.now_us;
+	CHECK_INT(omnimodbus_read_holding_registers(&client, UNIT, 0, 1, &value),
+		  OMNIMODBUS_ERROR_CLOSED);
+	CHECK_INT(omnimodbus_client_open(&client, &sim.transport, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(sim.opens, 1);
+	omnimodbus_client_close(&client);
+	CHECK_INT(sim.closes, 1);
+}
+
 int main(void)
 {
 	RUN(reads_bits);
@@ -399,5 +419,6 @@ int main(void)
 	RUN(wrong_arguments_send_nothing);
 	RUN(a_client_that_is_not_open_refuses_calls);
 	RUN(a_closed_client_can_be_opened_again);
+	RUN(an_open_client_refuses_a_second_open_and_goes_on);
 	return check_result();
 }
