@@ -61,7 +61,7 @@ With `omnimodbus_table_callbacks`, the data are up to four arrays in a `struct o
 - **Each array has a start address,** so the data can begin at 1000, for example, without a gap in memory.
 - **What does not exist is refused:** exception 2 for an address outside an array, exception 1 for a table that you leave out.
 - **Your program reads and writes the arrays** between two calls of the server. If another thread does so, it needs [a lock](event-loop.md#threads).
-- **The tables answer every unit.**
+- **The tables answer every unit.** The *unit* is the address of a device, also called slave ID, and each request has one.
 
 ## Your own data functions
 

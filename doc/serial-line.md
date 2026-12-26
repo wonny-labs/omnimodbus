@@ -1,6 +1,6 @@
 # Use a serial line
 
-For a developer who writes the master or a slave of a Modbus RTU line. The programs are for Linux; [on Zephyr](zephyr.md#serial-line), only the way to name the port differs.
+For a developer who writes the master or a slave of a Modbus RTU (Remote Terminal Unit) line, the binary form of Modbus on a serial line. A *unit* is the address of a device on the line, also called slave ID. The programs are for Linux; [on Zephyr](zephyr.md#serial-line), only the way to name the port differs.
 
 **Modbus has no login and no encryption.** Use a client or server only on a protected network; [Security](../SECURITY.md) says more.
 

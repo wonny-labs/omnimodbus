@@ -12,10 +12,10 @@ OmniModbus is a C99 library for Modbus on Linux and Zephyr. It is for developers
 |---|---|---|
 | TCP client | yes | yes, 4.4 or later |
 | TCP server, for several clients | yes | yes, 4.4 or later |
-| RTU master (serial line) | yes | yes, 4.5 |
-| RTU slave (serial line) | yes | yes, 4.5 |
+| RTU (Remote Terminal Unit) master, on a serial line | yes | yes, 4.5 |
+| RTU slave, on a serial line | yes | yes, 4.5 |
 
-- **All common function codes:** 1 to 6, 15, 16, 17, 22 and 23. You can add any other code yourself.
+- **Function codes:** 1 to 6, 15, 16, 17, 22 and 23. You can add any other code yourself.
 - **Two ways to call it:** blocking calls, one for each request; or steps for your own event loop, which do not wait, with [three exceptions](doc/event-loop.md#when-a-call-can-wait).
 - **Your program supplies all memory.** The library does not use the heap and starts no thread. On Linux, only the host name lookup of the C library may use the heap.
 - **Not there yet:** a gateway between TCP and a serial line, ASCII mode, and TLS (Modbus Security).

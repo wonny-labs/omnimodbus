@@ -2,7 +2,7 @@
 
 For a developer of Zephyr firmware. The calls are the same as on Linux; this page has what differs: the settings of the network and the serial line. [Add OmniModbus to a build](build.md#zephyr) comes first, and [Getting started](getting-started.md#zephyr) runs the examples in Zephyr's simulator.
 
-The library was not yet tested on a real board.
+The library was not yet tested on a real board. The two code parts below, for the serial line, were not compiled as printed.
 
 ## TCP
 

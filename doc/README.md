@@ -4,7 +4,7 @@ This page lists every document and says who needs it. If you are new, read the [
 
 ## Guides
 
-Each guide is about one task.
+Each guide is about one task. The programs in the guides were compiled, except the one for Zephyr. Not all were run as printed; the tests run those in [`examples/`](../examples/README.md).
 
 | You want to | Read |
 |---|---|

@@ -115,6 +115,9 @@ int main(int argc, char **argv)
 	}
 	if (result == OMNIMODBUS_OK) {
 		result = watch(&client, &tcp, count);
+	} else if (result == OMNIMODBUS_ERROR_SYSTEM) {
+		fprintf(stderr, "%s: %s\n", omnimodbus_result_text(result),
+			strerror(tcp.transport.system_error));
 	} else {
 		fprintf(stderr, "%s\n", omnimodbus_result_text(result));
 	}

@@ -6,19 +6,22 @@ For a developer whose client or master must go on when a device is slow, away or
 
 ## What the result says
 
-Every call returns an `enum omnimodbus_result`, and `omnimodbus_result_text()` has a text for it. Do this:
+Every request returns an `enum omnimodbus_result`, and so does `omnimodbus_tcp_client()`. `omnimodbus_result_text()` has a text for it. Before you send a write again, read [Was the write carried out?](#was-the-write-carried-out)
 
 | Result | Meaning | What to do |
 |---|---|---|
 | `OMNIMODBUS_OK` | Done | – |
 | 1 to 3: `OMNIMODBUS_ILLEGAL_FUNCTION`, `OMNIMODBUS_ILLEGAL_DATA_ADDRESS`, `OMNIMODBUS_ILLEGAL_DATA_VALUE` | The device refuses the request | Compare the request with the manual of the device. The same request usually fails again |
-| 4 to 0x0B | The device or a gateway has a problem | Try again later |
+| 5: `OMNIMODBUS_ACKNOWLEDGE` | The server is still working on the request | Do not send a write again. Read the value back later |
+| 0x0B: `OMNIMODBUS_GATEWAY_TARGET_FAILED` | A gateway got no reply from the device. The device may have carried out a write all the same | Read the value back before you send a write again |
+| Any other from 4 to 0x0A | The device or a gateway has a problem | Try again later |
 | `OMNIMODBUS_ERROR_ARGUMENT`, `OMNIMODBUS_ERROR_BUSY` | The call is wrong, and nothing was sent | Correct the program |
-| `OMNIMODBUS_ERROR_TIMEOUT` | No reply in time, or no connection | Go on with the next call. If the connection was closed, that call says so |
+| `OMNIMODBUS_ERROR_TIMEOUT` | No reply in time, or no connection | Go on with the next call. If the connection was closed, that call says so. On a serial line, a late reply can pass for the reply to the next request, so [`reply_ms`](#time-limits) must be long enough |
 | `OMNIMODBUS_ERROR_CLOSED` | There is no connection any more | [Connect again](#connect-again) |
 | `OMNIMODBUS_ERROR_SYSTEM` | A call of the system failed, for example because nobody listens | Read the `errno` value in `tcp.transport.system_error`, or `serial.transport.system_error`; then connect again |
 | `OMNIMODBUS_ERROR_NOT_SUPPORTED` | The driver of the serial port cannot do what the settings ask for | Change the [settings of the line](serial-line.md#master) |
 | `OMNIMODBUS_ERROR_CHECKSUM`, `OMNIMODBUS_ERROR_LINE` | Serial line: the reply is damaged | Try again. If it happens often, check the settings of the line, the wiring and `local_echo` |
+| `OMNIMODBUS_ERROR_HOST` | `omnimodbus_tcp_client()` did not find the host name | Check the name and the name server, or give the address in numbers. On Zephyr, a name needs [`CONFIG_DNS_RESOLVER`](zephyr.md#tcp) |
 | Any other | The reply is wrong | Try again. If it happens always, look at the frames with a [trace](#look-at-the-frames) |
 
 The [API reference](api.md#results) lists all results.
