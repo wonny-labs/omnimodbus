@@ -4,7 +4,7 @@ For the engineers who design, build and test the library. It says what the libra
 
 Status: **approved** by the owner on 2026-12-25, with the [decisions](#8-decisions) as recommended. The examples (EXA-1, EXA-2) were added on the owner's request on the same day. On 2026-12-26 the owner decided that section 3 is the library's own feature list ([decision 11](#8-decisions)); no requirement was dropped.
 
-**In short:** OmniModbus is a C library for all four Modbus roles, TCP client and server and RTU master and slave, on Linux and Zephyr. Version 1.0 has 16 function codes and a way to add more, a gateway from TCP to a serial line, and the other features of section 3. It uses no heap and no vendor driver, and a call never waits unless the caller asks for it, apart from the exceptions in QUA-1.
+**In short:** OmniModbus is a C library for all four Modbus roles, TCP client and server and RTU master and slave, on Linux and Zephyr. Version 1.0 has 11 function codes and a way to add more, and the other features of section 3. A gateway from TCP to a serial line and the function codes 43/14, 8, 7, 11 and 12 come after 1.0. It uses no heap and no vendor driver, and a call never waits unless the caller asks for it, apart from the exceptions in QUA-1.
 
 ## 1. Purpose and users
 
@@ -64,7 +64,7 @@ What a user of the library can do, and where it is required. The README [says wh
 | Server: listen, accept, receive, reply, reply with an exception | 1.0 | SRV-1 |
 | Data tables in memory with a start address for each | 1.0 | SRV-2 |
 | Allocation of these tables by the library | Not planned | The caller supplies the memory (QUA-4) |
-| Gateway: forward requests from TCP to a serial line | 1.0 | SRV-5 |
+| Gateway: forward requests from TCP to a serial line | Later | SRV-5 |
 | Time limits for connecting, for a reply, for a gap inside a message and for an idle connection | 1.0 | API-3 |
 | Connect again after a lost connection; repeat a request without a reply | 1.0 | API-5, API-6 |
 | RS-232, and RS-485 switched by the Linux kernel | 1.0 | SER-6 |
@@ -87,16 +87,16 @@ What a user of the library can do, and where it is required. The README [says wh
 | ID | Priority | Codes | Client | Server | Release |
 |---|---|---|---|---|---|
 | FC-1 | 1 | 1, 2, 3, 4, 5, 6, 15, 16, 17, 22, 23 | yes | yes | 1.0 |
-| FC-2 | 2 | 43/14 (read device identification): basic, regular, extended and one object | yes | yes | 1.0 |
-| FC-3 | 3 | 8 (diagnostics): echo of data, and the counters of the serial line | yes | serial only | 1.0 |
-| FC-4 | 4 | 7 (exception status), 11 (event counter), 12 (event log) | yes | serial only | 1.0 |
+| FC-2 | 2 | 43/14 (read device identification): basic, regular, extended and one object | yes | yes | Later |
+| FC-3 | 3 | 8 (diagnostics): echo of data, and the counters of the serial line | yes | serial only | Later |
+| FC-4 | 4 | 7 (exception status), 11 (event counter), 12 (event log) | yes | serial only | Later |
 | FC-5 | 5 | 20, 21 (file records), 24 (FIFO queue) | yes | yes | Later |
 | FC-6 | – | 43/13 (CANopen) | no | no | Not planned |
 | FC-7 | 2 | Any other code, with the caller's own function on the server and a raw request on the client | yes | yes | 1.0 |
 
-- FC-2 comes first after FC-1: it works on TCP and serial, and it is the standard way to ask a device what it is.
+- Of these codes for later, FC-2 comes first: it works on TCP and serial, and it is the standard way to ask a device what it is.
 - FC-3 and FC-4 are "serial line only" in the specification, so a TCP server answers them with exception 1 by default. Code 17 has the same mark, but works on both (*project-specific*), because the application decides: a server answers it only if the application supplies the data.
-- FC-5 can wait, because FC-7 already lets an application use these codes.
+- FC-2 to FC-5 can wait, because FC-7 already lets an application use these codes.
 - FC-6 needs the CANopen specification of another organisation.
 
 **Accepted when**, for each code: unit tests cover the smallest and largest quantity, one above it, the end of the address range, each wrong length and each exception; and an interop test passes where another implementation offers the code.
@@ -119,7 +119,7 @@ What a user of the library can do, and where it is required. The README [says wh
 | SRV-2 | For the simple case, the application supplies four arrays with start addresses and no function | 1.0 | Interop: a server example with at most 30 lines |
 | SRV-3 | When a write is refused, the ready-made tables of SRV-2 are unchanged | 1.0 | Unit test for codes 5, 6, 15, 16, 22 and 23 |
 | SRV-4 | The application can take a lock for the whole of one request | 1.0 | Unit test: a second thread never sees half of a write |
-| SRV-5 | A gateway forwards TCP requests to a serial line. It answers exception 0x0A when it cannot forward, and 0x0B when the device does not answer | 1.0 | Interop: two TCP clients and two slaves |
+| SRV-5 | A gateway forwards TCP requests to a serial line. It answers exception 0x0A when it cannot forward, and 0x0B when the device does not answer | Later | Interop: two TCP clients and two slaves |
 
 ## 6. Platforms and quality
 
@@ -139,7 +139,7 @@ What a user of the library can do, and where it is required. The README [says wh
 | QUA-6 | At most 1 KiB of memory for each TCP connection, at most 2 KiB for each serial line, and at most 1.5 KiB of stack in the library's own functions. Proposed limits; the [design](design.md#8-threads-and-memory) has the measured values | 1.0 | Build: a size check on a 32-bit target; a stack report |
 | QUA-7 | C99 without warnings; headers usable from C++ | 1.0 | Build with GCC and Clang, warnings as errors, and one C++ file that includes every header |
 | QUA-8 | Every function that reads received bytes is fuzzed | 1.0 | One hour for each fuzz target before a release, with AddressSanitizer and UndefinedBehaviorSanitizer, without a finding |
-| QUA-9 | Interoperability with libmodbus in all four roles, and with a second implementation (pymodbus, BSD licence) for what libmodbus does not offer | 1.0 | Interop tests run before each release; a bench run with one real RS-485 line on Linux and on one Zephyr board |
+| QUA-9 | Interoperability with libmodbus in all four roles. After 1.0, also with a second implementation (pymodbus, BSD licence) for what libmodbus does not offer | 1.0 | Interop tests run before each release; a bench run with one real RS-485 line on Linux and on one Zephyr board |
 
 **Examples:**
 

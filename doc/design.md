@@ -522,6 +522,8 @@ This timed release is a *project-specific workaround*. The release depends neith
 
 ## 7. Gateway
 
+The gateway comes after 1.0 (SRV-5).
+
 ```c
 enum omnimodbus_result omnimodbus_gateway_open(struct omnimodbus_gateway *gateway, struct omnimodbus_transport *tcp,
 				 struct omnimodbus_transport *serial,
@@ -629,11 +631,11 @@ These hold for all code and are checked in every step: PLT-1, PLT-3, PLT-4, PLT-
 | 6 | RTU master on Linux with kernel RS-485; example | 3 | SER-8 | 700 + 900 |
 | 7 | RTU slave on Linux; example | 4, 6 | ROL-2, SER-3, SER-5, SER-7, SER-10, FC-1, FC-7, API-2, API-8 | 400 + 900 |
 | 8 | RTU master and slave on Zephyr; examples; build options for roles | 5, 7 | ROL-1, ROL-3, SER-2, SER-4, API-4, PLT-2, QUA-6, EXA-1, EXA-2 | 600 + 600 |
-| 9 | Units 248 to 255; RTS by the library or the caller | 7 | API-9 | 250 + 300 |
-| 10 | Gateway | 5, 7 | SRV-5, PLT-5 | 350 + 500 |
-| 11 | Device identification (43/14) | 4 | FC-2 | 300 + 400 |
-| 12 | Codes 8, 7, 11 and 12 with the counters of the line | 7 | FC-3, FC-4 | 400 + 500 |
-| 13 | Bench runs, long fuzzing, second interop partner. Then 1.0, on the owner's word | all | SER-1, SER-6, API-7, QUA-8, QUA-9 | small |
+| 9 | Units 248 to 255; RTS by the library or the caller | 7 | API-9, PLT-5 | 250 + 300 |
+| 10 | Gateway (after 1.0) | 5, 7 | SRV-5 | 350 + 500 |
+| 11 | Device identification (43/14) (after 1.0) | 4 | FC-2 | 300 + 400 |
+| 12 | Codes 8, 7, 11 and 12 with the counters of the line (after 1.0) | 7 | FC-3, FC-4 | 400 + 500 |
+| 13 | Bench runs, long fuzzing. Then 1.0, on the owner's word | 1 to 9 | SER-1, SER-6, API-7, QUA-8, QUA-9 | small |
 
 **The serial examples on one PC:** the master drops bytes that come before its request can have left at the set baud rate (section 6). A pseudo terminal passes bytes on at once, so our slave answers earlier than that, and the examples (EXA-1) would fail with time-outs. The program that joins the two pseudo terminals therefore holds each frame for the time of a real line (*project-specific workaround*, in the tests only). Rejected:
 
@@ -644,7 +646,7 @@ These hold for all code and are checked in every step: PLT-1, PLT-3, PLT-4, PLT-
 
 SER-1, SER-6 and API-7 wait for the bench, because pseudo terminals have neither a baud rate nor parity nor a direction signal. The baud rates of SER-1 need two real adapters, or one adapter and one board.
 
-**First target, 2026-12-31:** steps 1 to 10 on Linux and Zephyr, as a 0.x release. Zephyr is part of this target, not an extra. If time runs short, this is left out first, in this order: the gateway (step 10), then step 9. Not left out: a role, a platform, the examples, and the tests of a step. Steps 11 to 13 come after the target.
+**First target, 2026-12-31:** steps 1 to 9 on Linux and Zephyr, as a 0.x release. Zephyr is part of this target, not an extra. If time runs short, step 9 is left out first. Not left out: a role, a platform, the examples, and the tests of a step. Step 13 comes after the target; steps 10 to 12 come after 1.0.
 
 **Versions** (requirements, decision 12): 0.1.0-alpha has steps 1 to 8. A beta has steps 1 to 12, and a release candidate follows the bench runs of step 13.
 
