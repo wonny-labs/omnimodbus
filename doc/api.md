@@ -21,7 +21,7 @@ For a developer who looks for a call, a setting or a result. This page lists wha
 
 ## Results
 
-Every call that can fail returns `enum omnimodbus_result`. `omnimodbus_result_text()` gives a short English text for it. Do not store a result in 8 bits.
+Most calls that can fail return `enum omnimodbus_result`. **The calls that build a message return its length instead, and 0 when they fail:** `omnimodbus_request_*()`, `omnimodbus_tcp_frame_finish()`, `omnimodbus_rtu_frame_finish()` and `omnimodbus_server_reply()`. `omnimodbus_result_text()` gives a short English text for a result. Do not store a result in 8 bits.
 
 | Value | Name | Meaning |
 |---|---|---|
@@ -123,7 +123,7 @@ In the settings, 0 means the default. `callbacks`, `connections` and `connection
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `callbacks`, `context` | – | The data, and a pointer that all functions below get |
+| `callbacks`, `context` | – | The data, and a pointer for the callbacks and for `accept`, `begin` and `end` |
 | `connections`, `connection_count` | – | Memory for the clients, and how many can be connected at the same time |
 | `unit` | – | Serial line: the unit of this slave, 1 to 247 |
 | `request_age_ms` | 500 | Serial line: how old a request may be when its reply begins |

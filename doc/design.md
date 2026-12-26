@@ -298,7 +298,7 @@ The ready-made tables check the whole range before they write (SRV-3). Coils are
 | Gap inside a TCP message | off | API-3 |
 | Time for one TCP message, first to last byte | 5 s | SEC-2. A limit for the gap alone would let a client send one byte at a time for minutes |
 | Time to take a reply | 5 s | SEC-2. It ends a connection only when the system's buffers are full, see section 9 |
-| Close a connection without requests | off | A quiet client is no fault. SEC-3 frees its place when another client needs it |
+| Close a connection without requests | off | A quiet client is no fault. When another client needs the place, SEC-3 frees it after the idle time in the next row |
 | Idle time before a new client may take the place | 60 s | SEC-3 |
 
 ### Trace

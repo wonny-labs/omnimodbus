@@ -1,6 +1,6 @@
 # User guide of OmniModbus
 
-For a developer who writes a Modbus client, server, master or slave with this library. Each chapter starts with a program that works, followed by what you must know for real use. If you have not run the library yet, begin with [Getting started](getting-started.md). The [API reference](api.md) lists all calls, and the headers hold the full contract of each.
+For a developer who writes a Modbus client, server, master or slave with this library. The chapters on the server, the master and the slave start with a complete, short program; the one of the client is in the README. These programs were compiled on Linux, but not run as printed; the programs in `examples/` are run by the tests. What you must know for real use follows. If you have not run the library yet, begin with [Getting started](getting-started.md). The [API reference](api.md) lists all calls, and the headers hold the full contract of each.
 
 - [Add it to a build](#add-it-to-a-build)
 - [TCP client](#tcp-client), [TCP server](#tcp-server)
@@ -311,7 +311,7 @@ The callbacks run in the thread that calls the server, and all clients wait whil
 - A callback gets only a valid quantity and an address range inside 0 to 65535. It refuses the addresses that its own tables do not have.
 - One request is one call for the whole block, also when it writes 123 registers. Codes 22 and 23 are the exception: code 22 makes a read and a write call, and code 23 a read, a write and a second read call.
 - **A write callback that refuses must not have stored any part of the write**, because the client reads an exception as "nothing changed". The first read of code 23 only shows that the read is allowed, before anything is written. If the second one is refused all the same, the write stays.
-- **Other function codes:** the callback `other_function` gets every code from 1 to 127 that has no callback of its own. Without it, the client gets exception 1.
+- **Other function codes:** the callback `other_function` gets every code from 1 to 127 except 1 to 6, 15, 16, 17, 22 and 23. Those never reach it, also when their own callback is `NULL`. Without `other_function`, the client gets exception 1.
 
 ## Threads
 

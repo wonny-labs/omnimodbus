@@ -52,7 +52,7 @@ Reasons for the limits:
 
 ## 3. Features
 
-What a user of the library can do, and where it is required. The status of each release is in the [README](../README.md#what-works-today).
+What a user of the library can do, and where it is required. The README [says what the current version can do](../README.md#what-works-today).
 
 | Feature | Release | Requirement or reason |
 |---|---|---|
@@ -95,7 +95,7 @@ What a user of the library can do, and where it is required. The status of each 
 | FC-7 | 2 | Any other code, with the caller's own function on the server and a raw request on the client | yes | yes | 1.0 |
 
 - FC-2 comes first after FC-1: it works on TCP and serial, and it is the standard way to ask a device what it is.
-- FC-3 and FC-4 are "serial line only" in the specification, so a TCP server answers them with exception 1 by default. Code 17 has the same mark, but works on both (*project-specific*). A server answers it only if the application supplies the data.
+- FC-3 and FC-4 are "serial line only" in the specification, so a TCP server answers them with exception 1 by default. Code 17 has the same mark, but works on both (*project-specific*), because the application decides: a server answers it only if the application supplies the data.
 - FC-5 can wait, because FC-7 already lets an application use these codes.
 - FC-6 needs the CANopen specification of another organisation.
 
