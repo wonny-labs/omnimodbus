@@ -81,7 +81,7 @@ The ready-made tables serve all codes with a name in this table, except 17. With
 | Name | Purpose |
 |---|---|
 | The calls of [Function codes](#function-codes) | Send one request and wait for the reply |
-| `omnimodbus_client_open()` | Starts to connect, or opens the port |
+| `omnimodbus_client_open()` | Starts to connect, or opens the port, and reports what fails at once |
 | `omnimodbus_client_close()` | Closes the connection and drops an open request |
 | `omnimodbus_client_start()` | Accepts a request for the step form |
 | `omnimodbus_client_step()` | Goes on with the open request, without waiting |

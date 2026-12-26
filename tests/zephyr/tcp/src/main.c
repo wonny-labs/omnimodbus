@@ -273,8 +273,8 @@ ZTEST(tcp, test_ipv6)
 		return;
 	}
 	/* The library knows the address, the stack does not. */
-	open_client("::1", 502U);
-	zassert_equal(omnimodbus_read_holding_registers(&client, 1U, 0U, 1U, registers),
+	zassert_equal(omnimodbus_tcp_client(&client_tcp, "::1", 502U), OMNIMODBUS_OK);
+	zassert_equal(omnimodbus_client_open(&client, &client_tcp.transport, NULL),
 		      OMNIMODBUS_ERROR_SYSTEM);
 	zassert_equal(client_tcp.transport.system_error, EPFNOSUPPORT, "errno %d",
 		      client_tcp.transport.system_error);
@@ -343,13 +343,17 @@ ZTEST(tcp, test_an_own_event_loop)
 ZTEST(tcp, test_a_refused_connection_ends_at_once_and_tells_the_reason)
 {
 	uint16_t port;
-	uint64_t start;
+	uint64_t start = now_us();
+	enum omnimodbus_result result;
 
 	(void)zsock_close(listen_here(&port));
-	open_client("127.0.0.1", port);
-	start = now_us();
-	zassert_equal(omnimodbus_read_holding_registers(&client, 1U, 0U, 1U, registers),
-		      OMNIMODBUS_ERROR_SYSTEM);
+	zassert_equal(omnimodbus_tcp_client(&client_tcp, "127.0.0.1", port), OMNIMODBUS_OK);
+	/* The refusal may come at once or a moment later. */
+	result = omnimodbus_client_open(&client, &client_tcp.transport, NULL);
+	if (result == OMNIMODBUS_OK) {
+		result = omnimodbus_read_holding_registers(&client, 1U, 0U, 1U, registers);
+	}
+	zassert_equal(result, OMNIMODBUS_ERROR_SYSTEM);
 	zassert_equal(client_tcp.transport.system_error, ECONNREFUSED, "errno %d",
 		      client_tcp.transport.system_error);
 	zassert_true(now_us() - start < 1000U * MS);

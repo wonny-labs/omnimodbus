@@ -42,8 +42,8 @@ int main(void)
 
 [`examples/rtu_master`](../examples/rtu_master) is a whole program with a command line.
 
-- **Line settings:** all devices on a line need the same. The defaults are those of the specification: 19200 baud, even parity, 1 stop bit. If the driver cannot do what you set, the first request returns `OMNIMODBUS_ERROR_NOT_SUPPORTED`.
-- **RS-485:** most USB adapters switch between sending and receiving by themselves; keep the default mode for them. For a port whose driver switches with RTS, set `mode` to `OMNIMODBUS_SERIAL_RS485`. If the first request then returns `OMNIMODBUS_ERROR_NOT_SUPPORTED`, the driver cannot do it, and [the library can](#rs-485-without-the-help-of-the-driver).
+- **Line settings:** all devices on a line need the same. The defaults are those of the specification: 19200 baud, even parity, 1 stop bit. If the driver cannot do what you set, `omnimodbus_client_open()` returns `OMNIMODBUS_ERROR_NOT_SUPPORTED`.
+- **RS-485:** most USB adapters switch between sending and receiving by themselves; keep the default mode for them. For a port whose driver switches with RTS, set `mode` to `OMNIMODBUS_SERIAL_RS485`. If `omnimodbus_client_open()` then returns `OMNIMODBUS_ERROR_NOT_SUPPORTED`, the driver cannot do it, and [the library can](#rs-485-without-the-help-of-the-driver).
 - **Unit:** 1 to 247. A write to unit 0, `OMNIMODBUS_RTU_BROADCAST`, goes to all slaves. None of them replies, so `OMNIMODBUS_OK` then says only that it was sent. The specification reserves the units 248 to 255; if a device uses one all the same, set `unit_max` to 255 in the settings of the client.
 - **Time for the reply:** set `reply_ms` longer than the slowest device needs. RTU has no transaction identifier, so a reply that comes later can pass for the reply to the next request. It must also be longer than both RTS delays together.
 - **After a damaged reply**, the call returns at once, but the next request goes out only when the time for the reply is over. Until then, the right reply could still come. Keep the client open: closing it forgets this wait.

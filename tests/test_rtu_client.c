@@ -1095,14 +1095,13 @@ static void a_port_that_is_gone_is_opened_again_if_set(void)
 	omnimodbus_client_close(&client);
 }
 
-static void the_first_request_reports_why_the_port_does_not_open(void)
+static void open_reports_why_the_port_does_not_open(void)
 {
 	sim_init_line(&sim);
 	sim.script[0].result = OMNIMODBUS_ERROR_NOT_SUPPORTED;
-	start(NULL);
-	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_NOT_SUPPORTED);
-	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_CLOSED);
-	omnimodbus_client_close(&client);
+	client = (struct omnimodbus_client){0};
+	CHECK_INT(omnimodbus_client_open(&client, &sim.transport, NULL),
+		  OMNIMODBUS_ERROR_NOT_SUPPORTED);
 	CHECK_INT(sim.events, 0);
 }
 
@@ -1265,7 +1264,7 @@ int main(void)
 	RUN(a_long_wrong_echo_is_an_error_of_the_line);
 	RUN(a_line_without_the_echo_that_is_set_fails_at_the_first_try);
 	RUN(a_port_that_is_gone_is_opened_again_if_set);
-	RUN(the_first_request_reports_why_the_port_does_not_open);
+	RUN(open_reports_why_the_port_does_not_open);
 	RUN(a_client_with_nothing_to_do_wants_nothing);
 	RUN(the_transport_can_ask_for_an_earlier_step);
 	RUN(the_trace_gets_each_frame_once);

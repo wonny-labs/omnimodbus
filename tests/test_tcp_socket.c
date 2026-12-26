@@ -186,13 +186,26 @@ static uint16_t free_port(void)
 	return port;
 }
 
-static void a_refused_connection_tells_the_reason(void)
+/* Some systems report a refusal on the loopback interface at once, and others a moment later. */
+static void check_refused(const char *host, uint16_t port)
 {
-	open_client("127.0.0.1", free_port(), NULL);
-	start_read(1);
-	CHECK_INT(run_until(-1), OMNIMODBUS_ERROR_SYSTEM);
+	enum omnimodbus_result result;
+
+	CHECK_INT(omnimodbus_tcp_client(&tcp, host, port), OMNIMODBUS_OK);
+	client = (struct omnimodbus_client){0};
+	result = omnimodbus_client_open(&client, &tcp.transport, NULL);
+	if (result == OMNIMODBUS_OK) {
+		start_read(1);
+		result = run_until(-1);
+	}
+	CHECK_INT(result, OMNIMODBUS_ERROR_SYSTEM);
 	CHECK_INT(tcp.transport.system_error, ECONNREFUSED);
 	omnimodbus_client_close(&client);
+}
+
+static void a_refused_connection_tells_the_reason(void)
+{
+	check_refused("127.0.0.1", free_port());
 }
 
 static void the_client_connects_again_after_the_server_closed(void)
@@ -370,15 +383,12 @@ static void no_socket_is_left_open(void)
 		omnimodbus_client_close(&client);
 		(void)close(peer);
 		/* Fails at once: a link-local address needs its interface. */
-		open_client("fe80::1", port, NULL);
-		start_read(1);
-		CHECK_INT(run_until(-1), OMNIMODBUS_ERROR_SYSTEM);
-		omnimodbus_client_close(&client);
+		CHECK_INT(omnimodbus_tcp_client(&tcp, "fe80::1", port), OMNIMODBUS_OK);
+		client = (struct omnimodbus_client){0};
+		CHECK_INT(omnimodbus_client_open(&client, &tcp.transport, NULL),
+			  OMNIMODBUS_ERROR_SYSTEM);
 		/* Refused on both addresses. */
-		open_client("localhost", refused, NULL);
-		start_read(1);
-		CHECK_INT(run_until(-1), OMNIMODBUS_ERROR_SYSTEM);
-		omnimodbus_client_close(&client);
+		check_refused("localhost", refused);
 	}
 	CHECK_INT(lowest_free_descriptor(), before);
 	(void)close(listener);
@@ -408,7 +418,6 @@ static void a_second_open_is_refused_and_the_client_goes_on(void)
 static void a_second_client_on_an_open_transport_gets_an_error(void)
 {
 	struct omnimodbus_client other = {0};
-	uint16_t other_value = 0x7777U;
 	uint16_t port = 0U;
 	int listener = loopback_listen(AF_INET, &port, 4);
 	int before = lowest_free_descriptor();
@@ -416,11 +425,7 @@ static void a_second_client_on_an_open_transport_gets_an_error(void)
 
 	open_client("127.0.0.1", port, NULL);
 	exchange(listener, &peer, 1);
-	CHECK_INT(omnimodbus_client_open(&other, &tcp.transport, NULL), OMNIMODBUS_OK);
-	CHECK_INT(omnimodbus_read_holding_registers(&other, OMNIMODBUS_UNIT_TCP, 1, 1, &other_value),
-		  OMNIMODBUS_ERROR_ARGUMENT);
-	CHECK_INT(other_value, 0x7777);
-	omnimodbus_client_close(&other);
+	CHECK_INT(omnimodbus_client_open(&other, &tcp.transport, NULL), OMNIMODBUS_ERROR_ARGUMENT);
 	exchange(listener, &peer, 2);
 	omnimodbus_client_close(&client);
 	(void)close(peer);

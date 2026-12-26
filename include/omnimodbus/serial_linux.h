@@ -116,9 +116,8 @@ struct omnimodbus_serial {
 	int failure;  /* errno value for the next receive(), or 0 */
 };
 
-/* Prepares a serial port, such as "/dev/ttyUSB0". For a master, omnimodbus_client_open() starts to
- * open it, and the first request reports a failure. For a slave, omnimodbus_server_open() opens it
- * and reports a failure:
+/* Prepares a serial port, such as "/dev/ttyUSB0". omnimodbus_client_open() for a master, or
+ * omnimodbus_server_open() for a slave, opens it and reports a failure:
  *
  * OMNIMODBUS_ERROR_SYSTEM: see serial->transport.system_error, for example ENOENT when there is no
  *     such device, EACCES when the user may not use it, or ENOTTY when it is no serial port.

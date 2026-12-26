@@ -74,8 +74,6 @@ struct omnimodbus_client {
 	struct omnimodbus_client_settings settings;
 	int connection;
 	int phase;
-	enum omnimodbus_result
-		failure; /* why there is no connection, until a request has reported it */
 
 	uint8_t frame[OMNIMODBUS_TCP_FRAME_MAX]; /* the open request, for TCP or for a serial
 	                                          * line */
@@ -108,13 +106,19 @@ struct omnimodbus_client {
 };
 
 /* Starts to connect, or opens the port, and never waits; settings may be NULL for the defaults. The
- * first request waits for the connection and reports a failure, also that of the port. The client
- * must be zero-initialised or closed. The transport must stay in place until
+ * client must be zero-initialised or closed. The transport must stay in place until
  * omnimodbus_client_close(), and serves one client.
  *
- * Returns OMNIMODBUS_OK or OMNIMODBUS_ERROR_ARGUMENT, also for the transport of a server, or when
- * the client is open already; then it goes on. After an error of its connection, too, it is open
- * until omnimodbus_client_close(). */
+ * Returns OMNIMODBUS_OK when the client is open. A connection may still fail later; the first request
+ * waits for it and reports that. After such an error, too, the client is open until
+ * omnimodbus_client_close(). Otherwise:
+ *
+ * OMNIMODBUS_ERROR_ARGUMENT: the transport is not prepared, is that of a server or is open for
+ *     another client; or this client is open already, and then the open client goes on unchanged.
+ * Any other: the port or the connection failed at once, for example OMNIMODBUS_ERROR_SYSTEM, see
+ *     omnimodbus_transport.system_error, or OMNIMODBUS_ERROR_NOT_SUPPORTED for settings that the
+ *     serial driver does not accept. The client is closed. With the setting reconnect, the result is
+ *     OMNIMODBUS_OK instead: the first request tries again and reports the failure. */
 enum omnimodbus_result omnimodbus_client_open(struct omnimodbus_client *client,
 					      struct omnimodbus_transport *transport,
 					      const struct omnimodbus_client_settings *settings);

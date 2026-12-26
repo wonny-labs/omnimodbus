@@ -159,8 +159,12 @@ enum omnimodbus_result omnimodbus_client_open(struct omnimodbus_client *client,
 		client->settings = *settings;
 	}
 	result = try_open(client);
-	client->failure = result == OMNIMODBUS_PENDING ? OMNIMODBUS_OK : result;
-	return OMNIMODBUS_OK;
+	/* With reconnect, the first request tries again, so nothing has failed for good yet. */
+	if (result == OMNIMODBUS_OK || result == OMNIMODBUS_PENDING || client->settings.reconnect) {
+		return OMNIMODBUS_OK;
+	}
+	*client = (struct omnimodbus_client){0};
+	return result;
 }
 
 void omnimodbus_client_close(struct omnimodbus_client *client)
@@ -445,10 +449,7 @@ static enum omnimodbus_result step_connecting(struct omnimodbus_client *client, 
 	if (client->connection == CLOSED && may_connect(client)) {
 		client->reconnected = true;
 	} else if (client->connection == CLOSED) {
-		result = client->failure != OMNIMODBUS_OK ? client->failure
-							  : OMNIMODBUS_ERROR_CLOSED;
-		client->failure = OMNIMODBUS_OK;
-		return finish(client, result);
+		return finish(client, OMNIMODBUS_ERROR_CLOSED);
 	}
 	if (client->deadline_us == AT_ONCE) {
 		client->deadline_us = after(now_us, client->settings.connect_ms, CONNECT_MS);

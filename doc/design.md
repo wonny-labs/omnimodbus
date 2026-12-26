@@ -190,7 +190,7 @@ if (result != OMNIMODBUS_OK) {
 omnimodbus_client_close(&client);
 ```
 
-The blocking calls take `enum omnimodbus_result (struct omnimodbus_client *, uint8_t unit, ...)`. `omnimodbus_client_open()` only starts to connect and never waits. The first request waits for the connection and reports a failure. The time to connect starts with this request, because nobody waited before.
+The blocking calls take `enum omnimodbus_result (struct omnimodbus_client *, uint8_t unit, ...)`. `omnimodbus_client_open()` only starts to connect and never waits. It returns the error of a port or connection that fails at once, and then the client is closed, because no later call could succeed. With "connect again" on, one can, so it returns `OMNIMODBUS_OK` there (*project-specific*). The first request waits for the connection and reports a later failure. The time to connect starts with this request, because nobody waited before.
 
 | Codes | Blocking calls, each with client, unit, address, quantity and data |
 |---|---|

@@ -408,20 +408,29 @@ static void each_request_has_a_new_transaction_identifier(void)
 
 static const struct omnimodbus_client_settings reconnecting = {.reconnect = true};
 
-static void the_first_request_reports_why_there_is_no_connection(void)
+static void open_reports_why_there_is_no_connection(void)
 {
 	sim_init(&sim);
 	sim.script[0].result = OMNIMODBUS_ERROR_SYSTEM;
 	client = (struct omnimodbus_client){0};
+	CHECK_INT(omnimodbus_client_open(&client, &sim.transport, NULL), OMNIMODBUS_ERROR_SYSTEM);
+	CHECK_INT(sim.events, 0);
+	/* The client is as before, so that it can be opened once more without a close. */
+	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK(omnimodbus_client_deadline(&client) == OMNIMODBUS_NEVER);
+	sim.on_request = answer;
 	CHECK_INT(omnimodbus_client_open(&client, &sim.transport, NULL), OMNIMODBUS_OK);
-	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_SYSTEM);
-	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_CLOSED);
-	CHECK_INT(sim.opens, 1);
+	CHECK_INT(read_one(1), OMNIMODBUS_OK);
+	CHECK_INT(sim.opens, 2);
 	omnimodbus_client_close(&client);
+}
 
-	/* The same when the connection fails while the request waits for it. */
+/* The connection fails only after omnimodbus_client_open() has returned. */
+static void the_first_request_reports_why_there_is_no_connection(void)
+{
 	sim_init(&sim);
 	sim.script[0] = (struct sim_open){OMNIMODBUS_ERROR_SYSTEM, 20U * MS};
+	client = (struct omnimodbus_client){0};
 	CHECK_INT(omnimodbus_client_open(&client, &sim.transport, NULL), OMNIMODBUS_OK);
 	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_SYSTEM);
 	CHECK_INT(sim.events, 0); /* so that opening it again ends no wait either */
@@ -918,6 +927,7 @@ int main(void)
 	RUN(a_stream_of_late_replies_does_not_extend_the_limit);
 	RUN(one_step_takes_at_most_one_message);
 	RUN(each_request_has_a_new_transaction_identifier);
+	RUN(open_reports_why_there_is_no_connection);
 	RUN(the_first_request_reports_why_there_is_no_connection);
 	RUN(a_server_that_closed_in_the_meantime_is_noticed_before_sending);
 	RUN(a_server_that_stays_away_gets_one_try_for_each_request);

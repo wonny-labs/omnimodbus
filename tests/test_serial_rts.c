@@ -431,8 +431,8 @@ static void rts_goes_low_with_the_program_if_this_frees_the_line(void)
 	prepare((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS,
 						    .rts_on_send = OMNIMODBUS_RTS_LOW});
 	port.keeps_hang_up = true;
-	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
-	CHECK_INT(read_one(), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
+		  OMNIMODBUS_ERROR_NOT_SUPPORTED);
 	omnimodbus_client_close(&client);
 }
 
@@ -626,15 +626,15 @@ static void a_port_without_rts_is_not_supported(void)
 {
 	prepare((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS});
 	port.modem_error = ENOTTY;
-	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
-	CHECK_INT(read_one(), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
+		  OMNIMODBUS_ERROR_NOT_SUPPORTED);
 	CHECK_EVENTS(0U, CLOSED);
 	omnimodbus_client_close(&client);
 
 	prepare((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS});
 	port.modem_error = EIO;
-	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
-	CHECK_INT(read_one(), OMNIMODBUS_ERROR_SYSTEM);
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
+		  OMNIMODBUS_ERROR_SYSTEM);
 	CHECK_INT(serial.transport.system_error, EIO);
 	omnimodbus_client_close(&client);
 }
@@ -710,8 +710,8 @@ static void a_driver_that_switches_itself_is_refused(void)
 #ifdef __linux__
 	prepare((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS});
 	port.switches_itself = true;
-	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
-	CHECK_INT(read_one(), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
+		  OMNIMODBUS_ERROR_NOT_SUPPORTED);
 	CHECK_EVENTS(0U, CLOSED);
 	omnimodbus_client_close(&client);
 #endif

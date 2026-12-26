@@ -122,8 +122,8 @@ struct omnimodbus_serial {
 };
 
 /* Prepares a UART, for example DEVICE_DT_GET(DT_NODELABEL(uart1)). The console and other parts of the
- * program must not use it. For a master, omnimodbus_client_open() starts to open it, and the first
- * request reports a failure. For a slave, omnimodbus_server_open() opens it and reports a failure:
+ * program must not use it. omnimodbus_client_open() for a master, or omnimodbus_server_open() for a
+ * slave, opens it and reports a failure:
  *
  * OMNIMODBUS_ERROR_SYSTEM: see serial->transport.system_error, for example ENODEV when the UART or the
  *     GPIO is not ready.

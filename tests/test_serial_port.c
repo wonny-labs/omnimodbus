@@ -403,7 +403,7 @@ static void sent_is_true_after_the_time_of_the_bytes(void)
 	pty_close(&pty);
 }
 
-static void the_first_request_reports_why_the_port_does_not_open(void)
+static void open_reports_why_the_port_does_not_open(void)
 {
 	static const struct {
 		const char *device;
@@ -413,13 +413,11 @@ static void the_first_request_reports_why_the_port_does_not_open(void)
 	for (size_t i = 0U; i < 2U; i++) {
 		client = (struct omnimodbus_client){0};
 		CHECK_INT(omnimodbus_serial_linux(&serial, wrong[i].device, NULL), OMNIMODBUS_OK);
-		CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
-		CHECK_INT(read_one(1), OMNIMODBUS_ERROR_SYSTEM);
+		CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
+			  OMNIMODBUS_ERROR_SYSTEM);
 		/* macOS says ENODEV or another for /dev/null. */
 		CHECK(serial.transport.system_error == wrong[i].error || i == 1U);
 		CHECK(serial.transport.system_error != 0);
-		CHECK_INT(read_one(1), OMNIMODBUS_ERROR_CLOSED);
-		omnimodbus_client_close(&client);
 	}
 }
 
@@ -448,15 +446,13 @@ static void what_the_driver_cannot_do_is_not_supported(void)
 	client = (struct omnimodbus_client){0};
 	for (size_t i = 0U; i < sizeof(switching) / sizeof(switching[0]); i++) {
 		CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, &switching[i]), OMNIMODBUS_OK);
-		CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
-		CHECK_INT(read_one(1), OMNIMODBUS_ERROR_NOT_SUPPORTED);
-		omnimodbus_client_close(&client);
+		CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
+			  OMNIMODBUS_ERROR_NOT_SUPPORTED);
 	}
 #ifdef __linux__
 	CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, NULL), OMNIMODBUS_OK);
-	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
-	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_NOT_SUPPORTED);
-	omnimodbus_client_close(&client);
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
+		  OMNIMODBUS_ERROR_NOT_SUPPORTED);
 #endif
 	pty_close(&pty);
 }
@@ -585,7 +581,7 @@ int main(void)
 	RUN(old_bytes_are_gone_after_opening);
 	RUN(closing_does_not_wait_for_unsent_bytes);
 	RUN(sent_is_true_after_the_time_of_the_bytes);
-	RUN(the_first_request_reports_why_the_port_does_not_open);
+	RUN(open_reports_why_the_port_does_not_open);
 	RUN(a_second_open_is_refused_and_close_still_closes_the_port);
 	RUN(what_the_driver_cannot_do_is_not_supported);
 	RUN(a_port_that_is_gone_is_opened_again);

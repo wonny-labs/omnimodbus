@@ -6,7 +6,7 @@ For a developer whose client or master must go on when a device is slow, away or
 
 ## What the result says
 
-Every request returns an `enum omnimodbus_result`, and so does `omnimodbus_tcp_client()`. `omnimodbus_result_text()` has a text for it. Before you send a write again, read [Was the write carried out?](#was-the-write-carried-out)
+Every request returns an `enum omnimodbus_result`, and so do `omnimodbus_tcp_client()` and `omnimodbus_client_open()`. `omnimodbus_result_text()` has a text for it. Before you send a write again, read [Was the write carried out?](#was-the-write-carried-out)
 
 | Result | Meaning | What to do |
 |---|---|---|
@@ -50,7 +50,7 @@ On TCP, a reply that comes after its time does no harm: the client drops it.
 
 ## Connect again
 
-Without a setting, the client stays closed after its connection is lost. Close it and open it again.
+Without a setting, the client stays closed after its connection is lost. Close it and open it again. If `omnimodbus_client_open()` fails, the client is closed: wait a moment and open it once more.
 
 Or set `reconnect`. Then each request that finds the connection closed tries once to connect. The library never tries by itself between two requests, so your program sets the pace: wait a moment before the next request if one fails. A request to a device that is away can then take the time of `connect_ms`.
 
