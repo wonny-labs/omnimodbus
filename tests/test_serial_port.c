@@ -457,6 +457,48 @@ static void what_the_driver_cannot_do_is_not_supported(void)
 	pty_close(&pty);
 }
 
+/* A slave that has no baud rate, in a process of its own: it answers each request at once. */
+static pid_t start_fast_slave(void)
+{
+	pid_t slave = fork();
+
+	pty_require(slave >= 0, "fork");
+	while (slave == 0) {
+		uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX] = {0, 0x03, 0x02, 0x12, 0x34};
+		uint8_t request[8];
+
+		pty_receive(&pty, request, sizeof(request));
+		pty_send(&pty, frame,
+			 omnimodbus_rtu_frame_finish(frame, sizeof(frame), UNIT, 247U, 4U));
+	}
+	return slave;
+}
+
+/* The request of 8 characters takes 67 ms at this baud rate, so without the setting, the reply comes
+ * too early. */
+static void a_line_that_ignores_the_baud_rate_needs_the_setting(void)
+{
+	for (unsigned int i = 0U; i < 2U; i++) {
+		const struct omnimodbus_serial_settings settings = {
+			.baud = 1200, .parity = OMNIMODBUS_PARITY_NONE, .ignores_baud = i == 1U};
+		pid_t slave;
+
+		pty_open(&pty);
+		client = (struct omnimodbus_client){0};
+		value = 0x7777U;
+		CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, &settings), OMNIMODBUS_OK);
+		CHECK_INT(omnimodbus_client_open(
+				  &client, &serial.transport,
+				  &(const struct omnimodbus_client_settings){.reply_ms = 200}),
+			  OMNIMODBUS_OK);
+		slave = start_fast_slave();
+		CHECK_INT(read_one(1), i == 0U ? OMNIMODBUS_ERROR_TIMEOUT : OMNIMODBUS_OK);
+		CHECK_INT(value, i == 0U ? 0x7777 : 0x1234);
+		stop_listener(slave);
+		end();
+	}
+}
+
 /* As when a USB adapter is pulled out, and put in again under the same name. */
 static void a_port_that_is_gone_is_opened_again(void)
 {
@@ -549,6 +591,8 @@ static void wrong_arguments_are_refused(void)
 		{.mode = OMNIMODBUS_SERIAL_RS485, .set_direction = count_direction},
 		{.rts_on_send = (enum omnimodbus_rts_level)3},
 		{.piece_gap_ms = UINT32_MAX / 1000U + 1U},
+		{.mode = OMNIMODBUS_SERIAL_RS485, .ignores_baud = true},
+		{.mode = OMNIMODBUS_SERIAL_RTS, .ignores_baud = true},
 	};
 
 	CHECK_INT(omnimodbus_serial_linux(NULL, "/dev/none", NULL), OMNIMODBUS_ERROR_ARGUMENT);
@@ -608,6 +652,7 @@ int main(void)
 	RUN(open_reports_why_the_port_does_not_open);
 	RUN(a_second_open_is_refused_and_close_still_closes_the_port);
 	RUN(what_the_driver_cannot_do_is_not_supported);
+	RUN(a_line_that_ignores_the_baud_rate_needs_the_setting);
 	RUN(a_port_that_is_gone_is_opened_again);
 	RUN(the_times_follow_from_the_settings);
 	RUN(wrong_arguments_are_refused);

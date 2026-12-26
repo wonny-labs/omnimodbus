@@ -49,7 +49,7 @@ int main(void)
 - **After a damaged reply**, the call returns at once, but the next request goes out only when the time for the reply is over. Until then, the right reply could still come. Keep the client open: closing it forgets this wait.
 - **Echo:** some RS-485 circuits return the sent bytes. Set `local_echo` for them. Without it, the echo of code 5 or 6 can pass for the reply, although no device may have carried out the write.
 - **USB adapters** can hold bytes back for up to 16 ms, so a pause of up to 20 ms inside a reply is accepted. `piece_gap_ms` changes this.
-- **Lines without real timing,** such as pseudo terminals: a reply that comes before the request could have left at the set baud rate is dropped. If a simulated slave answers too fast, set a high baud rate, or use [`tests/pty_pair.c`](../tests/pty_pair.c), which delays the bytes as a real line does.
+- **Lines that ignore the baud rate:** set `ignores_baud` for a simulator, for two pseudo terminals that `socat` joins, and for a device with a USB port of its own (CDC ACM). Such a slave can answer before the request could have left a real port. Without the setting, the master drops this reply, and the request ends with `OMNIMODBUS_ERROR_TIMEOUT`. Do not set it for a real line: an echo that you do not expect can then pass for the reply to code 5 or 6.
 - **One master:** the library does not notice another program on the same port.
 
 ## Slave

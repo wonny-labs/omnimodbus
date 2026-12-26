@@ -93,6 +93,15 @@ struct omnimodbus_serial_settings {
 	 * follows its reply at once. Without this on a line with echo, a slave takes its own reply
 	 * to code 5, 6 or 22 for a new request, and writes and replies again for ever. */
 	bool local_echo;
+	/* The line passes bytes on faster than the baud rate: a simulator, two pseudo terminals that
+	 * socat joins, or a device with a USB port of its own (CDC ACM). Such a slave can answer
+	 * before the request would have left a real port, and without this, a master drops the
+	 * reply and the request fails with OMNIMODBUS_ERROR_TIMEOUT. With this, only the driver says
+	 * when the request has left.
+	 *
+	 * Not for a real line: an echo that nobody expects can then pass for the reply to codes 5 and
+	 * 6. So it is only for OMNIMODBUS_SERIAL_RS232. */
+	bool ignores_baud;
 };
 
 /* The object must stay in place while a client or server uses it. The members except transport are
@@ -124,10 +133,7 @@ struct omnimodbus_serial {
  *     OMNIMODBUS_PARITY_NONE there.
  *
  * No slave can answer before the whole request has left at the baud rate, so a master drops earlier
- * bytes. A pseudo terminal or another line without real timing must not answer faster, or requests
- * fail with OMNIMODBUS_ERROR_TIMEOUT; a high baud rate helps there. This also holds for the slave
- * of this library, which answers after the silence. tests/pty_pair.c joins two pseudo terminals to
- * a line with the time of a real one.
+ * bytes. A line without real timing needs omnimodbus_serial_settings.ignores_baud.
  *
  * device and settings are copied; settings may be NULL for the defaults. The library does not notice
  * another program on the same port, which would take bytes away.

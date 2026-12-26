@@ -181,6 +181,7 @@ In the settings, 0 means the default. Pass `NULL` for all defaults. There are al
 | `silence_us` | 3.5 characters, or 1750 above 19200 baud | The silence that ends a frame |
 | `piece_gap_ms` | 20 | The longest delay that the adapter or driver adds inside a frame |
 | `local_echo` | off | The line returns the sent bytes |
+| `ignores_baud` | off | The line is faster than the baud rate, as with simulators, `socat` and devices with a USB port of their own; only with `OMNIMODBUS_SERIAL_RS232` |
 
 ## `serial_zephyr.h`
 

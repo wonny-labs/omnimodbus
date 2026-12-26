@@ -113,7 +113,9 @@ struct omnimodbus_transport {
 	enum omnimodbus_framing framing;
 	size_t channel_count;  /* TCP server: how many clients can be connected at the same time */
 	bool knows_arrival;    /* last_byte_us is exact, not the time of the call */
-	uint32_t character_us; /* RTU: one character, rounded up. Says when to ask sent() first */
+	/* RTU: one character, rounded up. Says when to ask sent() first; 0: at once, for a line that
+	 * is faster than its baud rate. */
+	uint32_t character_us;
 	uint32_t silence_us;   /* RTU: 3.5 characters (MSL 2.5.1.1) */
 	/* RTU: the longest delay that the system adds inside a frame, and at least silence_us. */
 	uint32_t piece_gap_us;

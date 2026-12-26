@@ -151,12 +151,12 @@ uint16_t omnimodbus_tcp_port(const struct omnimodbus_tcp *tcp); /* on which a se
 
 /* serial_linux.h; settings: baud, parity, stop bits, who switches RS-485 (nobody, the driver, or the
  * library with RTS or a function of the caller), the level and the delays of RTS, silence_us,
- * piece_gap_ms, local_echo */
+ * piece_gap_ms, local_echo, ignores_baud */
 enum omnimodbus_result omnimodbus_serial_linux(struct omnimodbus_serial *serial, const char *device,
 				 const struct omnimodbus_serial_settings *settings);
 
-/* serial_zephyr.h; settings: the same without RTS and the function, and the GPIOs for driver and
- * receiver enable. The poll call takes a struct zsock_pollfd. */
+/* serial_zephyr.h; settings: the same without RTS, the function and ignores_baud, and the GPIOs for
+ * driver and receiver enable. The poll call takes a struct zsock_pollfd. */
 enum omnimodbus_result omnimodbus_serial_zephyr(struct omnimodbus_serial *serial, const struct device *uart,
 				  const struct omnimodbus_serial_settings *settings);
 
@@ -443,7 +443,7 @@ How the master keeps these rules (*project-specific*):
 
 - It reports a damaged reply at once. The next request, or the repeated one, then waits for the rest of the time. After damaged or dropped bytes, also after a frame of another unit, it waits for a pause of `piece_gap`, because the rest of a frame can still be on its way. Closing the client forgets both waits.
 - If the line is not silent within the time for a reply, at least twice `piece_gap`, the request ends with `OMNIMODBUS_ERROR_TIMEOUT`. Nothing is sent after this limit, and the port stays open.
-- Bytes that come before the request has left are no reply and are dropped, unless `local_echo` is set. The price: a line without real timing, such as a pseudo terminal, must not answer faster than the baud rate allows. The rejected alternative keeps these bytes; then an echo that nobody expects passes for the reply to codes 5 and 6.
+- Bytes that come before the request has left are no reply and are dropped, unless `local_echo` is set. On Linux, `ignores_baud` switches the calculated time off for a line that is faster than its baud rate, such as a simulator or a device with a USB port of its own; then only the driver says when the request has left. Always keeping early bytes is rejected: an echo that nobody expects would pass for the reply to codes 5 and 6.
 - Frames of other units are read past in the same way as late replies on TCP (section 5): up to 16 in one step, and then the time counts.
 - If the request itself does not leave in time, the port is closed: a part of it is still in the driver, and the next request would continue it.
 - After a broadcast, received bytes are dropped until the wait is over.
@@ -656,7 +656,7 @@ These hold for all code and are checked in every step: PLT-1, PLT-3, PLT-4, PLT-
 
 - The slave waits for the line time of the request before it replies: every reply on a real line would come later, for the sake of a test.
 - The transport recognises a pseudo terminal and is less strict: the examples would then not run the code that runs on a real line.
-- The master keeps early bytes: an echo that nobody expects would pass for the reply to codes 5 and 6.
+- The examples set `ignores_baud`: they would then not run the code that runs on a real line, either.
 - `socat` as the pair: it has to be installed, and it has no such time either.
 
 SER-1, SER-6 and API-7 wait for the bench, because pseudo terminals have neither a baud rate nor parity nor a direction signal. The baud rates of SER-1 need two real adapters, or one adapter and one board.

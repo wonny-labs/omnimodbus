@@ -578,6 +578,7 @@ static bool settings_are_valid(const struct omnimodbus_serial_settings *settings
 	       (unsigned int)settings->mode <= OMNIMODBUS_SERIAL_RTS &&
 	       (unsigned int)settings->rts_on_send <= OMNIMODBUS_RTS_LOW &&
 	       (settings->set_direction == NULL || settings->mode == OMNIMODBUS_SERIAL_RTS) &&
+	       (!settings->ignores_baud || settings->mode == OMNIMODBUS_SERIAL_RS232) &&
 	       settings->piece_gap_ms <= UINT32_MAX / 1000U;
 }
 
@@ -618,7 +619,7 @@ enum omnimodbus_result omnimodbus_serial_linux(struct omnimodbus_serial *serial,
 	transport->context = serial;
 	transport->framing = OMNIMODBUS_FRAMING_RTU;
 	transport->channel_count = 1U;
-	transport->character_us = line.character_us;
+	transport->character_us = serial->settings.ignores_baud ? 0U : line.character_us;
 	transport->silence_us = line.silence_us;
 	transport->piece_gap_us = serial_line_larger(gap_ms * 1000U, line.silence_us);
 	transport->local_echo = serial->settings.local_echo;
