@@ -17,6 +17,8 @@
 #define UNIT    9U
 #define MS      1000U
 #define REQUEST 8U /* bytes of a frame with an address and a value */
+/* For run_for(): far more than one needs, because each step without work waits. */
+#define STEPS_MAX 10000U
 
 static const struct omb_serial_settings fast = {.baud = 115200, .parity = OMB_PARITY_NONE};
 
@@ -45,7 +47,7 @@ static bool run_for(uint64_t us)
 {
 	const uint64_t end_us = now_us() + us;
 
-	for (;;) {
+	for (unsigned int steps = 0U; steps < STEPS_MAX; steps++) {
 		struct pollfd entries[2] = {{.fd = pty.line, .events = POLLIN}};
 		const uint64_t time_us = now_us();
 		uint64_t until_us;
@@ -66,6 +68,8 @@ static bool run_for(uint64_t us)
 			return true;
 		}
 	}
+	printf("  the slave always has something to do\n");
+	exit(2);
 }
 
 /* Opens the slave and waits for the pause that it needs. */
@@ -169,7 +173,7 @@ static void a_quiet_line_costs_few_steps(void)
 
 	begin();
 	start_us = now_us();
-	while (now_us() - start_us < 1000U * MS) {
+	while (now_us() - start_us < 1000U * MS && steps < 100U) {
 		CHECK(omb_server_deadline(&server) <= now_us() + 250U * MS);
 		CHECK_INT(omb_server_run(&server, 60000), OMB_OK);
 		steps++;

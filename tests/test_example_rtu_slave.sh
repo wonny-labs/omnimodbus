@@ -102,7 +102,13 @@ ask "the slave still answers" 0 "10: 7" -P none -a 10 "$b"
 
 kill "$pair_pid" && wait "$pair_pid" 2>/dev/null
 pair_pid=
-wait "$slave_pid"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+	kill -0 "$slave_pid" 2>/dev/null || break
+	sleep 1
+done
+# Ends a slave that still runs; its exit code is then not 1.
+kill "$slave_pid" 2>/dev/null
+wait "$slave_pid" 2>/dev/null
 code=$?
 slave_pid=
 out=$(tail -n 1 "$output")
