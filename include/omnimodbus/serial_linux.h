@@ -24,19 +24,24 @@ extern "C" {
 /* The longest name of a device, with the zero at its end. */
 #define OMNIMODBUS_SERIAL_DEVICE_SIZE 256U
 
-/* Who switches an RS-485 transceiver between sending and receiving. */
+/* Who switches an RS-485 transceiver between sending and receiving. The names do not say which line it
+ * is: most RS-485 lines on a USB adapter need OMNIMODBUS_SERIAL_RS232.
+ *
+ * The wrong mode: if nobody switches the transceiver, requests end with OMNIMODBUS_ERROR_TIMEOUT. If
+ * the driver cannot switch, opening the port returns OMNIMODBUS_ERROR_NOT_SUPPORTED. */
 enum omnimodbus_serial_mode {
-	/* Nobody: RS-232, or an adapter that switches by itself, as most USB adapters do. */
+	/* Neither the driver nor the library: RS-232, or RS-485 with an adapter that switches by
+	 * itself, as most USB adapters do. */
 	OMNIMODBUS_SERIAL_RS232,
-	/* The driver of the port, with its RTS line. The best way, because the driver knows when the
-	 * last bit has left, but many drivers cannot do this. The mode stays set after the port is
-	 * closed. */
+	/* The driver switches the direction, with the RTS line of the port. The best way for a
+	 * transceiver on RTS, because the driver knows when the last bit has left, but many drivers
+	 * cannot do this. The mode stays set after the port is closed. */
 	OMNIMODBUS_SERIAL_RS485,
-	/* The library, with RTS or with set_direction. Only for a driver that cannot do it: the library
-	 * releases the line some milliseconds after the last bit, and only if the program steps at the
-	 * deadline. Until then it hears no reply, so a device that answers faster is not understood.
-	 * Linux can also raise RTS for a moment when it opens the port. Not supported while the mode
-	 * OMNIMODBUS_SERIAL_RS485 of the driver is on. */
+	/* The library switches, with RTS, or with set_direction for a transceiver on a GPIO. With RTS,
+	 * only for a driver that cannot do it: the library releases the line some milliseconds after
+	 * the last bit, and only if the program steps at the deadline. Until then it hears no reply, so
+	 * a device that answers faster is not understood. Linux can also raise RTS for a moment when it
+	 * opens the port. Not supported while the mode OMNIMODBUS_SERIAL_RS485 of the driver is on. */
 	OMNIMODBUS_SERIAL_RTS,
 };
 

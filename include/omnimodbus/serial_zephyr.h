@@ -28,11 +28,16 @@
 extern "C" {
 #endif
 
-/* Whether the UART driver switches an RS-485 transceiver between sending and receiving. */
+/* Whether the UART driver switches an RS-485 transceiver between sending and receiving. The names do
+ * not say which line it is: RS-485 with a transceiver on GPIOs needs OMNIMODBUS_SERIAL_RS232.
+ *
+ * The wrong mode: if nobody switches the transceiver, requests end with OMNIMODBUS_ERROR_TIMEOUT. If
+ * the driver refuses to switch, opening the port returns OMNIMODBUS_ERROR_NOT_SUPPORTED. */
 enum omnimodbus_serial_mode {
-	/* It does not: RS-232, a transceiver that switches by itself, or one on the GPIOs below. */
+	/* The driver does not switch: RS-232, or RS-485 with a transceiver that switches by itself or
+	 * that the library switches with the GPIOs below. */
 	OMNIMODBUS_SERIAL_RS232,
-	/* It does (UART_CFG_FLOW_CTRL_RS485). Many drivers cannot do this. */
+	/* The driver switches the direction (UART_CFG_FLOW_CTRL_RS485). Many drivers cannot do this. */
 	OMNIMODBUS_SERIAL_RS485,
 };
 

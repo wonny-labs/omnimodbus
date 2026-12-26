@@ -43,7 +43,7 @@ int main(void)
 [`examples/rtu_master`](../examples/rtu_master) is a whole program with a command line.
 
 - **Line settings:** all devices on a line need the same. The defaults are those of the specification: 19200 baud, even parity, 1 stop bit. If the driver cannot do what you set, `omnimodbus_client_open()` returns `OMNIMODBUS_ERROR_NOT_SUPPORTED`.
-- **RS-485:** most USB adapters switch between sending and receiving by themselves; keep the default mode for them. For a port whose driver switches with RTS, set `mode` to `OMNIMODBUS_SERIAL_RS485`. If `omnimodbus_client_open()` then returns `OMNIMODBUS_ERROR_NOT_SUPPORTED`, the driver cannot do it, and [the library can](#rs-485-without-the-help-of-the-driver).
+- **RS-485:** `mode` says who switches the transceiver between sending and receiving. See [Which mode for RS-485](#which-mode-for-rs-485).
 - **Unit:** 1 to 247. A write to unit 0, `OMNIMODBUS_RTU_BROADCAST`, goes to all slaves. None of them replies, so `OMNIMODBUS_OK` then says only that it was sent. The specification reserves the units 248 to 255; if a device uses one all the same, set `unit_max` to 255 in the settings of the client.
 - **Time for the reply:** set `reply_ms` longer than the slowest device needs. RTU has no transaction identifier, so a reply that comes later can pass for the reply to the next request. It must also be longer than both RTS delays together.
 - **After a damaged reply**, the call returns at once, but the next request goes out only when the time for the reply is over. Until then, the right reply could still come. Keep the client open: closing it forgets this wait.
@@ -105,9 +105,27 @@ int main(void)
 - **Echo:** set `local_echo` if the line returns the sent bytes. Without it, the slave takes its own reply to code 5, 6 or 22 for a new request, and writes again for ever.
 - **Failures:** `omnimodbus_server_open()` reports a port that does not open. If the port fails later, for example because the adapter was pulled out, or if a reply has not left within 5 s, `omnimodbus_server_run()` returns an error. The latter also happens if your program does not call it for 5 s after a reply has begun. Then close the server and open it again.
 
+## Which mode for RS-485
+
+The names of the modes do not say which line it is. `OMNIMODBUS_SERIAL_RS485` means only that the **driver** switches the direction, so many RS-485 lines need another mode:
+
+| Your port | `mode` |
+|---|---|
+| RS-232, or RS-485 with an adapter that switches by itself, as most USB adapters do | `OMNIMODBUS_SERIAL_RS232`, the default |
+| RS-485 with a transceiver on RTS, and the driver can switch it | `OMNIMODBUS_SERIAL_RS485` |
+| The same, but the driver cannot | [`OMNIMODBUS_SERIAL_RTS`](#rs-485-without-the-help-of-the-driver) |
+| RS-485 with a transceiver on a GPIO | `OMNIMODBUS_SERIAL_RTS` with `set_direction` |
+
+On Zephyr, the library switches with GPIOs in the default mode; see [Zephyr](zephyr.md#serial-line).
+
+A wrong mode shows like this:
+
+- **Every request ends with `OMNIMODBUS_ERROR_TIMEOUT`:** nobody switches the transceiver. A wrong unit or baud rate gives the same result.
+- **Opening the port returns `OMNIMODBUS_ERROR_NOT_SUPPORTED`:** the driver cannot switch. If the adapter switches by itself, use the default mode; otherwise use `OMNIMODBUS_SERIAL_RTS`.
+
 ## RS-485 without the help of the driver
 
-This is for Linux, for master and slave. With `OMNIMODBUS_SERIAL_RTS`, the library itself makes RTS high before it sends, and low when the last bit has left. Use it only if `OMNIMODBUS_SERIAL_RS485` does not work. It is not yet tested with a real transceiver.
+This is for Linux, for master and slave. With `OMNIMODBUS_SERIAL_RTS`, the library itself makes RTS high before it sends, and low when the last bit has left. Use it with RTS only if `OMNIMODBUS_SERIAL_RS485` does not work. It is not yet tested with a real transceiver.
 
 ```c
 #include <omnimodbus/serial_linux.h>

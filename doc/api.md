@@ -174,7 +174,7 @@ In the settings, 0 means the default. Pass `NULL` for all defaults. There are al
 | `baud` | 19200 | Any rate that the driver accepts |
 | `parity` | `OMNIMODBUS_PARITY_EVEN` | Also `OMNIMODBUS_PARITY_ODD`, `OMNIMODBUS_PARITY_NONE` |
 | `stop_bits` | 1 | 1 or 2 |
-| `mode` | `OMNIMODBUS_SERIAL_RS232` | `OMNIMODBUS_SERIAL_RS485`: the driver switches the direction with RTS. `OMNIMODBUS_SERIAL_RTS`: the library does it |
+| `mode` | `OMNIMODBUS_SERIAL_RS232` | [Who switches the direction](serial-line.md#which-mode-for-rs-485) of an RS-485 transceiver: nobody or the adapter. `OMNIMODBUS_SERIAL_RS485`: the driver, with RTS. `OMNIMODBUS_SERIAL_RTS`: the library |
 | `rts_on_send` | `OMNIMODBUS_RTS_UNCHANGED` | The level of RTS while the port sends: `OMNIMODBUS_RTS_HIGH`, `OMNIMODBUS_RTS_LOW` |
 | `rts_before_ms`, `rts_after_ms` | as the driver has them, or 0 | Delays around the sent bytes |
 | `set_direction`, `direction_context` | none | Only for `OMNIMODBUS_SERIAL_RTS`: your function that switches in place of RTS |
@@ -198,7 +198,7 @@ The settings `baud`, `parity`, `stop_bits`, `silence_us` and `local_echo` are th
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `mode` | `OMNIMODBUS_SERIAL_RS232` | `OMNIMODBUS_SERIAL_RS485`: the UART driver switches the direction |
+| `mode` | `OMNIMODBUS_SERIAL_RS232` | The UART driver does not switch the direction; use this also with the two pins below. `OMNIMODBUS_SERIAL_RS485`: the UART driver switches it |
 | `driver_enable`, `receiver_enable` | no pin | RS-485: the pins with which the library switches the transceiver |
 | `piece_gap_ms` | 0 | The longest delay that the UART adds inside a frame |
 
