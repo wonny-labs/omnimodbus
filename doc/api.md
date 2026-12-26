@@ -18,7 +18,7 @@ For a developer who looks for a call, a setting or a result. This page lists wha
 | [`transport.h`](#transporth) | The interface to a connection or line | yes | yes |
 | [`version.h`](#versionh) | The version | yes | yes |
 
-**Stability:** `pdu.h`, `tcp_frame.h` and `rtu_frame.h` change only by additions. The other headers may change with each 0.x version.
+**Stability:** until 1.0, every header may change with a new version, also `pdu.h`, `tcp_frame.h` and `rtu_frame.h`. The numbers of the results stay.
 
 ## Results
 

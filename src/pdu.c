@@ -299,11 +299,11 @@ struct exchange {
 	size_t reply_length;
 };
 
-/* What the client gets for the exception code that a callback returned. */
-static enum omnimodbus_result callback_result(uint8_t code)
+/* What the client gets for the result that a callback returned. */
+static enum omnimodbus_result callback_result(enum omnimodbus_result result)
 {
-	return code <= EXCEPTION_CODE_MAX ? (enum omnimodbus_result)code
-					  : OMNIMODBUS_SERVER_DEVICE_FAILURE;
+	return (unsigned int)result <= EXCEPTION_CODE_MAX ? result
+							  : OMNIMODBUS_SERVER_DEVICE_FAILURE;
 }
 
 static enum omnimodbus_result serve_read_bits(struct exchange *exchange,
@@ -604,7 +604,7 @@ static enum omnimodbus_result serve_other_function(struct exchange *exchange)
 	}
 	if (length == EXCEPTION_REPLY_LENGTH &&
 	    reply[0] == (function | OMNIMODBUS_EXCEPTION_FLAG) && reply[1] != 0U) {
-		return callback_result(reply[1]);
+		return callback_result((enum omnimodbus_result)reply[1]);
 	}
 	if (length > OMNIMODBUS_PDU_MAX || reply[0] != function) {
 		return OMNIMODBUS_SERVER_DEVICE_FAILURE;

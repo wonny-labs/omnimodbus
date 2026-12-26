@@ -17,8 +17,9 @@
 
 static uint16_t peer_holding[PEER_REGISTERS];
 
-static uint8_t peer_read(const struct omnimodbus_access *access, enum omnimodbus_table table,
-			 uint16_t address, uint16_t quantity, uint16_t *registers)
+static enum omnimodbus_result peer_read(const struct omnimodbus_access *access,
+					enum omnimodbus_table table, uint16_t address,
+					uint16_t quantity, uint16_t *registers)
 {
 	(void)access;
 	if (table != OMNIMODBUS_HOLDING_REGISTERS) {
@@ -31,8 +32,8 @@ static uint8_t peer_read(const struct omnimodbus_access *access, enum omnimodbus
 	return OMNIMODBUS_OK;
 }
 
-static uint8_t peer_write(const struct omnimodbus_access *access, uint16_t address,
-			  uint16_t quantity, const uint16_t *registers)
+static enum omnimodbus_result peer_write(const struct omnimodbus_access *access, uint16_t address,
+					 uint16_t quantity, const uint16_t *registers)
 {
 	(void)access;
 	if ((size_t)address + quantity > PEER_REGISTERS) {

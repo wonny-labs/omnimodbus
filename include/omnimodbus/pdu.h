@@ -183,12 +183,13 @@ struct omnimodbus_access {
  * and 15, write_registers for 6 and 16, report_server_id for 17, both read_registers and
  * write_registers for 22 and 23, and other_function for every code that is not in this list.
  *
- * The read and write callbacks return a Modbus exception code:
- *   0            the access is done; a read has filled the whole buffer
- *   1 to 0x0B    the client gets this exception as it is, also 7 and 9, which APS 7 does not
- *                define; a read buffer is ignored
- *   any other    the client gets exception 4 (server device failure)
- * A write callback that returns another value than 0 must not have stored any part of this write.
+ * The read and write callbacks return a result:
+ *   OMNIMODBUS_OK    the access is done; a read has filled the whole buffer
+ *   1 to 0x0B        the client gets this exception as it is, also 7 and 9, which APS 7 does not
+ *                    define; a read buffer is ignored
+ *   any other        the client gets exception 4 (server device failure), also for an error of this
+ *                    library, such as that of a client that the callback uses
+ * A write callback that does not return OMNIMODBUS_OK must not have stored any part of this write.
  * The data may still change for another reason, such as the first read of code 23.
  *
  * Code 22 reads, then writes. Code 23 reads, writes and reads again: the first read shows before
@@ -200,15 +201,18 @@ struct omnimodbus_access {
  *
  * The unused bits of the last byte are zero in write_coils and are ignored in read_bits. */
 struct omnimodbus_server_callbacks {
-	uint8_t (*read_bits)(const struct omnimodbus_access *access, enum omnimodbus_table table,
-			     uint16_t address, uint16_t quantity, uint8_t *bits);
-	uint8_t (*read_registers)(const struct omnimodbus_access *access,
-				  enum omnimodbus_table table, uint16_t address, uint16_t quantity,
-				  uint16_t *registers);
-	uint8_t (*write_coils)(const struct omnimodbus_access *access, uint16_t address,
-			       uint16_t quantity, const uint8_t *bits);
-	uint8_t (*write_registers)(const struct omnimodbus_access *access, uint16_t address,
-				   uint16_t quantity, const uint16_t *registers);
+	enum omnimodbus_result (*read_bits)(const struct omnimodbus_access *access,
+					    enum omnimodbus_table table, uint16_t address,
+					    uint16_t quantity, uint8_t *bits);
+	enum omnimodbus_result (*read_registers)(const struct omnimodbus_access *access,
+						 enum omnimodbus_table table, uint16_t address,
+						 uint16_t quantity, uint16_t *registers);
+	enum omnimodbus_result (*write_coils)(const struct omnimodbus_access *access,
+					      uint16_t address, uint16_t quantity,
+					      const uint8_t *bits);
+	enum omnimodbus_result (*write_registers)(const struct omnimodbus_access *access,
+						  uint16_t address, uint16_t quantity,
+						  const uint16_t *registers);
 	/* Writes the server ID, the run indicator (0x00 or 0xFF) and any additional data (APS 6.13)
 	 * and returns their length, 1 to size; any other length gives exception 4. */
 	size_t (*report_server_id)(const struct omnimodbus_access *access, uint8_t *data,

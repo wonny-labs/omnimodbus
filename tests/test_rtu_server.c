@@ -227,7 +227,7 @@ static void a_refused_request_gets_an_exception(void)
 {
 	begin(NULL);
 	data.failing_call = 1U;
-	data.failing_code = OMNIMODBUS_ILLEGAL_DATA_ADDRESS;
+	data.failing_result = OMNIMODBUS_ILLEGAL_DATA_ADDRESS;
 	ask(UNIT, 0x06, 9, 1);
 	run_for(AGE);
 	check_reply(1U, (const uint8_t[]){0x86, 0x02}, 2U);
@@ -455,7 +455,7 @@ static void a_broadcast_is_carried_out_without_a_reply(void)
 	CHECK_INT(data.writes, 4);
 	/* Not even an exception. */
 	data.failing_call = 5U;
-	data.failing_code = OMNIMODBUS_ILLEGAL_DATA_VALUE;
+	data.failing_result = OMNIMODBUS_ILLEGAL_DATA_VALUE;
 	ask(0, 0x06, 0x30, 1);
 	run_for(100U * MS);
 	CHECK_INT(data.writes, 5);
@@ -668,8 +668,8 @@ static void an_old_request_with_another_one_behind_it_is_not_carried_out(void)
 
 static uint64_t callback_us;
 
-static uint8_t write_slowly(const struct omnimodbus_access *access, uint16_t address,
-			    uint16_t quantity, const uint16_t *registers)
+static enum omnimodbus_result write_slowly(const struct omnimodbus_access *access, uint16_t address,
+					   uint16_t quantity, const uint16_t *registers)
 {
 	be_busy(callback_us);
 	return fake_write_registers(access, address, quantity, registers);

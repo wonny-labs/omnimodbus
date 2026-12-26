@@ -124,8 +124,9 @@ static struct {
 	struct omnimodbus_address peer;
 } seen;
 
-static uint8_t look_at_access(const struct omnimodbus_access *access, enum omnimodbus_table table,
-			      uint16_t address, uint16_t quantity, uint16_t *values)
+static enum omnimodbus_result look_at_access(const struct omnimodbus_access *access,
+					     enum omnimodbus_table table, uint16_t address,
+					     uint16_t quantity, uint16_t *values)
 {
 	(void)table;
 	(void)address;
@@ -450,8 +451,9 @@ static void what_has_arrived_counts_also_after_the_limit(void)
 	omnimodbus_server_close(&server);
 }
 
-static uint8_t read_slowly(const struct omnimodbus_access *access, enum omnimodbus_table table,
-			   uint16_t address, uint16_t quantity, uint16_t *values)
+static enum omnimodbus_result read_slowly(const struct omnimodbus_access *access,
+					  enum omnimodbus_table table, uint16_t address,
+					  uint16_t quantity, uint16_t *values)
 {
 	sim.now_us += 8000U * MS;
 	return look_at_access(access, table, address, quantity, values);
@@ -735,16 +737,17 @@ static void give_lock(void *context)
 	lock.pairs++;
 }
 
-static uint8_t read_locked(const struct omnimodbus_access *access, enum omnimodbus_table table,
-			   uint16_t address, uint16_t quantity, uint16_t *values)
+static enum omnimodbus_result read_locked(const struct omnimodbus_access *access,
+					  enum omnimodbus_table table, uint16_t address,
+					  uint16_t quantity, uint16_t *values)
 {
 	CHECK_INT(lock.depth, 1);
 	lock.accesses++;
 	return look_at_access(access, table, address, quantity, values);
 }
 
-static uint8_t write_locked(const struct omnimodbus_access *access, uint16_t address,
-			    uint16_t quantity, const uint16_t *values)
+static enum omnimodbus_result write_locked(const struct omnimodbus_access *access, uint16_t address,
+					   uint16_t quantity, const uint16_t *values)
 {
 	(void)access;
 	(void)address;

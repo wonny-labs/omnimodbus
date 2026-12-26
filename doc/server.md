@@ -75,8 +75,9 @@ struct machine {
 	uint16_t temperature;
 };
 
-static uint8_t read_registers(const struct omnimodbus_access *access, enum omnimodbus_table table,
-			      uint16_t address, uint16_t quantity, uint16_t *registers)
+static enum omnimodbus_result read_registers(const struct omnimodbus_access *access,
+					     enum omnimodbus_table table, uint16_t address,
+					     uint16_t quantity, uint16_t *registers)
 {
 	const struct machine *machine = access->context;
 	const uint16_t values[2] = {machine->speed, machine->temperature};
@@ -90,7 +91,7 @@ static uint8_t read_registers(const struct omnimodbus_access *access, enum omnim
 	for (uint16_t i = 0; i < quantity; i++) {
 		registers[i] = values[address + i];
 	}
-	return 0; /* done */
+	return OMNIMODBUS_OK;
 }
 
 /* In the server settings: .callbacks = &machine_callbacks, .context = &your_machine */

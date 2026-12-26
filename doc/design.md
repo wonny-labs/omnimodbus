@@ -70,7 +70,7 @@ A blocking call is: start, then step and wait in turn until the result is there.
 
 ## 4. Public API
 
-Sketches leave out the include guards and the `extern "C"` block that every header has. From 0.1 on, `pdu.h`, `tcp_frame.h` and `rtu_frame.h` change only by additions. The other headers may change with each 0.x release, and the release notes list it.
+Sketches leave out the include guards and the `extern "C"` block that every header has. Until 1.0, every header may change with a release, and the release notes list it. Only the numbers of `enum omnimodbus_result` stay, because applications may store them.
 
 ### Transport
 
@@ -287,13 +287,16 @@ struct omnimodbus_access {
 	const struct omnimodbus_address *peer;   /* NULL on a serial line */
 };
 
-uint8_t (*read_registers)(const struct omnimodbus_access *access, enum omnimodbus_table table,
-			  uint16_t address, uint16_t quantity, uint16_t *registers);
+enum omnimodbus_result (*read_registers)(const struct omnimodbus_access *access,
+					 enum omnimodbus_table table, uint16_t address,
+					 uint16_t quantity, uint16_t *registers);
 
 size_t omnimodbus_server_reply(const struct omnimodbus_server_callbacks *callbacks,
 			const struct omnimodbus_access *access, const uint8_t *request,
 			size_t request_length, uint8_t *reply, size_t reply_size);
 ```
+
+They return `OMNIMODBUS_OK` or an exception code; any other result gives exception 4. The type is the enum and not a byte, because a byte would cut 0x100, an error of the library, to 0, and a failed access would pass for a good one (*project-specific*).
 
 One optional function of the callbacks is `other_function` for any other code (FC-7). It gets the request PDU and returns the length of the reply PDU, or 0 for exception 1. The server settings have `begin(context)` and `end(context)` around each request for a lock (SRV-4), and `accept(context, peer)`, which returns false to refuse a new client (SEC-4). The header has the rules, above all: a write function that refuses has stored nothing.
 

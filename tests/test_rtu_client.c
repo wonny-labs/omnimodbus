@@ -190,7 +190,7 @@ static void an_exception_is_the_result(void)
 	server.reads = 0U;
 	server.writes = 0U;
 	server.failing_call = 1U;
-	server.failing_code = OMNIMODBUS_ILLEGAL_DATA_ADDRESS;
+	server.failing_result = OMNIMODBUS_ILLEGAL_DATA_ADDRESS;
 	CHECK_INT(read_one(1), OMNIMODBUS_ILLEGAL_DATA_ADDRESS);
 	CHECK_INT(value, 0x7777);
 	server.failing_call = 0U;

@@ -23,8 +23,9 @@ struct machine {
 	float temperature;
 };
 
-static uint8_t read_registers(const struct omnimodbus_access *access, enum omnimodbus_table table,
-			      uint16_t address, uint16_t quantity, uint16_t *registers)
+static enum omnimodbus_result read_registers(const struct omnimodbus_access *access,
+					     enum omnimodbus_table table, uint16_t address,
+					     uint16_t quantity, uint16_t *registers)
 {
 	const struct machine *machine = access->context;
 	uint16_t values[2] = {machine->speed};
@@ -38,12 +39,13 @@ static uint8_t read_registers(const struct omnimodbus_access *access, enum omnim
 		return OMNIMODBUS_ILLEGAL_DATA_ADDRESS;
 	}
 	memcpy(registers, &values[address], quantity * sizeof(values[0]));
-	return 0;
+	return OMNIMODBUS_OK;
 }
 
 /* Checks everything before it stores anything, because a refused write must change nothing. */
-static uint8_t write_registers(const struct omnimodbus_access *access, uint16_t address,
-			       uint16_t quantity, const uint16_t *registers)
+static enum omnimodbus_result write_registers(const struct omnimodbus_access *access,
+					      uint16_t address, uint16_t quantity,
+					      const uint16_t *registers)
 {
 	struct machine *machine = access->context;
 
@@ -54,11 +56,12 @@ static uint8_t write_registers(const struct omnimodbus_access *access, uint16_t 
 		return OMNIMODBUS_ILLEGAL_DATA_VALUE;
 	}
 	machine->speed = registers[0];
-	return 0;
+	return OMNIMODBUS_OK;
 }
 
-static uint8_t read_bits(const struct omnimodbus_access *access, enum omnimodbus_table table,
-			 uint16_t address, uint16_t quantity, uint8_t *bits)
+static enum omnimodbus_result read_bits(const struct omnimodbus_access *access,
+					enum omnimodbus_table table, uint16_t address,
+					uint16_t quantity, uint8_t *bits)
 {
 	const struct machine *machine = access->context;
 
@@ -69,7 +72,7 @@ static uint8_t read_bits(const struct omnimodbus_access *access, enum omnimodbus
 		return OMNIMODBUS_ILLEGAL_DATA_ADDRESS;
 	}
 	bits[0] = machine->speed > 0U;
-	return 0;
+	return OMNIMODBUS_OK;
 }
 
 static const struct omnimodbus_server_callbacks callbacks = {

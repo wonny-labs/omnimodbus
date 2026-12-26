@@ -21,11 +21,11 @@ static void reset(void)
 	memset(&server, 0, sizeof(server));
 }
 
-static void fail_call(unsigned int call, uint8_t code)
+static void fail_call(unsigned int call, enum omnimodbus_result result)
 {
 	reset();
 	server.failing_call = call;
-	server.failing_code = code;
+	server.failing_result = result;
 }
 
 static size_t handle_with(const struct omnimodbus_server_callbacks *callbacks,
@@ -510,13 +510,24 @@ static void the_checks_run_in_the_order_of_the_specification(void)
 	CHECK_INT(server.writes, 0);
 }
 
-/* What a callback returns, and the exception that the client gets; 0 for a normal reply. */
+/* What a callback returns, and the exception that the client gets; 0 for a normal reply. The low
+ * byte of some results of the library is 0, which must not pass for success. */
 static const struct {
-	uint8_t returned;
+	enum omnimodbus_result returned;
 	uint8_t sent;
 } callback_codes[] = {
-	{0x00, 0x00}, {0x01, 0x01}, {0x02, 0x02}, {0x04, 0x04},
-	{0x0B, 0x0B}, {0x0C, 0x04}, {0xFF, 0x04},
+	{OMNIMODBUS_OK, 0x00},
+	{OMNIMODBUS_ILLEGAL_FUNCTION, 0x01},
+	{OMNIMODBUS_ILLEGAL_DATA_ADDRESS, 0x02},
+	{OMNIMODBUS_SERVER_DEVICE_FAILURE, 0x04},
+	{(enum omnimodbus_result)0x07, 0x07},
+	{OMNIMODBUS_GATEWAY_TARGET_FAILED, 0x0B},
+	{(enum omnimodbus_result)0x0C, 0x04},
+	{(enum omnimodbus_result)0xFF, 0x04},
+	{OMNIMODBUS_ERROR_MALFORMED, 0x04},
+	{OMNIMODBUS_ERROR_FUNCTION_MISMATCH, 0x04},
+	{OMNIMODBUS_ERROR_TIMEOUT, 0x04},
+	{OMNIMODBUS_PENDING, 0x04},
 };
 #define CALLBACK_CODES (sizeof(callback_codes) / sizeof(callback_codes[0]))
 
@@ -528,7 +539,7 @@ static void the_client_gets_the_exception_code_of_a_callback(void)
 	uint8_t request[300];
 
 	for (size_t code = 0U; code < CALLBACK_CODES; code++) {
-		uint8_t returned = callback_codes[code].returned;
+		enum omnimodbus_result returned = callback_codes[code].returned;
 		uint8_t sent = callback_codes[code].sent;
 
 		for (size_t i = 0U; i < sizeof(functions); i++) {
@@ -551,29 +562,29 @@ static void each_callback_of_codes_22_and_23_can_refuse(void)
 	uint8_t request[300];
 
 	for (size_t code = 0U; code < CALLBACK_CODES; code++) {
-		uint8_t returned = callback_codes[code].returned;
+		enum omnimodbus_result returned = callback_codes[code].returned;
 		uint8_t sent = callback_codes[code].sent;
 
 		for (unsigned int call = 1U; call <= 2U; call++) {
 			fail_call(call, returned);
 			CHECK_INT(exception_of(mask, sizeof(mask)), sent);
 			CHECK_INT(server.reads, 1);
-			CHECK_INT(server.writes, returned == 0U || call == 2U ? 1 : 0);
+			CHECK_INT(server.writes, returned == OMNIMODBUS_OK || call == 2U ? 1 : 0);
 		}
 		for (unsigned int call = 1U; call <= 3U; call++) {
 			fail_call(call, returned);
 			CHECK_INT(exception_of(request, make_read_write(request, 0, 1, 0, 1)),
 				  sent);
-			CHECK_INT(server.reads, returned == 0U || call == 3U ? 2 : 1);
-			CHECK_INT(server.writes, returned == 0U || call >= 2U ? 1 : 0);
+			CHECK_INT(server.reads, returned == OMNIMODBUS_OK || call == 3U ? 2 : 1);
+			CHECK_INT(server.writes, returned == OMNIMODBUS_OK || call >= 2U ? 1 : 0);
 		}
 	}
 }
 
 /* A table that ends at address 9, as a callback of an application checks it. */
-static uint8_t read_ten_registers(const struct omnimodbus_access *access,
-				  enum omnimodbus_table table, uint16_t address, uint16_t quantity,
-				  uint16_t *registers)
+static enum omnimodbus_result read_ten_registers(const struct omnimodbus_access *access,
+						 enum omnimodbus_table table, uint16_t address,
+						 uint16_t quantity, uint16_t *registers)
 {
 	if ((uint32_t)address + quantity > 10U) {
 		return OMNIMODBUS_ILLEGAL_DATA_ADDRESS;
@@ -613,8 +624,9 @@ struct refused_write {
 	uint16_t quantity;
 };
 
-static uint8_t refuse_registers(const struct omnimodbus_access *access, uint16_t address,
-				uint16_t quantity, const uint16_t *registers)
+static enum omnimodbus_result refuse_registers(const struct omnimodbus_access *access,
+					       uint16_t address, uint16_t quantity,
+					       const uint16_t *registers)
 {
 	struct refused_write *write = access->context;
 
@@ -645,26 +657,28 @@ static void a_refused_block_write_is_one_call(void)
 }
 
 /* Callbacks that report success and forget to fill the buffer. */
-static uint8_t forget_bits(const struct omnimodbus_access *access, enum omnimodbus_table table,
-			   uint16_t address, uint16_t quantity, uint8_t *bits)
+static enum omnimodbus_result forget_bits(const struct omnimodbus_access *access,
+					  enum omnimodbus_table table, uint16_t address,
+					  uint16_t quantity, uint8_t *bits)
 {
 	(void)access;
 	(void)table;
 	(void)address;
 	(void)quantity;
 	(void)bits;
-	return 0U;
+	return OMNIMODBUS_OK;
 }
 
-static uint8_t forget_registers(const struct omnimodbus_access *access, enum omnimodbus_table table,
-				uint16_t address, uint16_t quantity, uint16_t *registers)
+static enum omnimodbus_result forget_registers(const struct omnimodbus_access *access,
+					       enum omnimodbus_table table, uint16_t address,
+					       uint16_t quantity, uint16_t *registers)
 {
 	(void)access;
 	(void)table;
 	(void)address;
 	(void)quantity;
 	(void)registers;
-	return 0U;
+	return OMNIMODBUS_OK;
 }
 
 static size_t forget_server_id(const struct omnimodbus_access *access, uint8_t *data, size_t size)
@@ -818,14 +832,17 @@ static void the_application_refuses_other_function_codes(void)
 	CHECK_INT(reply[0], 0xC1);
 	CHECK_INT(reply[1], 1);
 	for (size_t code = 0U; code < CALLBACK_CODES; code++) {
+		if ((unsigned int)callback_codes[code].returned > UINT8_MAX) {
+			continue;
+		}
 		own.reply[0] = 0xC1;
-		own.reply[1] = callback_codes[code].returned;
+		own.reply[1] = (uint8_t)callback_codes[code].returned;
 		own.reply_length = 2U;
 		CHECK_INT(handle_own(&own, request, 1U), 2);
 		CHECK_INT(reply[0], 0xC1);
 		/* 0 is no exception code, so a reply with it is a fault of the server. */
 		CHECK_INT(reply[1],
-			  callback_codes[code].returned == 0U ? 4 : callback_codes[code].sent);
+			  callback_codes[code].returned == OMNIMODBUS_OK ? 4 : callback_codes[code].sent);
 	}
 }
 
