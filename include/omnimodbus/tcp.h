@@ -49,7 +49,8 @@ struct omb_tcp {
  * that can wait. If it has several addresses, a connection tries them in turn.
  *
  * Returns OMB_OK, OMB_ERROR_ARGUMENT, OMB_ERROR_HOST when the name has no address, or
- * OMB_ERROR_SYSTEM; see tcp->transport.system_error. Nothing has to be freed: the only resource is
+ * OMB_ERROR_SYSTEM; see tcp->transport.system_error. After an error, omb_client_open() refuses the
+ * object. Nothing has to be freed: the only resource is
  * the socket, which omb_client_close() closes. Do not call this function for an object that a client
  * uses. */
 enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host, uint16_t port);

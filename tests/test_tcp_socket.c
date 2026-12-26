@@ -106,6 +106,44 @@ static void wrong_arguments_are_refused(void)
 	CHECK_INT(omb_tcp_client(&tcp, name, 502), OMB_ERROR_HOST);
 }
 
+/* A program that does not look at the result gets an error again, not a crash. */
+static void a_failed_preparation_cannot_be_opened(void)
+{
+	char name[301];
+	omb_pollfd entry;
+
+	memset(name, 'a', sizeof(name) - 1U);
+	name[sizeof(name) - 1U] = '\0';
+	for (unsigned int i = 0U; i < 2U; i++) {
+		CHECK_INT(omb_tcp_client(&tcp, "127.0.0.1", 502), OMB_OK);
+		CHECK(omb_tcp_client(&tcp, i == 0U ? name : "", 502) != OMB_OK);
+		CHECK(tcp.transport.ops == NULL);
+		CHECK_INT(omb_tcp_poll_entries(&tcp, &entry, 1), 0);
+		client = (struct omb_client){0};
+		CHECK_INT(omb_client_open(&client, &tcp.transport, NULL), OMB_ERROR_ARGUMENT);
+	}
+}
+
+/* The loop of a program must sleep while a connection comes up that no request waits for. */
+static void an_idle_client_gives_the_event_loop_nothing_to_do(void)
+{
+	uint16_t port = 0U;
+	int listener = loopback_listen(AF_INET, &port, 4);
+	int peer = -1;
+	omb_pollfd entry;
+
+	open_client("127.0.0.1", port, NULL);
+	CHECK(tcp.connecting);
+	CHECK_INT(omb_tcp_poll_entries(&tcp, &entry, 1), 0);
+	CHECK(omb_client_deadline(&client) == OMB_NEVER);
+	/* A request then waits for the connection. */
+	exchange(listener, &peer, 7);
+	CHECK_INT(omb_tcp_poll_entries(&tcp, &entry, 1), 0);
+	omb_client_close(&client);
+	(void)close(peer);
+	(void)close(listener);
+}
+
 /* TCP-1. A name reaches a server that listens on only one of its addresses. */
 static void connects_by_address_and_by_name(void)
 {
@@ -192,6 +230,7 @@ static int open_transport(void)
 	enum omb_result result;
 
 	CHECK_INT(omb_tcp_client(&tcp, "127.0.0.1", port), OMB_OK);
+	tcp.transport.ops->want(&tcp, 0, OMB_WANT_RECEIVE);
 	while ((result = tcp.transport.ops->open(&tcp)) == OMB_PENDING) {
 		tcp.transport.ops->wait(&tcp, now_us() + 1000000U);
 	}
@@ -356,6 +395,7 @@ static void an_attempt_that_was_given_up_moves_on_to_the_next_address(void)
 	tcp.address_count = 2U;
 	CHECK_INT(tcp.transport.ops->open(&tcp), OMB_PENDING);
 	tcp.transport.ops->close(&tcp, 0);
+	tcp.transport.ops->want(&tcp, 0, OMB_WANT_SEND);
 	while ((result = tcp.transport.ops->open(&tcp)) == OMB_PENDING) {
 		tcp.transport.ops->wait(&tcp, now_us() + 1000000U);
 	}
@@ -423,6 +463,8 @@ static void a_silent_address_ends_in_time_and_the_next_try_takes_the_other(void)
 int main(void)
 {
 	RUN(wrong_arguments_are_refused);
+	RUN(a_failed_preparation_cannot_be_opened);
+	RUN(an_idle_client_gives_the_event_loop_nothing_to_do);
 	RUN(connects_by_address_and_by_name);
 	RUN(a_refused_connection_tells_the_reason);
 	RUN(the_client_connects_again_after_the_server_closed);

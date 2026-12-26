@@ -420,11 +420,6 @@ static void each_request_has_a_new_transaction_identifier(void)
 	CHECK_INT(read_one(0), OMB_OK);
 	CHECK_INT(sent_transaction(3), next);
 
-	/* The automatic ones leave out the last chosen one, whose reply may still come. */
-	next = (uint16_t)(next + 1U);
-	CHECK_INT(read_with_transaction(next), OMB_OK);
-	CHECK_INT(read_one(0), OMB_OK);
-	CHECK_INT(sent_transaction(5), next + 1);
 	omb_client_close(&client);
 }
 
@@ -448,6 +443,7 @@ static void the_first_request_reports_why_there_is_no_connection(void)
 	sim.script[0] = (struct sim_open){OMB_ERROR_SYSTEM, 20U * MS};
 	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_OK);
 	CHECK_INT(read_one(1), OMB_ERROR_SYSTEM);
+	CHECK_INT(sim.events, 0); /* so that opening it again ends no wait either */
 	CHECK_INT(read_one(1), OMB_ERROR_CLOSED);
 	CHECK_INT(sim.opens, 1);
 	omb_client_close(&client);
@@ -681,6 +677,161 @@ static void a_retry_needs_a_connection_and_a_request_connects_once(void)
 	omb_client_close(&client);
 }
 
+/* Chosen identifiers and late steps (TCP-4) */
+
+/* The automatic identifiers may meet a chosen one again, so no late reply to it may arrive. */
+static void a_chosen_identifier_without_a_reply_ends_the_connection(void)
+{
+	uint16_t first;
+
+	begin(&(const struct omb_client_settings){.reconnect = true});
+	sim.on_request = answer;
+	CHECK_INT(read_one(0), OMB_OK);
+	first = (uint16_t)(sent_transaction(0) + 1U);
+	sim.on_request = NULL;
+	CHECK_INT(read_with_transaction(first), OMB_ERROR_TIMEOUT);
+	CHECK_INT(sim.closes, 1);
+	CHECK_INT(read_with_transaction((uint16_t)(first + 1U)), OMB_ERROR_TIMEOUT);
+	CHECK_INT(sim.closes, 2);
+
+	/* The next automatic one equals the first chosen one, on a connection of its own. */
+	sim.on_request = answer;
+	CHECK_INT(read_one(0x22), OMB_OK);
+	CHECK_INT(sent_transaction(3), first);
+	CHECK_INT(value, 0x22);
+	CHECK_INT(sim.opens, 3);
+	omb_client_close(&client);
+
+	/* Without "connect again", the next request finds no connection. */
+	begin(NULL);
+	CHECK_INT(read_with_transaction(9), OMB_ERROR_TIMEOUT);
+	CHECK_INT(read_one(1), OMB_ERROR_CLOSED);
+	omb_client_close(&client);
+}
+
+static void a_repeated_request_never_has_the_chosen_identifier_again(void)
+{
+	/* After a time-out, on a new connection. */
+	begin(&(const struct omb_client_settings){.retries = 1, .reconnect = true});
+	CHECK_INT(read_with_transaction(0xBEEF), OMB_ERROR_TIMEOUT);
+	CHECK_INT(sim.frames, 2);
+	CHECK_INT(sim.opens, 2);
+	CHECK_INT(sent_transaction(0), 0xBEEF);
+	CHECK(sent_transaction(1) != 0xBEEF);
+	omb_client_close(&client);
+
+	/* After a wrong reply, on the same one. */
+	begin(&(const struct omb_client_settings){.retries = 1});
+	sim.on_request = answer_wrong_then_with_an_exception;
+	CHECK_INT(read_with_transaction(0xBEEF), OMB_SERVER_DEVICE_BUSY);
+	CHECK_INT(sim.frames, 2);
+	CHECK_INT(sim.opens, 1);
+	CHECK(sent_transaction(1) != 0xBEEF);
+	omb_client_close(&client);
+
+	/* Also when the chosen one is the next automatic one. */
+	begin(&(const struct omb_client_settings){.retries = 1});
+	sim.on_request = answer;
+	CHECK_INT(read_one(0), OMB_OK);
+	sim.on_request = answer_wrong_then_with_an_exception;
+	sim.frames = 0U;
+	CHECK_INT(read_with_transaction((uint16_t)(sent_transaction(0) + 1U)),
+		  OMB_SERVER_DEVICE_BUSY);
+	CHECK(sent_transaction(2) != sent_transaction(1));
+	omb_client_close(&client);
+
+	/* A request that was never sent is not repeated: it keeps its identifier. */
+	begin(&reconnecting);
+	sim.on_request = answer;
+	sim.closed_us = sim.now_us;
+	CHECK_INT(read_with_transaction(0xBEEF), OMB_OK);
+	CHECK_INT(sim.opens, 2);
+	CHECK_INT(sent_transaction(0), 0xBEEF);
+	omb_client_close(&client);
+}
+
+/* The program steps late, and the late reply to an earlier request waits before the right one. */
+static void a_late_step_reads_past_a_late_reply(void)
+{
+	static const uint8_t late[] = {0x77, 0x77, 0, 0, 0, 5, 0xFF, 0x03, 0x02, 0x11, 0x11};
+	uint8_t reply[OMB_TCP_FRAME_MAX];
+
+	/* The retry must not happen: it could write twice. */
+	begin(&(const struct omb_client_settings){.retries = 1});
+	CHECK_INT(start_read(0x22), OMB_OK);
+	CHECK_INT(omb_client_step(&client), OMB_PENDING);
+	sim_peer_sends(&sim, late, sizeof(late), 10U * MS, 0U);
+	sim_peer_sends(&sim, late, sizeof(late), 10U * MS, 0U);
+	sim_peer_sends(&sim, reply, reply_to(reply, sim.sent), 20U * MS, 0U);
+	sim.now_us += 9000U * MS;
+	for (unsigned int i = 0U; i < 2U; i++) {
+		CHECK_INT(omb_client_step(&client), OMB_PENDING);
+		CHECK(omb_client_deadline(&client) <= sim.now_us);
+	}
+	CHECK_INT(omb_client_step(&client), OMB_OK);
+	CHECK_INT(value, 0x22);
+	CHECK_INT(sim.frames, 1);
+	omb_client_close(&client);
+}
+
+/* Late replies that come faster than the steps end the request, too. */
+static void late_replies_without_a_pause_end_the_request(void)
+{
+	uint8_t late[OMB_TCP_FRAME_MAX];
+	enum omb_result result = OMB_PENDING;
+	uint64_t start;
+	size_t length;
+
+	begin(NULL);
+	length = time_out_request(0x11, late);
+	CHECK_INT(start_read(0x22), OMB_OK);
+	CHECK_INT(omb_client_step(&client), OMB_PENDING);
+	start = sim.now_us;
+	for (unsigned int i = 0U; i < 700U && result == OMB_PENDING; i++) {
+		sim_peer_sends(&sim, late, length, 0U, 0U);
+		result = omb_client_step(&client);
+		sim.now_us += 10U * MS;
+	}
+	CHECK_INT(result, OMB_ERROR_TIMEOUT);
+	/* The first byte in 1 s, then no more than the time of one whole reply. */
+	CHECK(sim.now_us - start <= 6100U * MS);
+	omb_client_close(&client);
+}
+
+/* A message that begins at the end of that time gets no more of it, and the next request has all of
+ * its own time again. */
+static void the_time_for_late_replies_is_that_of_one_reply(void)
+{
+	uint8_t late[OMB_TCP_FRAME_MAX];
+	uint64_t end;
+	size_t length;
+
+	begin(&reconnecting);
+	length = time_out_request(0x11, late);
+	CHECK_INT(start_read(0x22), OMB_OK);
+	CHECK_INT(omb_client_step(&client), OMB_PENDING);
+	sim.now_us += 2000U * MS;
+	end = sim.now_us + 5000U * MS;
+	for (unsigned int i = 0U; i < 490U; i++) {
+		sim_peer_sends(&sim, late, length, 0U, 0U);
+		CHECK_INT(omb_client_step(&client), OMB_PENDING);
+		sim.now_us += 10U * MS;
+	}
+	sim_peer_sends(&sim, late, 4U, 0U, 0U);
+	CHECK_INT(omb_client_step(&client), OMB_PENDING);
+	CHECK_INT(omb_client_deadline(&client), end);
+	sim.now_us = end;
+	CHECK_INT(omb_client_step(&client), OMB_ERROR_TIMEOUT);
+	CHECK_INT(sim.closes, 1);
+
+	CHECK_INT(start_read(0x33), OMB_OK);
+	CHECK_INT(omb_client_step(&client), OMB_PENDING);
+	sim_peer_sends(&sim, late, 4U, 0U, 0U);
+	CHECK_INT(omb_client_step(&client), OMB_PENDING);
+	CHECK_INT(omb_client_deadline(&client), sim.now_us + 5000U * MS);
+	omb_client_close(&client);
+}
+
 /* Trace (API-8) */
 
 struct trace {
@@ -817,6 +968,11 @@ int main(void)
 	RUN(a_retry_needs_a_connection_and_a_request_connects_once);
 	RUN(the_trace_gets_each_frame_once);
 	RUN(the_trace_says_why_bytes_were_dropped);
+	RUN(a_chosen_identifier_without_a_reply_ends_the_connection);
+	RUN(a_repeated_request_never_has_the_chosen_identifier_again);
+	RUN(a_late_step_reads_past_a_late_reply);
+	RUN(late_replies_without_a_pause_end_the_request);
+	RUN(the_time_for_late_replies_is_that_of_one_reply);
 	RUN(the_client_fits_into_one_kibibyte);
 	return check_result();
 }

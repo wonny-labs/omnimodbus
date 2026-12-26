@@ -36,7 +36,8 @@ struct omb_client_settings {
 	uint32_t reply_ms;
 	/* From one byte of a reply to the next: no limit. */
 	uint32_t reply_gap_ms;
-	/* From the first to the last byte of a reply: 5000. */
+	/* From the first to the last byte of a reply: 5000. If late replies to earlier requests still
+	 * arrive when reply_ms is over, the client reads on behind them for at most this time. */
 	uint32_t whole_reply_ms;
 	/* How often to send a request again that got no valid reply: 0. An exception is a valid
 	 * reply. The server may have carried out a request although its reply was lost, so a repeated
@@ -63,9 +64,7 @@ struct omb_client {
 	size_t sent;
 	uint16_t transaction; /* of the open request */
 	uint16_t next_transaction;
-	uint16_t chosen_transaction; /* the last one that the caller chose */
-	bool has_chosen;
-	bool set_transaction; /* the open request has a chosen one */
+	bool chosen; /* the caller chose the transaction of this try */
 	bool raw;
 	bool reconnected; /* during the open request */
 	uint32_t retries_left;
@@ -79,6 +78,7 @@ struct omb_client {
 	uint64_t message_start_us;
 	uint64_t last_byte_us;
 	uint64_t reply_deadline_us;
+	uint64_t overtime_end_us; /* 0: the reply is not late */
 	uint64_t deadline_us; /* 0: step at once */
 };
 
@@ -105,7 +105,8 @@ void omb_client_close(struct omb_client *client);
  *     a pointer is NULL, or the client is not open; or a request started with omb_client_start()
  *     is still open.
  * OMB_ERROR_TIMEOUT: a time limit has passed. If only the reply is missing, the connection stays
- *     open and its late reply is dropped. In all other cases the client closes the connection.
+ *     open and its late reply is dropped. In all other cases the client closes the connection, also
+ *     when the caller chose the transaction identifier of the request.
  * OMB_ERROR_CLOSED: the peer closed the connection, or it was closed before this request. Without
  *     omb_client_settings.reconnect, close and open the client to connect again.
  * OMB_ERROR_SYSTEM: a system call failed; see omb_transport.system_error.
@@ -180,7 +181,9 @@ struct omb_request {
 	size_t reply_size;
 	size_t *reply_length;
 	/* TCP: use this transaction identifier, not the next one. Choose one that no recent request
-	 * had; otherwise a late reply to that request passes for the reply to this one. */
+	 * had; otherwise a late reply to that request passes for the reply to this one. If no reply
+	 * comes in time, the client closes the connection, because a later request may get the same
+	 * identifier. So a retry after that needs reconnect. A retry has the next automatic one. */
 	bool set_transaction;
 	uint16_t transaction;
 };

@@ -189,26 +189,14 @@ static size_t build_pdu(uint8_t *pdu, const struct omb_request *request)
 	}
 }
 
-static uint16_t new_transaction(struct omb_client *client)
-{
-	/* The reply to the last request with a chosen identifier may still come. */
-	if (client->has_chosen && client->next_transaction == client->chosen_transaction) {
-		client->next_transaction++;
-	}
-	return client->next_transaction++;
-}
-
-/* Gives the request, which is in frame, a transaction identifier, and sends it from its start. */
+/* Sends the request, which is in frame, from its start, with the identifier in transaction. */
 static void begin_exchange(struct omb_client *client)
 {
-	uint16_t transaction =
-		client->set_transaction ? client->chosen_transaction : new_transaction(client);
-
-	(void)omb_tcp_frame_finish(client->frame, sizeof(client->frame), transaction,
+	(void)omb_tcp_frame_finish(client->frame, sizeof(client->frame), client->transaction,
 				   client->frame[OMB_TCP_HEADER_LENGTH - 1U],
 				   client->frame_length - OMB_TCP_HEADER_LENGTH);
-	client->transaction = transaction;
 	client->sent = 0U;
+	client->overtime_end_us = 0U;
 	client->phase = client->connection == OPEN ? CLEARING : CONNECTING;
 	client->deadline_us = AT_ONCE;
 }
@@ -229,11 +217,9 @@ enum omb_result omb_client_start(struct omb_client *client, const struct omb_req
 	}
 	client->frame_length = OMB_TCP_HEADER_LENGTH + pdu_length;
 	client->frame[OMB_TCP_HEADER_LENGTH - 1U] = request->unit;
-	client->set_transaction = request->set_transaction;
-	if (request->set_transaction) {
-		client->chosen_transaction = request->transaction;
-		client->has_chosen = true;
-	}
+	client->chosen = request->set_transaction;
+	client->transaction =
+		request->set_transaction ? request->transaction : client->next_transaction++;
 	client->reconnected = false;
 	client->retries_left = client->settings.retries;
 	client->raw = request->raw != NULL;
@@ -364,6 +350,12 @@ static enum omb_result fail(struct omb_client *client, enum omb_result result)
 			return finish(client, result);
 		}
 		client->retries_left--;
+		/* Each repetition has a new identifier, also when the chosen one was the next. */
+		if (client->next_transaction == client->transaction) {
+			client->next_transaction++;
+		}
+		client->chosen = false;
+		client->transaction = client->next_transaction++;
 	} else if (result == OMB_ERROR_TIMEOUT) {
 		/* A new connection would need the same time once more. */
 		return finish(client, result);
@@ -464,7 +456,22 @@ static uint64_t message_deadline(const struct omb_client *client)
 			       WHOLE_REPLY_MS);
 	uint64_t gap = after(client->last_byte_us, client->settings.reply_gap_ms, 0U);
 
+	if (client->overtime_end_us != 0U && client->overtime_end_us < whole) {
+		whole = client->overtime_end_us;
+	}
 	return client->settings.reply_gap_ms != 0U && gap < whole ? gap : whole;
+}
+
+/* After a late reply to another request, when the time for the reply is over. The program may have
+ * stepped late, and the right reply may wait behind the late one. So the next step looks once more,
+ * but not for ever: late replies may come faster than the steps. */
+static bool may_look_once_more(struct omb_client *client, uint64_t now_us)
+{
+	if (client->overtime_end_us == 0U) {
+		client->overtime_end_us =
+			after(now_us, client->settings.whole_reply_ms, WHOLE_REPLY_MS);
+	}
+	return now_us < client->overtime_end_us;
 }
 
 static enum omb_result step_receiving(struct omb_client *client, uint64_t now_us)
@@ -485,6 +492,10 @@ static enum omb_result step_receiving(struct omb_client *client, uint64_t now_us
 	}
 	if (frame.pdu != NULL) {
 		trace_received(client, OMB_ERROR_TIMEOUT, &frame);
+		if (now_us >= client->reply_deadline_us && may_look_once_more(client, now_us)) {
+			client->deadline_us = AT_ONCE;
+			return OMB_PENDING;
+		}
 	}
 	client->deadline_us =
 		client->in_message ? message_deadline(client) : client->reply_deadline_us;
@@ -492,15 +503,16 @@ static enum omb_result step_receiving(struct omb_client *client, uint64_t now_us
 		return OMB_PENDING;
 	}
 	/* After a part of a reply, nobody knows when the rest comes. Without one, the transaction
-	 * identifier tells a late reply apart, so the connection is still good (MTG 4.4.1.3). */
-	return client->in_message ? fail_and_close(client, OMB_ERROR_TIMEOUT)
-				  : fail(client, OMB_ERROR_TIMEOUT);
+	 * identifier tells a late reply apart, so the connection is still good (MTG 4.4.1.3). A
+	 * chosen identifier does not: the automatic ones may meet it again. */
+	return client->in_message || client->chosen ? fail_and_close(client, OMB_ERROR_TIMEOUT)
+						    : fail(client, OMB_ERROR_TIMEOUT);
 }
 
 enum omb_result omb_client_step(struct omb_client *client)
 {
 	static const unsigned int events[] = {
-		[CONNECTING] = 0U,
+		[CONNECTING] = OMB_WANT_SEND,
 		[CLEARING] = OMB_WANT_RECEIVE | OMB_WANT_SEND,
 		[SENDING] = OMB_WANT_SEND,
 		[RECEIVING] = OMB_WANT_RECEIVE,
@@ -526,10 +538,8 @@ enum omb_result omb_client_step(struct omb_client *client)
 			result = step_receiving(client, now_us);
 		}
 	} while (result == OMB_PENDING && client->phase > phase);
-	if (client->connection == OPEN) {
-		transport->ops->want(transport->context, CHANNEL,
-				     result == OMB_PENDING ? events[client->phase] : 0U);
-	}
+	transport->ops->want(transport->context, CHANNEL,
+			     result == OMB_PENDING ? events[client->phase] : 0U);
 	return result;
 }
 

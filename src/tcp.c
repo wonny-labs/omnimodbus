@@ -226,7 +226,7 @@ static void tcp_want(void *context, size_t channel, unsigned int events)
 
 size_t omb_tcp_poll_entries(const struct omb_tcp *tcp, omb_pollfd *entries, size_t size)
 {
-	short events = tcp->connecting ? POLLOUT : tcp->events;
+	short events = tcp->connecting && tcp->events != 0 ? POLLOUT : tcp->events;
 
 	/* poll() reports a closed connection also without an event, so then there is no entry. */
 	if (tcp->socket == NO_SOCKET || events == 0) {
@@ -329,18 +329,10 @@ static enum omb_result look_up(struct omb_tcp *tcp, const char *host, uint16_t p
 	return tcp->address_count > 0U ? OMB_OK : OMB_ERROR_HOST;
 }
 
-enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host, uint16_t port)
+static enum omb_result find_addresses(struct omb_tcp *tcp, const char *host, uint16_t port)
 {
-	struct omb_address *address;
+	struct omb_address *address = &tcp->addresses[0];
 
-	if (tcp == NULL || host == NULL || host[0] == '\0' || port == 0U) {
-		return OMB_ERROR_ARGUMENT;
-	}
-	*tcp = (struct omb_tcp){
-		.transport = {.ops = &client_ops, .context = tcp, .framing = OMB_FRAMING_TCP},
-		.socket = NO_SOCKET,
-	};
-	address = &tcp->addresses[0];
 	if (inet_pton(AF_INET, host, address->bytes) == 1) {
 		address->family = 4U;
 	} else if (inet_pton(AF_INET6, host, address->bytes) == 1) {
@@ -351,4 +343,26 @@ enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host, uint16_t p
 	address->port = port;
 	tcp->address_count = 1U;
 	return OMB_OK;
+}
+
+enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host, uint16_t port)
+{
+	enum omb_result result;
+
+	if (tcp == NULL) {
+		return OMB_ERROR_ARGUMENT;
+	}
+	/* Without the functions, omb_client_open() refuses it. */
+	*tcp = (struct omb_tcp){
+		.transport = {.context = tcp, .framing = OMB_FRAMING_TCP},
+		.socket = NO_SOCKET,
+	};
+	if (host == NULL || host[0] == '\0' || port == 0U) {
+		return OMB_ERROR_ARGUMENT;
+	}
+	result = find_addresses(tcp, host, port);
+	if (result == OMB_OK) {
+		tcp->transport.ops = &client_ops;
+	}
+	return result;
 }

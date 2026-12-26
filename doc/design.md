@@ -112,7 +112,7 @@ struct omb_transport_ops {
 	bool (*sent)(void *context, size_t channel);
 
 	/* What wait() waits for on this channel: OMB_WANT_RECEIVE, OMB_WANT_SEND, both or 0. While
-	 * open() is pending, the transport itself knows what it waits for. */
+	 * open() is pending, any value but 0 means what the transport needs to open. */
 	void (*want)(void *context, size_t channel, unsigned int events);
 	void (*wait)(void *context, uint64_t until_us);
 	/* Never waits; bytes that are not sent yet are lost. */
@@ -130,7 +130,7 @@ struct omb_transport {
 };
 ```
 
-A *channel* is one connection. A client and a serial line use channel 0. A server without interest in a connection, for example while a gateway waits for the serial line, sets `want` to 0. Otherwise bytes that nobody takes would end every wait at once.
+A *channel* is one connection. A client and a serial line use channel 0. A server without interest in a connection, for example while a gateway waits for the serial line, sets `want` to 0. Otherwise bytes that nobody takes would end every wait at once. A client without a request does the same, also while its connection is still opening: nobody would act on the end of that wait, so the program's loop would spin.
 
 The library's transports live in the caller's memory:
 
@@ -341,12 +341,14 @@ The library does not report errors through `errno`, because an exception from a 
 | Event | What the client does | Label |
 |---|---|---|
 | Time-out while it waits for the reply | The connection stays open. The transaction identifier tells a late reply apart (TCP-4). A part of a reply stays in the decoder, so that the rest completes it later | *standard* (TCP guide 4.4.1.3) |
+| The same, but the caller chose the transaction identifier | Closes the connection. The automatic identifiers may meet the chosen one again, and then the late reply would pass for the right one. Rejected: remember all chosen identifiers, which needs memory without a limit | *project-specific* |
+| Late replies are still waiting when the time for the reply is over | Reads on, one message for each step, for at most the time of one whole reply. A program that steps late thus still finds the right reply behind them, and does not repeat a write for nothing | *project-specific* |
 | Time-out while it sends | Closes the connection. The server has a part of the request, and the next one would continue it | *project-specific* |
 | A reply that began does not end in its time | Closes the connection | *project-specific* |
 | Broken header | Closes the connection, because the start of the next message is unknown | *project-specific* |
 | Before it sends on a connection that was idle | Receives first. It drops late replies and notices a server that has closed in the meantime. With "connect again" on, it connects before it sends, and this is no retry | *project-specific* |
 
-With "connect again" on, a request opens the connection once, also when it is repeated. A request that was already sent is repeated only if the caller set retries. The repetition has a new transaction identifier.
+With "connect again" on, a request opens the connection once, also when it is repeated. A request that was already sent is repeated only if the caller set retries. The repetition has a new transaction identifier, also when the caller chose the first one. Without "connect again", a request with a chosen identifier is therefore not repeated after a time-out: its connection is closed.
 
 If a host name has several addresses, one attempt to connect tries them in turn. An address that does not answer uses up the time of the attempt, so the next attempt starts with the next address (*project-specific*).
 

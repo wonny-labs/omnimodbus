@@ -161,7 +161,7 @@ static void sim_wait(void *context, uint64_t until_us)
 	struct sim *sim = context;
 	uint64_t next = until_us;
 
-	if (sim->opening && sim->open_done_us < next) {
+	if (sim->opening && sim->events != 0U && sim->open_done_us < next) {
 		next = sim->open_done_us;
 	}
 	if (sim->connected && (sim->events & OMB_WANT_RECEIVE) != 0U) {

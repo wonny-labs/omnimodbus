@@ -48,8 +48,7 @@ struct omb_received {
 struct omb_transport_ops {
 	uint64_t (*now_us)(void *context);
 	/* Starts to open, or continues: OMB_PENDING while it goes on. After any other error, and
-	 * after close(), the next call starts again. While it is pending, wait() waits for what the
-	 * transport itself needs, whatever want() says. */
+	 * after close(), the next call starts again. */
 	enum omb_result (*open)(void *context);
 
 	/* TCP server only; NULL otherwise. accept() takes one new client from the system and tells
@@ -71,8 +70,10 @@ struct omb_transport_ops {
 	/* TCP: always true. Serial line: the last stop bit has left and the line is released. */
 	bool (*sent)(void *context, size_t channel);
 
-	/* What wait() waits for on an open channel, until the next call: OMB_WANT_RECEIVE,
-	 * OMB_WANT_SEND, both or 0. With 0, not even a closed connection ends the wait. */
+	/* What wait() waits for, until the next call: OMB_WANT_RECEIVE, OMB_WANT_SEND, both or 0.
+	 * While open() is pending, any value but 0 means what the transport needs to open. With 0,
+	 * as at the start and after close(), nothing ends the wait but its time, not even a closed
+	 * connection. The channel may be closed at the time of the call. */
 	void (*want)(void *context, size_t channel, unsigned int events);
 	/* Waits until a wanted event is there or the time has come. It may return earlier. */
 	void (*wait)(void *context, uint64_t until_us);
