@@ -257,7 +257,7 @@ static size_t random_public_pdu(uint8_t *pdu)
 
 #define OWN_UNIT   17U
 #define OTHER_UNIT 9U
-#define LINE_MAX   800U
+#define LINE_BYTES 800U
 
 static size_t random_other_frame(uint8_t *frame)
 {
@@ -315,7 +315,7 @@ static size_t frame_full_of_writes(uint8_t *frame, uint8_t function)
  * offset of the request that it finds, or length for none. */
 static size_t slave_reads(const uint8_t *line, size_t length)
 {
-	uint32_t piece_max = 1U + random_below(random_below(2U) == 0U ? 8U : LINE_MAX);
+	uint32_t piece_max = 1U + random_below(random_below(2U) == 0U ? 8U : LINE_BYTES);
 	size_t start = 0U;
 	size_t end = 0U;
 
@@ -378,7 +378,7 @@ static void a_request_alone_is_always_found_whole(void)
 /* Frames of another unit without a pause between them, then maybe a request for this one. */
 static void a_request_behind_other_frames_is_found(void)
 {
-	uint8_t line[LINE_MAX];
+	uint8_t line[LINE_BYTES];
 	unsigned long requests = 0U;
 	unsigned long lost = 0U;
 
@@ -412,7 +412,7 @@ static void writes_inside_another_frame_are_never_found(void)
 {
 	/* The last code is not public. */
 	static const uint8_t functions[] = {0x03, 0x04, 0x08, 0x10, 0x41};
-	uint8_t line[LINE_MAX];
+	uint8_t line[LINE_BYTES];
 
 	for (unsigned long i = 0U; i < INPUTS / 10U && check_failures == 0; i++) {
 		uint8_t function = functions[random_below(sizeof(functions))];
