@@ -12,11 +12,11 @@ Labels: *standard*, *documented but optional* or *project-specific workaround*. 
 
 ```
  application
-   |            client.h   server.h   gateway.h          easy calls and steps
+   |            client.h   server.h   gateway.h (later)  easy calls and steps
    |                 |          |
    |            connection state machines (private)      time limits, order, silence; no I/O
    |                 |          |
-   |      pdu.h  tcp_frame.h  rtu_frame.h                messages and frames (exists today)
+   |      pdu.h  tcp_frame.h  rtu_frame.h                messages and frames
    |                 |
    +--------->  transport.h                              receive, send, wait, time
                      |
@@ -278,7 +278,7 @@ omnimodbus_server_close(&server);
 
 A slave uses one connection, `omnimodbus_serial_linux()` or `omnimodbus_serial_zephyr()`, and sets `.unit`, which has no default. `.unit_max` allows a reserved unit, as for the client. `.request_age_ms` changes the limit of SER-10 (section 6). Both have no effect on TCP. A failure of one client never ends `omnimodbus_server_run()`; only a failure of the listening socket or of the serial port does.
 
-**Data functions.** Today's callbacks get only the application's context. They need the unit too (SRV-1), so the first argument becomes a structure. It can grow later without a change of every function (*project-specific*):
+**Data functions.** The callbacks need the application's context and the unit (SRV-1), so their first argument is a structure. It can grow later without a change of every function (*project-specific*):
 
 ```c
 struct omnimodbus_access {
@@ -295,7 +295,7 @@ size_t omnimodbus_server_reply(const struct omnimodbus_server_callbacks *callbac
 			size_t request_length, uint8_t *reply, size_t reply_size);
 ```
 
-One more optional function belongs to the callbacks: `other_function` for any other code (FC-7). It gets the request PDU and returns the length of the reply PDU, or 0 for exception 1. The server settings have `begin(context)` and `end(context)` around each request for a lock (SRV-4), and `accept(context, peer)`, which returns false to refuse a new client (SEC-4). The rules of today's header stay, above all: a write function that refuses has stored nothing.
+One optional function of the callbacks is `other_function` for any other code (FC-7). It gets the request PDU and returns the length of the reply PDU, or 0 for exception 1. The server settings have `begin(context)` and `end(context)` around each request for a lock (SRV-4), and `accept(context, peer)`, which returns false to refuse a new client (SEC-4). The header has the rules, above all: a write function that refuses has stored nothing.
 
 The ready-made tables check the whole range before they write (SRV-3). Coils are packed eight to a byte, as in the message, and `omnimodbus_get_bit()` and `omnimodbus_set_bit()` read and write one.
 
@@ -330,12 +330,12 @@ It runs in the thread that calls `step`, once for each frame: when the transport
 
 ### Results
 
-One type for all calls, `enum omnimodbus_result`. It keeps today's rule: 0 is success, 1 to 0x0B is the exception from the other side, and the library's own errors start at 0x100.
+One type for all calls, `enum omnimodbus_result`. 0 is success, 1 to 0x0B is the exception from the other side, and the library's own errors start at 0x100.
 
 | Value | Name | Meaning |
 |---|---|---|
 | 5, 6, 8, 0x0A, 0x0B | `OMNIMODBUS_ACKNOWLEDGE`, `OMNIMODBUS_SERVER_DEVICE_BUSY`, `OMNIMODBUS_MEMORY_PARITY_ERROR`, `OMNIMODBUS_GATEWAY_PATH_UNAVAILABLE`, `OMNIMODBUS_GATEWAY_TARGET_FAILED` | Names for the other exceptions of the specification |
-| 0x100 to 0x106 | as today | Damaged or unexpected message |
+| 0x100 to 0x106 | `OMNIMODBUS_ERROR_MALFORMED` to `OMNIMODBUS_ERROR_UNIT_MISMATCH` | Damaged or unexpected message |
 | 0x107 | `OMNIMODBUS_ERROR_TIMEOUT` | A time limit has passed |
 | 0x108 | `OMNIMODBUS_ERROR_CLOSED` | The peer closed the connection, or there is none any more |
 | 0x109 | `OMNIMODBUS_ERROR_SYSTEM` | A system call failed; `system_error` in the transport holds the `errno` value |
@@ -368,7 +368,7 @@ If a host name has several addresses, one attempt to connect tries them in turn.
 
 **Server, for each connection:** receive one message, answer it, send the whole reply, and only then receive again. One step answers at most one request for each connection. Requests that arrive together wait in the system's buffer (TCP-3). A client that does not read its replies stops only itself.
 
-To need no second buffer, the server asks the system for exactly the bytes that are missing in the current message. This costs two receive calls for each message in place of one (*project-specific*). Today's decoder does not tell how many bytes are missing, so it gets `omnimodbus_tcp_decoder_missing()`.
+To need no second buffer, the server asks the system for exactly the bytes that are missing in the current message. This costs two receive calls for each message in place of one (*project-specific*). `omnimodbus_tcp_decoder_missing()` tells how many bytes these are.
 
 **New clients.** One for each step, in this order:
 
@@ -523,7 +523,7 @@ This timed release is a *project-specific workaround*. The release depends neith
 
 **Drivers that call the handler in a loop.** `uart_irq_tx_enable()` of the PL011 and Ambiq drivers calls the handler until it disables the interrupt. The step that sends would then wait until the UART has taken the last byte, against QUA-1. So when the handler is called a second time inside that call, it disables the interrupt after each part of the frame. The timer enables it again when half of the characters in the UART have left (*project-specific workaround*). How many fit is what the UART took first, when it was empty: interrupts can refill it before the second call, and the sum would be too large. There the handler fills the UART although `uart_irq_tx_ready()` says no, because these drivers say yes only when the FIFO is nearly empty.
 
-- This needs a FIFO that lasts two kernel ticks. With a shorter one, the timer would come too late, and a gap would break the frame. The loop then goes on, and the step waits for the UART (QUA-1, exception 3). The scheduler is not locked, so interrupts and more urgent threads run. The time limit of step 5 also ends this wait. With `local_echo`, an echo longer than the ring is lost in part, because the thread cannot take it meanwhile; the default ring holds any echo. At 2000 ticks per second this concerns a FIFO of 16 characters above 176000 baud, and one that is switched off. More ticks avoid it; the header and the user guide say so.
+- This needs a FIFO that lasts two kernel ticks. With a shorter one, the timer would come too late, and a gap would break the frame. The loop then goes on, and the step waits for the UART (QUA-1, exception 3). The scheduler is not locked, so interrupts and more urgent threads run. The time limit of step 5 also ends this wait. With `local_echo`, an echo longer than the ring is lost in part, because the thread cannot take it meanwhile; the default ring holds any echo. At 2000 ticks per second this concerns a FIFO of 16 characters above 176000 baud, and one that is switched off. More ticks avoid it; the header and the [Zephyr guide](zephyr.md#serial-line) say so.
 - The rejected alternatives: to fill from the timer with every driver needs fast ticks also where the interrupt works; `uart_poll_out()` waits for each character.
 
 **The settings of the line** go to `uart_configure()`. A driver without it keeps those of the devicetree. The transport then compares them with the settings of the caller, if the driver tells them, and refuses a difference. If the driver does not tell them, only RS-485 is refused (*project-specific*).
@@ -624,7 +624,7 @@ The promise: no input from outside makes a step wait or stops another connection
 
 ### Examples
 
-Eight programs in `examples/`: `tcp_server`, `tcp_client`, `rtu_master` and `rtu_slave`, each for Linux and for Zephyr (EXA-1, EXA-2). The Modbus part is the same source on both; only opening the port differs.
+Eight programs in [`examples/`](../examples/README.md): `tcp_server`, `tcp_client`, `rtu_master` and `rtu_slave`, each for Linux and for Zephyr (EXA-1, EXA-2). The Modbus part is the same source on both; only opening the port differs. Three more, for Linux only, show what these leave out: `requests` has one request of each kind, `monitor` handles errors and lost connections, and `machine` has its own data functions and event loop.
 
 - **Linux:** address, port, device, baud rate and unit come from the command line. [Getting started](getting-started.md) shows how to run a pair on one PC: TCP over `127.0.0.1`, and serial over two pseudo terminals, which the program `tests/pty_pair.c` joins to a line.
 - **Zephyr:** the same values come from Kconfig and the devicetree. Each example runs in Zephyr's simulator against the Linux example of the other role, with numeric addresses, or on the pseudo terminals of `tests/pty_pair.c` through Zephyr's driver for the serial ports of the computer (*documented but optional*). An overlay shows the wiring of a real RS-485 board; it is not tried.
@@ -661,7 +661,7 @@ These hold for all code and are checked in every step: PLT-1, PLT-3, PLT-4, PLT-
 
 SER-1, SER-6 and API-7 wait for the bench, because pseudo terminals have neither a baud rate nor parity nor a direction signal. The baud rates of SER-1 need two real adapters, or one adapter and one board.
 
-**First target, 2026-12-31:** steps 1 to 9 on Linux and Zephyr, as a 0.x release. Zephyr is part of this target, not an extra. Step 13 comes after the target; steps 10 to 12 come after 1.0.
+**State:** steps 1 to 9 are done, on Linux and Zephyr. That was the first target, set for 2026-12-31. Step 13 is next; steps 10 to 12 come after 1.0.
 
 **Versions** (requirements, decision 12): 0.1.0-alpha had steps 1 to 8. A beta, the first being 0.2.0-beta, has steps 1 to 9, and a release candidate follows the bench runs of step 13.
 
@@ -671,7 +671,7 @@ After 1.0, each with its own page: ASCII (SER-9), several open requests (TCP-5),
 
 ## 11. Hardware
 
-Step 13 needs hardware and the owner's word before each use of a board: two USB RS-485 adapters for Linux, at least one with an FTDI chip, and one Zephyr board with a free UART and an RS-485 driver. Without them SER-1, SER-6, API-7 and QUA-9 stay open, and 1.0 cannot be released. The 0.x releases do not need them.
+Step 13 needs hardware and the owner's word before each use of a board: two USB RS-485 adapters for Linux, at least one with an FTDI chip, and one Zephyr board with a free UART and an RS-485 driver. Without them SER-1, SER-6, API-7 and QUA-9 stay open, and 1.0 cannot be released. The 0.x releases do not need them. [Bench tests](bench.md) has the procedure.
 
 ## 12. Sources
 

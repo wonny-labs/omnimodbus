@@ -1,6 +1,6 @@
 # Getting started with OmniModbus
 
-For a developer who wants to see the library work before writing a program. This page runs the examples and the tests, on Linux and on Zephyr. The [user guide](user-guide.md) shows how to write your own program.
+For a developer who wants to see the library work before writing a program. This page runs the [examples](../examples/README.md), on Linux and on Zephyr. After it, [write a client](client.md) or [a server](server.md) of your own.
 
 All commands run in the folder of the library. First build it for Linux, as in the [quick start](../README.md#quick-start-on-linux); the programs are then in `build/`.
 
@@ -13,6 +13,41 @@ The quick start runs the server and the client. More about the two:
 - **A real device:** give its address and leave out `-p`; the port is then 502. **Values change the registers of the device.**
 
 Without an argument, each example prints its options.
+
+## More examples on Linux
+
+**One request of each kind.** With the server of the quick start running, this client reads and writes coils and registers, and shows how a server refuses a function code that it does not have:
+
+```sh
+build/examples/omnimodbus_requests 127.0.0.1 1502
+```
+
+The last lines show the refused codes:
+
+```text
+server ID: exception 1: illegal function
+function code 43: exception 1: illegal function
+```
+
+**A device that comes and goes.** End the server, and start a simulated machine in its place:
+
+```sh
+build/examples/omnimodbus_machine 127.0.0.1 1502
+```
+
+Read it once a second in a second terminal:
+
+```sh
+build/examples/omnimodbus_monitor 127.0.0.1 1502 0
+```
+
+It prints `20.0 degrees, motor off`. Set the speed of the motor in a third terminal, and the temperature rises:
+
+```sh
+build/examples/omnimodbus_tcp_client -p 1502 127.0.0.1 1500
+```
+
+Now end the machine and start it again. The monitor reports the lost connection and goes on by itself. With `-v` in front of the address, it shows each frame.
 
 ## A serial line without hardware
 
@@ -51,7 +86,21 @@ This version was tested on pseudo terminals only, not yet with real serial ports
 
 You need Linux and a Zephyr environment in which Zephyr's own examples build, with `ZEPHYR_BASE` set. **TCP needs Zephyr 4.4 or later.** It is tested with 4.5.0.
 
-The [quick start](../README.md#quick-start-on-zephyr) runs the server on Zephyr. For the other direction, start the server for Linux:
+### TCP on Zephyr
+
+Build the server for the simulator and start it:
+
+```sh
+cmake -G Ninja -S examples/tcp_server/zephyr -B build-zephyr-server \
+      -DBOARD=native_sim/native/64 -DZEPHYR_EXTRA_MODULES="$PWD" \
+      -DCONFIG_EXAMPLE_PORT=1502
+cmake --build build-zephyr-server
+build-zephyr-server/zephyr/zephyr.exe
+```
+
+Then use the client for Linux from the quick start in a second terminal. The output is the same.
+
+For the other direction, end this server and start the one for Linux:
 
 ```sh
 build/examples/omnimodbus_tcp_server -p 1502 127.0.0.1
@@ -95,72 +144,3 @@ Use the master for Linux from above on the other end. For the other direction, b
 
 1. The file `boards/frdm_k64f.overlay` of each example is a pattern for the devicetree, which was never built: it names the UART and the two pins of an RS-485 transceiver. Write one with the name of your board, and leave out a pin that you do not need. A UART that also carries the console does not work.
 2. Set the unit, baud rate, parity and stop bits, for example with `-DCONFIG_EXAMPLE_BAUD=9600` and `-DCONFIG_EXAMPLE_PARITY_NONE=y`. The defaults are those of the examples for Linux.
-
-## Run the tests
-
-After the build from the quick start:
-
-```sh
-ctest --test-dir build --output-on-failure
-```
-
-The tests use the network only on `127.0.0.1` and `::1`, and pseudo terminals in place of serial ports. Their names start with `omnimodbus.`. With a C++ compiler, they also check that every header works in C++.
-
-**Everything on Linux with one command.** This script builds with and without optimisation and runs all tests and examples. It needs no root, installs nothing and builds in `build-linux/`. At the end it says `All tests passed.`; after a failure, it names the step and returns an error:
-
-```sh
-sh scripts/test-linux.sh
-```
-
-With `-s`, it also looks for memory errors and undefined behaviour, and builds in `build-linux-sanitizers/`. Without the script, use `-DOMNIMODBUS_SANITIZERS=address,undefined` for CMake. If AddressSanitizer does not work on your computer, use `undefined` alone.
-
-**On GitHub.** Three workflows test the library on Linux; none tests Zephyr:
-
-| Workflow | Runs | What |
-|---|---|---|
-| `ci.yml` | For every push and pull request | This script on Ubuntu 24.04 with GCC and with Clang, each without and with `-s`, with libmodbus and pymodbus installed; the tests with threads under ThreadSanitizer |
-| `platforms.yml` | For every push to `main`, and by hand | This script on x86-64 with musl; a debug build and its tests on 32-bit Arm with musl and with glibc, in an emulator |
-| `fuzz.yml` | By hand, before a release | Each fuzz target for one hour. If one finds something, the job keeps the input as an artifact |
-
-**Threads.** With `-DOMNIMODBUS_SANITIZERS=thread` for CMake, the test `omnimodbus.threads` finds data that several clients or servers share by mistake.
-
-**Against libmodbus.** The tests can also run each role against libmodbus, another Modbus library. On Ubuntu or Debian, install it and configure again. For a copy in an unusual place, add `-DCMAKE_PREFIX_PATH=<its folder>` to the second command:
-
-```sh
-sudo apt install libmodbus-dev
-cmake -S . -B build
-cmake --build build
-ctest --test-dir build --output-on-failure -R libmodbus
-```
-
-Only these test programs link libmodbus, which is under the LGPL. The OmniModbus library itself does not.
-
-**Against pymodbus.** These tests cover function codes for which libmodbus has no call: 8 (return the data) and 43/14 (device identification), with your own function on the server and a raw request on the client. Install the pinned version in a virtual environment and configure in a new folder, while the environment is active:
-
-```sh
-python3 -m venv build-venv
-. build-venv/bin/activate
-pip install --require-hashes --only-binary :all: -r tests/interop/pymodbus-requirements.txt
-cmake -S . -B build-pymodbus
-cmake --build build-pymodbus
-ctest --test-dir build-pymodbus --output-on-failure -R pymodbus
-```
-
-**Fuzzing.** The normal test run gives each fuzz target a fixed row of random inputs. For real fuzzing, build with libFuzzer, which needs Clang on Linux, and start a target. All their names start with `omnimodbus_fuzz_`:
-
-```sh
-cmake -S . -B build-fuzz -DCMAKE_C_COMPILER=clang -DOMNIMODBUS_LIBFUZZER=ON \
-      -DOMNIMODBUS_SANITIZERS=address,undefined
-cmake --build build-fuzz
-build-fuzz/tests/omnimodbus_fuzz_tcp_client -max_total_time=60
-```
-
-To repeat a finding, give the target the saved file as its only argument. A normal build can do this too.
-
-**Zephyr.** On Linux, in a Zephyr environment:
-
-```sh
-sh scripts/test-zephyr.sh
-```
-
-It tests TCP on Zephyr's own network, and the serial line, in the simulator and on an emulated Arm Cortex-M3. It also runs the examples for Zephyr and Linux against each other. With `--quick`, it leaves most of the emulated part out. The tests and examples also have the files that twister, Zephyr's test runner, needs.
