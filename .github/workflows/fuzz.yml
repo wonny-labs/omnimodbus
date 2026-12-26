@@ -46,7 +46,7 @@ jobs:
       # An input that takes longer than 10 s counts as an endless loop (SEC-1).
       - name: Fuzz
         env:
-          SECONDS_PER_TARGET: ${{ inputs.seconds || 20 }}
+          SECONDS_PER_TARGET: ${{ inputs.seconds || 180 }}
         run: |
           mkdir findings corpus
           "build/tests/omnimodbus_fuzz_${{ matrix.target }}" -max_total_time="$SECONDS_PER_TARGET" \
