@@ -50,7 +50,7 @@ if(OMNIMODBUS_LIBFUZZER)
   target_link_options(omnimodbus_fuzzed PUBLIC
     $<TARGET_PROPERTY:omnimodbus,INTERFACE_LINK_OPTIONS>)
 endif()
-foreach(name IN ITEMS reply_check request rtu_requests tcp_client tcp_decoder)
+foreach(name IN ITEMS reply_check request rtu_requests tcp_client tcp_decoder tcp_server)
   set(target omnimodbus_fuzz_${name})
   add_executable(${target} fuzz/fuzz_${name}.c)
   target_link_libraries(${target} PRIVATE ${fuzzed_library})
