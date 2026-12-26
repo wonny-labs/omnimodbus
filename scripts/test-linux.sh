@@ -2,12 +2,13 @@
 # Copyright 2026 The omnimodbus authors
 # SPDX-License-Identifier: Apache-2.0
 #
-# Builds the library on Linux, also in WSL 2, and runs all tests, first without and then with
-# optimisation, because a compiler finds other faults then. After that it runs the server example and
-# the client example against it, on 127.0.0.1 and a free port, and the examples of a serial slave and
-# a serial master on two pseudo terminals, so it needs no serial port. Needs a C compiler, make and
-# CMake 3.20 or later. It installs nothing, needs no root, and writes only into the build folder,
-# apart from temporary files, which it removes. It ends the programs that it started.
+# Builds the library on Linux and runs all tests, first without and then with optimisation, because a
+# compiler finds other faults then. After that it runs the server example and the client example
+# against it, on 127.0.0.1 and a free port, and the examples of a serial slave and a serial master on
+# two pseudo terminals, so it needs no serial port. It should also work in WSL 2, but is not tested
+# there yet. Needs a C compiler, make and CMake 3.20 or later. It installs nothing, needs no root, and
+# writes only into the build folder, apart from temporary files, which it removes. It ends the programs
+# that it started.
 #
 # Usage: sh scripts/test-linux.sh [-s] [build folder]
 #   -s   without optimisation, also find memory errors and undefined behaviour (AddressSanitizer,
@@ -82,3 +83,5 @@ echo "ends of the line, such as /dev/pts/5 and /dev/pts/6; give one to the slave
 echo "  $pair"
 echo "  $slave -P none /dev/pts/5"
 echo "  $master -P none -a 10 /dev/pts/6 11 22 33"
+echo "A real adapter is a device such as /dev/ttyUSB0. In WSL 2 it must first be passed through from"
+echo "Windows to WSL (not verified)."

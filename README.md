@@ -33,7 +33,7 @@ The headers hold the full contract of each function. ASCII mode is not supported
 
 ## Try it on Linux
 
-This also works in WSL 2, for example with Ubuntu 22.04 or later. It needs GCC, make and CMake 3.20 or later:
+This should also work in WSL 2, for example with Ubuntu 22.04 or later, but it is not tested there yet. It needs GCC, make and CMake 3.20 or later:
 
 ```sh
 sudo apt install build-essential cmake
@@ -78,7 +78,7 @@ build-linux/Release/examples/omnimodbus_rtu_master -P none -a 10 /dev/pts/6 11 2
 
 `-P none` switches the parity off, because pseudo terminals of Linux have none. The first program also delays the bytes as a real line does. Other programs that join two pseudo terminals, such as `socat`, do not. The slave then answers sooner than any real slave could, and the master drops the reply; `-b 115200` for both is enough for short requests, but not for long ones.
 
-For a real device, use its port, such as `/dev/ttyUSB0`, and the settings of the device: `-b` for the baud rate, `-P` for the parity, `-s` for the stop bits and `-u` for the unit. A user often needs a right for the port; on Ubuntu, the group `dialout` has it. This version was tested on pseudo terminals only, not yet with real serial ports or RS-485.
+For a real device, use its port, such as `/dev/ttyUSB0`, and the settings of the device: `-b` for the baud rate, `-P` for the parity, `-s` for the stop bits and `-u` for the unit. A user often needs a right for the port; on Ubuntu, the group `dialout` has it. WSL 2 has no `/dev/ttyUSB0` until the USB adapter is passed through from Windows to WSL (not verified). This version was tested on pseudo terminals only, not yet with real serial ports or RS-485.
 
 ## Add it to a build
 
@@ -316,10 +316,10 @@ int main(void)
 [`examples/rtu_slave`](examples/rtu_slave) is a whole program with all four tables and a command line. The line settings, RS-485 and USB adapters are as for the [serial master](#serial-master).
 
 - **Unit:** needed, 1 to 247, and different for each slave on the line. The slave ignores requests to other units. It carries out writes to unit 0, the broadcast, and never replies to them. Your data functions see which unit a request has.
-- **Old requests are dropped.** A reply that comes too late would disturb the other units. So a reply begins at most 500 ms after the request, or not at all; `request_age_ms` changes this. Linux does not tell when a byte came in, so the slave counts from its last look at the line, and looks at least every 250 ms. If your program or a data function takes longer than about 200 ms, the slave can drop a request that is still in time. **A write whose data function took too long is carried out without a reply.**
+- **Old requests are dropped.** A reply that comes too late would disturb the other units. So a reply begins at most 500 ms after the request, or not at all; `request_age_ms` changes this. Linux does not tell when a byte came in, so the slave counts from its last look at the line, and looks at least every 250 ms. If your program or a data function takes longer than about 200 ms, the slave can drop a request that is still in time. It does not look while it replies, so with long replies at 4800 baud or below, a program that is busy when the reply ends can also lose the next request; a longer `request_age_ms` prevents this. **A write whose data function took too long is carried out without a reply.**
 - **Damaged bytes** are dropped, together with everything up to the next pause of 20 ms. The slave also waits for such a pause after it opens the port.
 - **Echo:** set `local_echo` if the line returns the sent bytes. Without it, the slave takes its own reply to code 5, 6 or 22 for a new request, and writes again for ever.
-- **Failures:** `omb_server_open()` reports a port that does not open. If the port fails later, for example because the adapter was pulled out, or if the driver does not send a reply within 5 s, `omb_server_run()` returns an error. Then close the server and open it again.
+- **Failures:** `omb_server_open()` reports a port that does not open. If the port fails later, for example because the adapter was pulled out, or if a reply has not left within 5 s, `omb_server_run()` returns an error. The latter also happens if your program does not call it for 5 s after a reply has begun. Then close the server and open it again.
 
 For your own event loop, use `omb_serial_poll_entries()`, and always step at the deadline: here it is never `OMB_NEVER`.
 
