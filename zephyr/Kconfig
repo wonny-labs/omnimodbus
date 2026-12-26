@@ -78,7 +78,8 @@ config OMNIMODBUS_SERIAL_ERROR_CHECK
 	  when one of them is in the program. Set it to n for another driver that does the same.
 
 	  Keep it on with the LPSCI, RV32M1 LPUART and RX SCI drivers: only uart_err_check() clears
-	  their error flags, and after an overrun they can stop receiving for good.
+	  their error flags, and after an overrun they can stop receiving for good. If one of these
+	  carries Modbus and a Kinetis UART is in the program for something else, set it to y yourself.
 
 config OMNIMODBUS_SERIAL_POLL
 	bool "Serial line in the poll call of the program"
