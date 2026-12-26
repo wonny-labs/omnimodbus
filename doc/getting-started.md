@@ -1,0 +1,125 @@
+# Getting started with OmniModbus
+
+For a developer who wants to see the library work before writing a program. This page runs the examples and the tests, on Linux and on Zephyr. The [user guide](user-guide.md) shows how to write your own program.
+
+All commands run in the folder of the library. First build it for Linux, as in the [quick start](../README.md#quick-start-on-linux); the programs are then in `build/`.
+
+## TCP on Linux
+
+The quick start runs the server and the client. More about the two:
+
+- **The server** has 100 values in each table: coils, discrete inputs, holding registers and input registers. It listens only on the address that you give. With `127.0.0.1`, only programs on the same computer reach it. In WSL 2, run both programs inside WSL.
+- **The client** writes the values, if you give any, and then reads. Without values, it only reads.
+- **A real device:** give its address and leave out `-p`; the port is then 502. **Values change the registers of the device.**
+
+Without an argument, each example prints its options.
+
+## A serial line without hardware
+
+Two pseudo terminals, which are serial ports inside the system, take the place of a cable. Use three terminals. The program in the first one is the line:
+
+```sh
+build/tests/omnimodbus_pty_pair
+```
+
+It prints its two ends, for example `serial line between /dev/pts/5 and /dev/pts/6`. Give one end to the slave, in the second terminal. It is unit 1:
+
+```sh
+build/examples/omnimodbus_rtu_slave -P none /dev/pts/5
+```
+
+Give the other end to the master, in the third terminal:
+
+```sh
+build/examples/omnimodbus_rtu_master -P none -a 10 /dev/pts/6 11 22 33
+```
+
+It prints the three registers, as the TCP client does. `-P none` switches the parity off, because pseudo terminals of Linux have none.
+
+`omnimodbus_pty_pair` also delays the bytes as a real line does. Other programs that join two pseudo terminals, such as `socat`, do not. The slave then answers sooner than any real slave could, and the master drops the reply. `-b 115200` for both is enough for short requests, but not for long ones.
+
+## A real serial port
+
+This version was tested on pseudo terminals only, not yet with real serial ports or RS-485.
+
+- **Port:** for example `/dev/ttyUSB0`. A user often needs a right for it; on Ubuntu, the group `dialout` has it.
+- **Settings of the line:** `-b` for the baud rate, `-P` for the parity and `-s` for the stop bits. They must be those of the device. The defaults are 19200 baud, even parity and 1 stop bit.
+- **Unit:** `-u`.
+- **WSL 2** has no `/dev/ttyUSB0` until the USB adapter is passed through from Windows to WSL (not verified).
+
+## Zephyr
+
+You need Linux and a Zephyr environment in which Zephyr's own examples build, with `ZEPHYR_BASE` set. **TCP needs Zephyr 4.4 or later.** It is tested with 4.5.0.
+
+The [quick start](../README.md#quick-start-on-zephyr) runs the server on Zephyr. For the other direction, start the server for Linux:
+
+```sh
+build/examples/omnimodbus_tcp_server -p 1502 127.0.0.1
+```
+
+Then build the client for Zephyr's simulator and start it in a second terminal. It writes 1234 to register 5 and reads three registers from there. Its program does not end by itself; press Ctrl-C:
+
+```sh
+cmake -G Ninja -S examples/tcp_client/zephyr -B build-zephyr-client \
+      -DBOARD=native_sim/native/64 -DZEPHYR_EXTRA_MODULES="$PWD" \
+      -DCONFIG_EXAMPLE_PORT=1502 -DCONFIG_EXAMPLE_REGISTER=5 \
+      -DCONFIG_EXAMPLE_VALUE=1234 -DCONFIG_EXAMPLE_QUANTITY=3
+cmake --build build-zephyr-client
+build-zephyr-client/zephyr/zephyr.exe
+```
+
+In the simulator, the examples use the network of the computer, so `127.0.0.1` is this computer.
+
+**For a board with Ethernet** (not tried yet):
+
+1. Give its name as `BOARD`, and leave out `CONFIG_EXAMPLE_PORT` for port 502.
+2. In `prj.conf` of the example, change the address of the board, `CONFIG_NET_CONFIG_MY_IPV4_ADDR`.
+3. For the client, also set the address of the server, `CONFIG_EXAMPLE_ADDRESS`.
+
+The file `Kconfig` of each example describes all its settings. The server listens only on the address of the board. **Everyone who reaches it can change the values.**
+
+## Run the tests
+
+After the build from the quick start:
+
+```sh
+ctest --test-dir build --output-on-failure
+```
+
+The tests use the network only on `127.0.0.1` and `::1`, and pseudo terminals in place of serial ports. Their names start with `omnimodbus.`. With a C++ compiler, they also check that every header works in C++.
+
+**Everything on Linux with one command.** This script builds with and without optimisation and runs all tests and examples. It needs no root, installs nothing and builds in `build-linux/`. At the end it says `All tests passed.`; after a failure, it names the step and returns an error:
+
+```sh
+sh scripts/test-linux.sh
+```
+
+With `-s`, it also looks for memory errors and undefined behaviour, and builds in `build-linux-sanitizers/`. Without the script, use `-DOMNIMODBUS_SANITIZERS=address,undefined` for CMake. If AddressSanitizer does not work on your computer, use `undefined` alone.
+
+**Against libmodbus.** The tests can also run each role against libmodbus, another Modbus library. On Ubuntu or Debian, install it and configure again. For a copy in an unusual place, add `-DCMAKE_PREFIX_PATH=<its folder>` to the second command:
+
+```sh
+sudo apt install libmodbus-dev
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure -R libmodbus
+```
+
+Only these test programs link libmodbus, which is under the LGPL. The OmniModbus library itself does not.
+
+**Fuzzing.** The normal test run gives each fuzz target a fixed row of random inputs. For real fuzzing, build with libFuzzer, which needs Clang on Linux, and start a target. All their names start with `omnimodbus_fuzz_`. These three commands were not tried with this version:
+
+```sh
+cmake -S . -B build-fuzz -DCMAKE_C_COMPILER=clang -DOMNIMODBUS_LIBFUZZER=ON \
+      -DOMNIMODBUS_SANITIZERS=address,undefined
+cmake --build build-fuzz
+build-fuzz/tests/omnimodbus_fuzz_tcp_client -max_total_time=60
+```
+
+**Zephyr.** On Linux, in a Zephyr environment:
+
+```sh
+sh scripts/test-zephyr.sh
+```
+
+It tests TCP on Zephyr's own network, in the simulator and on an emulated Arm Cortex-M3. It also runs the examples for Zephyr and Linux against each other. With `--quick`, it leaves most of the emulated part out. The tests and examples also have the files that twister, Zephyr's test runner, needs.
