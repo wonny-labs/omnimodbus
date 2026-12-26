@@ -523,6 +523,25 @@ static void a_first_attempt_that_failed_earlier_does_not_fail_the_request(void)
 	}
 }
 
+/* A program closes the client in the middle of a request whose connection has just ended. The next
+ * connection then comes up, and no request waits for it. */
+static void a_closed_client_leaves_nothing_to_wait_for(void)
+{
+	begin(&reconnecting);
+	CHECK_INT(start_read(1), OMB_OK);
+	sim.closed_us = sim.now_us;
+	CHECK_INT(omb_client_step(&client), OMB_PENDING);
+	CHECK(!sim.connected);
+	omb_client_close(&client);
+	CHECK_INT(sim.events, 0);
+
+	sim.script[1].delay_us = 400U * MS;
+	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_OK);
+	CHECK(sim.opening);
+	CHECK_INT(sim.events, 0);
+	omb_client_close(&client);
+}
+
 static void close_after_half_a_reply(struct sim *peer, const uint8_t *frame, size_t length)
 {
 	uint8_t reply[OMB_TCP_FRAME_MAX];
@@ -960,6 +979,7 @@ int main(void)
 	RUN(a_server_that_closed_in_the_meantime_is_noticed_before_sending);
 	RUN(a_server_that_stays_away_gets_one_try_for_each_request);
 	RUN(a_first_attempt_that_failed_earlier_does_not_fail_the_request);
+	RUN(a_closed_client_leaves_nothing_to_wait_for);
 	RUN(a_request_whose_reply_was_lost_is_not_repeated);
 	RUN(a_broken_header_closes_the_connection);
 	RUN(an_error_of_the_system_is_reported);

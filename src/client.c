@@ -120,8 +120,12 @@ enum omb_result omb_client_open(struct omb_client *client, struct omb_transport 
 
 void omb_client_close(struct omb_client *client)
 {
-	if (client->transport != NULL) {
+	const struct omb_transport *transport = client->transport;
+
+	if (transport != NULL) {
 		close_connection(client);
+		/* A connection that had ended before keeps what the open request waited for. */
+		transport->ops->want(transport->context, CHANNEL, 0U);
 	}
 	*client = (struct omb_client){0};
 }
