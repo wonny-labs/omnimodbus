@@ -671,7 +671,7 @@ After 1.0, each with its own page: ASCII (SER-9), several open requests (TCP-5),
 
 ## 11. Hardware
 
-Step 13 needs hardware and the owner's word before each use of a board: two USB RS-485 adapters for Linux, at least one with an FTDI chip, and one Zephyr board with a free UART and an RS-485 driver. Without them SER-1, SER-6, API-7 and QUA-9 stay open, and 1.0 cannot be released. The 0.x releases do not need them.
+Step 13 needs hardware and the owner's word before each use of a board: two USB RS-485 adapters for Linux, at least one with an FTDI chip, and one Zephyr board with a free UART and an RS-485 driver. Without them SER-1, SER-6, API-7 and QUA-9 stay open, and 1.0 cannot be released. The 0.x releases do not need them. [Bench tests](bench.md) has the procedure.
 
 ## 12. Sources
 

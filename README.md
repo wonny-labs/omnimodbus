@@ -119,6 +119,7 @@ target_link_libraries(my_program PRIVATE omnimodbus::omnimodbus)
 | [API reference](doc/api.md) | Finding a call, a result or a header |
 | [Requirements](doc/requirements.md) | What version 1.0 will do |
 | [Design](doc/design.md) | How the library works inside, and the plan |
+| [Bench tests](doc/bench.md) | Testing on real serial ports, RS-485 and a Zephyr board |
 | [Security](SECURITY.md) | Reporting a vulnerability, and what the library cannot protect against |
 
 ## Versions
