@@ -4,16 +4,17 @@ omnimodbus is a C library for Modbus, for developers of a Modbus client or serve
 
 There are two ways to use it:
 
-- **The client calls for TCP**, on Linux: one call for each request. Other roles and Zephyr follow in later releases.
+- **The client and the server for TCP**, on Linux: one call for each request, and a server for arrays or for your own functions. The serial roles and Zephyr follow in later releases.
 - **The codec**, for all other cases: it turns bytes into Modbus requests and replies, and back. Your code does the input and output. This part needs only a C99 compiler and `memcpy()`, `memcmp()` and `memset()`, and it also works as a Zephyr module.
 
-The library starts no thread and allocates no memory; only the lookup of a host name by the C library may use the heap. A call waits only if you use its blocking form. Modbus has no login and no encryption, so use it only on a protected network.
+The library starts no thread and allocates no memory; only the lookup of a host name by the C library may use the heap. A call waits only if you use its blocking form. **Modbus has no login and no encryption**: everyone who reaches a server can read and change its data. Use it only on a protected network, never directly on the internet. [`SECURITY.md`](SECURITY.md) says how to report a vulnerability.
 
 | Header | Contents |
 |---|---|
 | [`client.h`](include/omnimodbus/client.h) | The client: blocking calls, and steps for your own event loop |
-| [`tcp.h`](include/omnimodbus/tcp.h) | TCP connections for the client, on POSIX sockets |
-| [`transport.h`](include/omnimodbus/transport.h) | The interface between the client and its connection. Implement it to use another medium |
+| [`server.h`](include/omnimodbus/server.h) | The server for several clients: a blocking call, and steps for your own event loop. Also ready-made tables for data in arrays |
+| [`tcp.h`](include/omnimodbus/tcp.h) | TCP connections for client and server, on POSIX sockets |
+| [`transport.h`](include/omnimodbus/transport.h) | The interface between client or server and the connection. Implement it to use another medium |
 | [`pdu.h`](include/omnimodbus/pdu.h) | The protocol data unit (PDU), the part of a message that is the same on TCP and on a serial line: build a request, check a reply, answer a request. Also the results of all calls and their texts |
 | [`tcp_frame.h`](include/omnimodbus/tcp_frame.h) | Frames on TCP: write the header, and collect the frames from the received bytes of one connection |
 | [`rtu_frame.h`](include/omnimodbus/rtu_frame.h) | Frames on a serial line in RTU (remote terminal unit) mode, for master and slave: add the unit and the checksum, check a received reply, and find the request in the received bytes |
@@ -38,16 +39,23 @@ sudo apt install build-essential cmake
 sh scripts/test-linux.sh
 ```
 
-The script builds everything in `build-linux/` and runs all tests, once without and once with optimisation. Then it shows the client example against a small test server on `127.0.0.1`. It needs no root and installs nothing. It says `All tests passed.` at the end; after a failure, it names the step and returns an error. With `-s`, it also looks for memory errors and undefined behaviour, and builds in `build-linux-sanitizers/`. If you install `libmodbus-dev` first, it also tests the client against libmodbus.
+The script builds everything in `build-linux/` and runs all tests, once without and once with optimisation. Then it runs the server example and the client example against each other on `127.0.0.1`. It needs no root and installs nothing. It says `All tests passed.` at the end; after a failure, it names the step and returns an error. With `-s`, it also looks for memory errors and undefined behaviour, and builds in `build-linux-sanitizers/`. If you install `libmodbus-dev` first, it also tests client and server against libmodbus.
 
-Then try the client by hand, with the test server in a second terminal:
+Then try the two examples by hand. Start the server in one terminal; Ctrl-C ends it:
 
 ```sh
-build-linux/Release/tests/omnimodbus_tcp_peer -p 1502
+build-linux/Release/examples/omnimodbus_tcp_server -p 1502 127.0.0.1
+```
+
+Start the client in a second one:
+
+```sh
 build-linux/Release/examples/omnimodbus_tcp_client -p 1502 -a 10 127.0.0.1 11 22 33
 ```
 
 The client writes the three values to the holding registers 10 to 12, reads them back and prints them. Without values, it only reads. With the address of a real device and without `-p`, it uses port 502. **Values change the registers of the device.**
+
+The server has 100 values in each table and listens only on the address that you give. With `127.0.0.1`, only programs on the same computer reach it. In WSL 2, run both programs inside WSL.
 
 ## Add it to a build
 
@@ -128,6 +136,58 @@ enum omb_result run(struct omb_client *client, struct omb_tcp *tcp,
 }
 ```
 
+## TCP server
+
+```c
+#include <omnimodbus/server.h>
+#include <omnimodbus/tcp.h>
+#include <stdio.h>
+
+static uint16_t registers[100];
+/* The array, the address of its first register, the number of registers. */
+static struct omb_tables tables = {.holding_registers = {registers, 0, 100}};
+static struct omb_server_connection connections[4]; /* one for each client */
+static struct omb_tcp_slot slots[5];                /* one more than connections */
+
+int main(void)
+{
+	const struct omb_server_settings settings = {
+		.callbacks = &omb_table_callbacks,
+		.context = &tables,
+		.connections = connections,
+		.connection_count = 4,
+	};
+	struct omb_tcp tcp;
+	struct omb_server server = {0};
+	enum omb_result result = omb_tcp_server(&tcp, "127.0.0.1", OMB_TCP_PORT, slots, 5);
+
+	if (result == OMB_OK) {
+		result = omb_server_open(&server, &tcp.transport, &settings);
+	}
+	while (result == OMB_OK) {
+		/* Your own work, at least once a second. */
+		result = omb_server_run(&server, 1000);
+	}
+	fprintf(stderr, "%s\n", omb_result_text(result));
+	omb_server_close(&server);
+	return 1;
+}
+```
+
+[`examples/tcp_server`](examples/tcp_server) is a whole program with all four tables and a command line.
+
+- **Address:** the server listens only on the address that you write out, in numbers. `"127.0.0.1"` is for clients on the same computer, `"0.0.0.0"` for all IPv4 networks of the computer. An IPv6 server, for example on `"::"`, takes no IPv4 clients; open two servers for both.
+- **Port:** on many systems, a port below 1024 needs a special right, and 502 is one. With port 0 the system chooses, and `omb_tcp_port()` tells the port.
+- **Which clients may connect:** set `accept` in the settings. It sees the address of a new client before anything is read from it. This is no login: whoever has an allowed address gets in.
+- **More clients than connections:** a new client gets the place of the one that has had no request for the longest time, if that was at least 60 s. Otherwise it is refused.
+- **Time limits:** a client loses its connection when a request does not end 5 s after its first byte, or when it does not take a reply within 5 s. A client without requests stays connected, unless you set `idle_ms`. `struct omb_server_settings` has all limits.
+- **Failures:** a fault of one client closes only its connection. If `omb_server_run()` returns anything but `OMB_OK`, no new client can come any more: close the server and open it again.
+- **Unit:** the ready-made tables answer every unit.
+
+**Your own data functions.** Set `callbacks` to your own `struct omb_server_callbacks`; [the rules for callbacks](#callbacks) apply. They run in the thread that calls the server, and all clients wait while one runs.
+
+**Your own event loop.** `omb_server_step()` never waits. Use it with `omb_tcp_poll_entries()` and `omb_server_deadline()`, like the client above. The array for `poll()` then needs one entry for each slot. The server never ends a step with `OMB_PENDING`: step again after each `poll()`.
+
 ## TCP client with your own connection
 
 If you do not use `client.h`, build the PDU behind the space for the header, then finish the frame in place:
@@ -194,9 +254,9 @@ float temperature(const uint16_t registers[2])
 }
 ```
 
-## Server
+## Server with your own connection
 
-`omb_server_reply()` checks a request PDU, calls your callbacks for the data and writes the reply PDU:
+If you do not use `server.h`, `omb_server_reply()` checks a request PDU, calls your callbacks for the data and writes the reply PDU:
 
 ```c
 #include <omnimodbus/tcp_frame.h>
@@ -217,13 +277,18 @@ size_t answer(const struct omb_tcp_frame *request, void *context,
 }
 ```
 
+- `omb_tcp_decoder_missing()` says how many bytes the decoder still needs. If you never ask the socket for more, the next request waits in the system and you need no buffer for it.
+- Limit the time from the first byte of a TCP frame to its last, and then close the connection. The decoder does not know the time, so a client that stops inside a frame would hold its connection for ever. A client needs the same limit for replies.
+
+### Callbacks
+
+These rules hold for `omb_server_reply()` and for `server.h`:
+
 - Each callback gets the `struct omb_access` of the request: your own `context`, the unit, and the address of the client. The library passes it on and does not use it, so `peer` may be `NULL`.
 - A function code whose callback is `NULL` is answered with exception 1. Codes 22 and 23 need both `read_registers` and `write_registers`. A server that sets a callback but does not offer all of its codes checks the function code before the call.
 - A callback gets only a valid quantity and an address range inside 0 to 65535. It refuses the addresses that its own tables do not have.
 - One request is one call for the whole block, also when it writes 123 registers. Codes 22 and 23 are the exception: code 22 makes a read and a write call, and code 23 a read, a write and a second read call.
 - **A write callback that refuses must not have stored any part of the write**, because the client reads an exception as "nothing changed". The first read of code 23 only shows that the read is allowed, before anything is written. If the second one is refused all the same, the write stays.
-- `omb_tcp_decoder_missing()` says how many bytes the decoder still needs. If you never ask the socket for more, the next request waits in the system and you need no buffer for it.
-- Limit the time from the first byte of a TCP frame to its last, and then close the connection. The decoder does not know the time, so a client that stops inside a frame would hold its connection for ever. A client needs the same limit for replies.
 
 ## Serial master
 
@@ -279,12 +344,12 @@ size_t take_request(const struct omb_server_callbacks *callbacks, void *context,
 
 ## Threads
 
-The library has no global or static variables that change. You can use any number of clients, servers and connections at the same time, in any threads, without a lock, as long as each call has its own buffers and decoder. One `struct omb_client`, with its `struct omb_tcp`, belongs to one thread at a time.
+The library has no global or static variables that change. You can use any number of clients, servers and connections at the same time, in any threads, without a lock, as long as each call has its own buffers and decoder. One `struct omb_client` or `struct omb_server`, with its `struct omb_tcp`, belongs to one thread at a time.
 
 The library takes no lock, so your code protects what threads share:
 
 - **A decoder or buffer** used by several threads needs a lock.
-- **The data behind the callbacks** needs a lock when anything else uses it. Hold it during the whole `omb_server_reply()` call, not in each callback, because codes 22 and 23 read and write in several callbacks. The call never waits, unless your callbacks do.
+- **The data behind the callbacks**, also the arrays of the ready-made tables, needs a lock when anything else uses it. Hold it during a whole request, not in each callback, because codes 22 and 23 read and write in several callbacks. With `server.h`, take it in `begin` and release it in `end`, both in the settings. Otherwise hold it during the whole `omb_server_reply()` call. A request never waits, unless your callbacks do.
 
 ## Tests
 
@@ -304,7 +369,7 @@ cmake --build build-sanitizers
 ctest --test-dir build-sanitizers --output-on-failure
 ```
 
-If CMake finds libmodbus, the tests include one against it; for a copy in an unusual place, add `-DCMAKE_PREFIX_PATH=<its folder>`. The tests use the network only on `127.0.0.1` and `::1`.
+If CMake finds libmodbus, the tests also run the client and the server against it; for a copy in an unusual place, add `-DCMAKE_PREFIX_PATH=<its folder>`. The tests use the network only on `127.0.0.1` and `::1`.
 
 The programs `omnimodbus_fuzz_*` are fuzz targets. The normal test run gives each a fixed row of random inputs. For real fuzzing, build them with libFuzzer, which needs Clang on Linux, and start one:
 

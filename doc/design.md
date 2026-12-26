@@ -95,8 +95,9 @@ struct omb_transport_ops {
 	/* Starts or continues to open; OMB_PENDING while it goes on. */
 	enum omb_result (*open)(void *context);
 
-	/* TCP server. accept() takes one new client from the system and tells its address, or
-	 * returns OMB_PENDING when there is none. Then exactly one of the other two follows. */
+	/* TCP server. accept() takes one new client from the system and tells its address. Then
+	 * exactly one of the other two follows. OMB_PENDING: there is none. OMB_ERROR_BUSY: no
+	 * descriptor or memory now. */
 	enum omb_result (*accept)(void *context, struct omb_address *peer);
 	void (*assign)(void *context, size_t channel);
 	void (*reject)(void *context);
@@ -123,6 +124,7 @@ struct omb_transport {
 	const struct omb_transport_ops *ops;
 	void *context;
 	enum omb_framing framing;   /* OMB_FRAMING_TCP or OMB_FRAMING_RTU */
+	size_t channel_count;       /* TCP server: how many clients at the same time */
 	bool knows_arrival;         /* last_byte_us is exact, not the time of the call */
 	uint32_t silence_us;        /* RTU: 3.5 characters */
 	uint32_t piece_gap_us;      /* RTU: the longest delay inside a frame, see section 6 */
@@ -130,7 +132,7 @@ struct omb_transport {
 };
 ```
 
-A *channel* is one connection. A client and a serial line use channel 0. A server without interest in a connection, for example while a gateway waits for the serial line, sets `want` to 0. Otherwise bytes that nobody takes would end every wait at once. A client without a request does the same, also while its connection is still opening: nobody would act on the end of that wait, so the program's loop would spin.
+A *channel* is one connection. A client and a serial line use channel 0. A TCP server uses the channels from 0 to `channel_count - 1`, and `OMB_LISTENER` for `want` and `close` of the listening socket. A server without interest in a connection, for example while a gateway waits for the serial line, sets `want` to 0. Otherwise bytes that nobody takes would end every wait at once. A client without a request does the same, also while its connection is still opening: nobody would act on the end of that wait, so the program's loop would spin.
 
 The library's transports live in the caller's memory:
 
@@ -139,6 +141,7 @@ The library's transports live in the caller's memory:
 enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host, uint16_t port);
 enum omb_result omb_tcp_server(struct omb_tcp *tcp, const char *address, uint16_t port,
 			       struct omb_tcp_slot *slots, size_t slot_count);
+uint16_t omb_tcp_port(const struct omb_tcp *tcp); /* on which a server listens now */
 
 /* serial_linux.h; settings: baud, parity, stop bits, RS-232, RS-485 or RTS mode with delays and
  * function, piece_gap_ms, local_echo */
@@ -154,7 +157,7 @@ size_t omb_tcp_poll_entries(const struct omb_tcp *tcp, omb_pollfd *entries, size
 size_t omb_serial_poll_entries(const struct omb_serial *serial, omb_pollfd *entries, size_t size);
 ```
 
-`struct omb_tcp` and `struct omb_serial` start with a `struct omb_transport`. `omb_tcp_server()` needs one slot for each connection and one for listening.
+`struct omb_tcp` and `struct omb_serial` start with a `struct omb_transport`. `omb_tcp_server()` needs one slot for each connection and one for listening. It takes its address only in numbers, because a name could mean another interface than the caller thinks (SEC-5). With port 0 the system chooses the port (*standard*), and `omb_tcp_port()` tells it; the tests need this (*project-specific*).
 
 ### Client (TCP client, RTU master)
 
@@ -282,7 +285,7 @@ size_t omb_server_reply(const struct omb_server_callbacks *callbacks,
 			size_t request_length, uint8_t *reply, size_t reply_size);
 ```
 
-One more optional function belongs to the callbacks: `other_function` for any other code (FC-7). It gets the request PDU and returns the length of the reply PDU, or 0 for exception 1. The server settings have `begin` and `end` around each request for a lock (SRV-4) and `accept` with the address of a new client (SEC-4). The rules of today's header stay, above all: a write function that refuses has stored nothing.
+One more optional function belongs to the callbacks: `other_function` for any other code (FC-7). It gets the request PDU and returns the length of the reply PDU, or 0 for exception 1. The server settings have `begin(context)` and `end(context)` around each request for a lock (SRV-4), and `accept(context, peer)`, which returns false to refuse a new client (SEC-4). The rules of today's header stay, above all: a write function that refuses has stored nothing.
 
 The ready-made tables check the whole range before they write (SRV-3). Coils are packed eight to a byte, as in the message, and `omb_get_bit()` and `omb_set_bit()` read and write one.
 
@@ -494,7 +497,7 @@ After exception 0x0B for a write, the device may still have carried it out. The 
 
 | Part, on a 32-bit CPU | Size | Source |
 |---|---|---|
-| TCP connection of a server: message 268, reply 260, state 80 bytes | 0.6 KiB | *estimated* |
+| TCP connection of a server: `struct omb_server_connection` | 0.6 KiB | *measured*, 32-bit Arm with GCC |
 | Serial line on Linux: received 264, own frame 256, state 100 bytes | 0.6 KiB | *estimated* |
 | Serial line on Zephyr: received 264, own frame 256, interrupt ring 264, state 80, kernel objects and settings 140 bytes | 1.0 KiB | *estimated* |
 | Client: request 260, reply 268, state and settings 100 bytes | 0.6 KiB | *estimated* |
