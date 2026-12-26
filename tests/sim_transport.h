@@ -48,6 +48,8 @@ struct sim {
 	uint64_t closed_us;            /* the peer closes; OMNIMODBUS_NEVER if it does not */
 	enum omnimodbus_result receive_error; /* for the next receive(), if not OMNIMODBUS_OK */
 	size_t receive_max;            /* bytes for each call */
+	size_t holds;                  /* bytes that can wait for receive(); 0: any number. What comes
+	                                * after that is lost, and damaged is set */
 
 	/* What the peer received. */
 	uint8_t sent[SIM_BYTES];
@@ -130,6 +132,10 @@ static enum omnimodbus_result sim_receive(void *context, size_t channel, uint8_t
 	*received = (struct omnimodbus_received){.last_byte_us = sim->now_us};
 	if (sim->receive_error != OMNIMODBUS_OK) {
 		return sim->receive_error;
+	}
+	if (sim->holds != 0U && sim->count - sim->taken > sim->holds &&
+	    sim->times[sim->taken + sim->holds] <= sim->now_us) {
+		sim->damaged[sim->taken + sim->holds] = true;
 	}
 	while (received->count < size && received->count < sim->receive_max &&
 	       sim->taken < sim->count && sim->times[sim->taken] <= sim->now_us) {

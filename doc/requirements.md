@@ -35,7 +35,7 @@ Zephyr's own Modbus stack covers the serial line and leaves the TCP connection t
 | SER-1 | RTU with 8 data bits; even, odd or no parity; 1 or 2 stop bits; any baud rate that the driver accepts; 19200, even parity and 1 stop bit by default | 1.0 | Interop at 9600, 19200 and 115200 with each parity |
 | SER-2 | A frame ends after a silence of 3.5 characters, or of 1.75 ms above 19200 baud. The caller can set a longer time | 1.0 | Unit test at the limit, below and above it |
 | SER-3 | A slave on Linux also answers when the system delivers a frame in pieces up to 16 ms apart, or together with earlier traffic of other units | 1.0 | Unit test of both cases with a request to this unit at the end |
-| SER-4 | A slave ignores frames with a wrong checksum, a parity error or another unit, and sends nothing for them | 1.0 | Unit test for each case |
+| SER-4 | A slave ignores frames with a wrong checksum, a parity error or another unit, and sends nothing for them. Exception: with the Zephyr drivers of the Kinetis UART and the Renesas RA SAU, only the checksum catches a parity error, so a frame whose only fault is the parity bit is accepted | 1.0 | Unit test for each case |
 | SER-5 | Broadcast (unit 0): a slave carries out writes and does not reply; a master waits for a settable time, not for a reply | 1.0 | Unit test of codes 5, 6, 15 and 16; interop |
 | SER-6 | RS-485: the library switches the direction of the transceiver through the operating system. It releases the line only after the last stop bit | 1.0 | Bench: the direction signal and the line on a logic analyser, at 9600 and 115200 |
 | SER-7 | With the setting for a line that echoes, neither role takes its own bytes for a message | 1.0 | Unit test: the echo of a code 6 reply, which equals its request, causes no second write |
@@ -126,17 +126,17 @@ What a user of the library can do, and where it is required. The README [says wh
 | ID | Requirement | Release | Accepted when |
 |---|---|---|---|
 | PLT-1 | Linux on 32-bit and 64-bit CPUs, with glibc and musl | 1.0 | Build and unit tests on x86-64 and 32-bit Arm, with both C libraries |
-| PLT-2 | Zephyr 3.7 (long-term support) and the newest release | 1.0 | Build and tests with Zephyr's test runner on both |
+| PLT-2 | Zephyr 4.5 | 1.0 | Build and tests with Zephyr's test runner |
 | PLT-3 | Only the APIs of the operating system: sockets and terminal devices on Linux; sockets, UART, GPIO and kernel services on Zephyr. No header, type or driver of a chip vendor | 1.0 | Build: an include check; the same source builds for boards of two chip vendors and for Zephyr's simulator |
 | PLT-4 | The protocol part builds alone with any C99 compiler | 1.0 | Build without an operating system |
 | PLT-5 | A user can supply an own transport without a change in the library, and all calls of section 5 work on it | 1.0 | Unit test: the simulated transport uses public headers only |
 | PLT-6 | The library can be in one program with libmodbus and in one image with Zephyr's own Modbus stack | 1.0 | Build: both link without a name clash |
-| QUA-1 | Every operation has a form that returns at once. There are two exceptions: the lookup of a host name; and, for TCP on Zephyr, a wait for a free network buffer when a connection is opened or closed, sends or receives. The configuration limits each of these waits. A numeric address needs no lookup | 1.0 | Unit test: with a silent peer, no call waits |
+| QUA-1 | Every operation has a form that returns at once. There are three exceptions. (1) The lookup of a host name; a numeric address needs none. (2) For TCP on Zephyr, a wait for a free network buffer when a connection is opened or closed, sends or receives. The configuration limits these two waits. (3) For a serial line on Zephyr, if the UART driver calls the interrupt handler in a loop inside `uart_irq_tx_enable()` (PL011, Ambiq) and its FIFO lasts less than two kernel ticks: the step that starts to send waits until the UART has taken the frame. If the UART does not take it, the wait ends 10 characters or 20 ms, whichever is longer, after the calculated end of the frame, and the request or the server ends with an error. Interrupts and more urgent threads still run during this wait. A higher tick rate avoids it | 1.0 | Unit test: with a silent peer, no call waits |
 | QUA-2 | Every operation that waits has a time limit and keeps it, also when bytes arrive one by one | 1.0 | Unit test on the simulated clock |
 | QUA-3 | The number of clients and servers has no limit in the library. One thread can run all of them. The library starts no thread | 1.0 | Unit test: 4 clients and 4 servers in one thread; review |
 | QUA-4 | No heap use by the library; all memory comes from the caller. On Linux, the host name lookup of the C library may use the heap | 1.0 | Build: no reference to `malloc`, `calloc`, `realloc`, `free` or `k_malloc` |
 | QUA-5 | No variable that changes and is shared between instances. Different instances can run in different threads without a lock; one instance belongs to one thread at a time | 1.0 | Build: no writable data in the library; ThreadSanitizer test with 8 threads |
-| QUA-6 | At most 1 KiB of memory for each TCP connection or serial line, and at most 1.5 KiB of stack in the library's own functions. Proposed limits, not yet measured | 1.0 | Build: a size check on a 32-bit target; a stack report |
+| QUA-6 | At most 1 KiB of memory for each TCP connection, at most 2 KiB for each serial line, and at most 1.5 KiB of stack in the library's own functions. Proposed limits; the [design](design.md#8-threads-and-memory) has the measured values | 1.0 | Build: a size check on a 32-bit target; a stack report |
 | QUA-7 | C99 without warnings; headers usable from C++ | 1.0 | Build with GCC and Clang, warnings as errors, and one C++ file that includes every header |
 | QUA-8 | Every function that reads received bytes is fuzzed | 1.0 | One hour for each fuzz target before a release, with AddressSanitizer and UndefinedBehaviorSanitizer, without a finding |
 | QUA-9 | Interoperability with libmodbus in all four roles, and with a second implementation (pymodbus, BSD licence) for what libmodbus does not offer | 1.0 | Interop tests run before each release; a bench run with one real RS-485 line on Linux and on one Zephyr board |
@@ -145,7 +145,7 @@ What a user of the library can do, and where it is required. The README [says wh
 
 | ID | Requirement | Release | Accepted when |
 |---|---|---|---|
-| EXA-1 | A program that runs for each role, TCP server, TCP client, RTU master and RTU slave, on Linux and on Zephyr | 1.0 | Linux: each client or master example reads from and writes to the matching server or slave example on one PC, serial over a pair of pseudo terminals. Zephyr, newest release: the same in Zephyr's simulator against the Linux examples. Zephyr 3.7: all four build |
+| EXA-1 | A program that runs for each role, TCP server, TCP client, RTU master and RTU slave, on Linux and on Zephyr | 1.0 | Linux: each client or master example reads from and writes to the matching server or slave example on one PC, serial over a pair of pseudo terminals. Zephyr: the same in Zephyr's simulator against the Linux examples |
 | EXA-2 | A user can run them without changing the source. Linux takes address, port, device, baud rate and unit on the command line; Zephyr takes them from its configuration | 1.0 | The commands in the user documentation run as written, in the automatic tests |
 
 The limit of 30 lines in API-1 and SRV-2 counts the Modbus part, without the command line.
@@ -184,7 +184,7 @@ Approved by the owner on 2026-12-25.
 | 6 | ASCII mode comes after 1.0 | It is optional in the specification |
 | 7 | Modbus Security (TLS) comes after 1.0 | It needs a TLS library on Linux, certificates and roles. PLT-5 keeps the way open |
 | 8 | The function codes and their priority are those of section 4 | – |
-| 9 | Zephyr 3.7 and the newest release | 3.7 has support until July 2029 |
+| 9 | Zephyr 4.5, and not the older long-term support release 3.7 (owner, 2026-12-26) | 4.5 is the newest release |
 | 10 | 0.x releases are published before 1.0 | Each step is usable by itself, and users find interface faults before the names are fixed |
 | 11 | The requirements and the documentation describe the library by its own features, without a comparison with libmodbus or a table of its calls (owner, 2026-12-26). The interop tests stay (QUA-9) | libmodbus was only the reference and the goal at the start |
 | 12 | Versions follow [Semantic Versioning](https://semver.org). The first one is 0.1.0-alpha. A version is a beta when all features for 1.0 are in it, and a release candidate (rc) after the bench runs. Only the owner decides on 1.0.0 (owner, 2026-12-26) | *Standard*. The mark tells a user how far the library is |

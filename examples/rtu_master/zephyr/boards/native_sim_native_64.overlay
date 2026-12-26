@@ -1,0 +1,18 @@
+/*
+ * Copyright 2026 The omnimodbus authors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * In the simulator, the line is a serial port of the computer that runs it. The option --modbus_port
+ * of the program gives its name, for example --modbus_port=/dev/ttyUSB0.
+ */
+/ {
+	modbus: modbus {
+		status = "okay";
+		compatible = "zephyr,native-tty-uart";
+		current-speed = <19200>;
+	};
+
+	zephyr,user {
+		serial = <&modbus>;
+	};
+};

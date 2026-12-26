@@ -1,0 +1,11 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+tests:
+  omnimodbus.uart:
+    tags:
+      - modbus
+    timeout: 120
+    platform_allow:
+      - qemu_cortex_m3
+    integration_platforms:
+      - qemu_cortex_m3

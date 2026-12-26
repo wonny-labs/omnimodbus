@@ -56,8 +56,9 @@ if(CMAKE_CXX_COMPILER)
   set(all_headers "")
   foreach(header IN LISTS headers)
     get_filename_component(header "${header}" NAME)
-    # These two need POSIX.
-    if(UNIX OR NOT header MATCHES "^(tcp|serial_linux)\\.h$")
+    # Two need POSIX, and one needs Zephyr; tests/zephyr/serial has it in C++.
+    if(NOT header STREQUAL "serial_zephyr.h" AND
+       (UNIX OR NOT header MATCHES "^(tcp|serial_linux)\\.h$"))
       string(APPEND all_headers "#include <omnimodbus/${header}>\n")
     endif()
   endforeach()

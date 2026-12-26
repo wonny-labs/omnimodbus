@@ -1,0 +1,29 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+common:
+  tags:
+    - modbus
+  timeout: 120
+  platform_allow:
+    - native_sim/native/64
+    - qemu_cortex_m3
+  integration_platforms:
+    - native_sim/native/64
+    - qemu_cortex_m3
+tests:
+  omnimodbus.serial: {}
+  omnimodbus.serial.poll:
+    extra_args:
+      - EXTRA_CONF_FILE=poll.conf
+  omnimodbus.serial.unchecked:
+    extra_args:
+      - EXTRA_CONF_FILE=unchecked.conf
+  omnimodbus.serial.short:
+    extra_args:
+      - EXTRA_CONF_FILE=short.conf
+  omnimodbus.serial.ticks:
+    extra_args:
+      - EXTRA_CONF_FILE=ticks.conf
+    extra_configs:
+      # A processor that is fast enough for characters of 24 us; see scripts/test-zephyr.sh.
+      - platform:qemu_cortex_m3/ti_lm3s6965:CONFIG_QEMU_ICOUNT_SHIFT=4

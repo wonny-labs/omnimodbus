@@ -16,7 +16,8 @@
 
 #if defined(CONFIG_OMNIMODBUS_CLIENT) != defined(OMNIMODBUS_CLIENT_H_) ||                          \
 	defined(CONFIG_OMNIMODBUS_SERVER) != defined(OMNIMODBUS_SERVER_H_) ||                      \
-	defined(CONFIG_OMNIMODBUS_TCP) != defined(OMNIMODBUS_TCP_H_)
+	defined(CONFIG_OMNIMODBUS_TCP) != defined(OMNIMODBUS_TCP_H_) ||                            \
+	defined(CONFIG_OMNIMODBUS_SERIAL) != defined(OMNIMODBUS_SERIAL_ZEPHYR_H_)
 #error "omnimodbus.h does not follow Kconfig"
 #endif
 
@@ -28,8 +29,9 @@
 #include <omnimodbus/tcp_frame.h>
 #include <zephyr/toolchain.h>
 
-/* QUA-6: the memory of one connection, with that of the transport. */
+/* QUA-6: the memory of one TCP connection or serial line, with that of the transport. */
 #define CONNECTION_MAX 1024U
+#define LINE_MAX       2048U
 
 #ifdef CONFIG_OMNIMODBUS_TCP
 #include <omnimodbus/tcp.h>
@@ -41,6 +43,16 @@ BUILD_ASSERT(sizeof(struct omnimodbus_client) + sizeof(struct omnimodbus_tcp) <=
 uint16_t omnimodbus_tcp_port(void)
 {
 	return 0U;
+}
+#endif
+
+#ifdef CONFIG_OMNIMODBUS_SERIAL
+BUILD_ASSERT(sizeof(struct omnimodbus_server_connection) + sizeof(struct omnimodbus_serial) <=
+	     LINE_MAX);
+BUILD_ASSERT(sizeof(struct omnimodbus_client) + sizeof(struct omnimodbus_serial) <= LINE_MAX);
+#else
+void omnimodbus_serial_zephyr(void)
+{
 }
 #endif
 
@@ -86,6 +98,16 @@ int main(void)
 			  : 0U;
 #else
 	length += omnimodbus_tcp_port();
+#endif
+#ifdef CONFIG_OMNIMODBUS_SERIAL
+	static struct omnimodbus_serial serial;
+
+	length += omnimodbus_serial_zephyr(&serial, DEVICE_DT_GET(DT_CHOSEN(zephyr_console)), NULL) ==
+				  OMNIMODBUS_OK
+			  ? 1U
+			  : 0U;
+#else
+	omnimodbus_serial_zephyr();
 #endif
 	return length > 0U ? 0 : 1;
 }

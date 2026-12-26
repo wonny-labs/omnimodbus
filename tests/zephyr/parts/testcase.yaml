@@ -16,7 +16,7 @@ tests:
       - CONFIG_MODBUS=y
       - CONFIG_MODBUS_RAW_ADU=y
       - CONFIG_MODBUS_NUMOF_RAW_ADU=1
-  # Every other combination of the parts of the library.
+  # Combinations of the parts of the library.
   omnimodbus.build.no_client:
     extra_configs:
       - CONFIG_OMNIMODBUS_CLIENT=n
@@ -26,23 +26,50 @@ tests:
   omnimodbus.build.no_tcp:
     extra_configs:
       - CONFIG_OMNIMODBUS_TCP=n
-  omnimodbus.build.only_client:
+  omnimodbus.build.no_serial:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_SERIAL=n
+  omnimodbus.build.only_client_and_serial:
     extra_configs:
       - CONFIG_OMNIMODBUS_SERVER=n
       - CONFIG_OMNIMODBUS_TCP=n
-  omnimodbus.build.only_server:
+  omnimodbus.build.only_server_and_serial:
     extra_configs:
       - CONFIG_OMNIMODBUS_CLIENT=n
       - CONFIG_OMNIMODBUS_TCP=n
-  omnimodbus.build.only_tcp:
+  omnimodbus.build.only_client_and_tcp:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_SERVER=n
+      - CONFIG_OMNIMODBUS_SERIAL=n
+  omnimodbus.build.only_server_and_tcp:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_CLIENT=n
+      - CONFIG_OMNIMODBUS_SERIAL=n
+  omnimodbus.build.only_tcp_and_serial:
     extra_configs:
       - CONFIG_OMNIMODBUS_CLIENT=n
       - CONFIG_OMNIMODBUS_SERVER=n
+  omnimodbus.build.only_serial:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_CLIENT=n
+      - CONFIG_OMNIMODBUS_SERVER=n
+      - CONFIG_OMNIMODBUS_TCP=n
   omnimodbus.build.only_codec:
     extra_configs:
       - CONFIG_OMNIMODBUS_CLIENT=n
       - CONFIG_OMNIMODBUS_SERVER=n
       - CONFIG_OMNIMODBUS_TCP=n
+      - CONFIG_OMNIMODBUS_SERIAL=n
+  # The serial line in the poll call of the program.
+  omnimodbus.build.serial_poll:
+    extra_configs:
+      - CONFIG_ZVFS=y
+      - CONFIG_ZVFS_EVENTFD=y
+      - CONFIG_OMNIMODBUS_SERIAL_POLL=y
+  # Without interrupts of the UART, Kconfig leaves the serial line out.
+  omnimodbus.build.no_uart_interrupts:
+    extra_configs:
+      - CONFIG_UART_INTERRUPT_DRIVEN=n
   # Too few poll entries: Kconfig leaves TCP out, and the program would not link with it.
   omnimodbus.build.one_poll_entry:
     extra_configs:

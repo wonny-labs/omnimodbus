@@ -483,7 +483,7 @@ static void wrong_arguments_are_refused(void)
 		  OMNIMODBUS_ERROR_ARGUMENT);
 }
 
-/* QUA-6: at most 1 KiB for each serial line, with the client. */
+/* QUA-6 allows 2 KiB for each serial line. On Linux, 1 KiB is enough, with the client. */
 static void a_serial_line_fits_into_one_kibibyte(void)
 {
 	CHECK(sizeof(struct omnimodbus_client) + sizeof(struct omnimodbus_serial) <= 1024U);

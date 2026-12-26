@@ -1,0 +1,23 @@
+/*
+ * Copyright 2026 The omnimodbus authors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * An RS-485 transceiver on the Arduino connector of the board, for example on a shield. D0 and D1 are
+ * the serial line. D9 is the driver enable (DE), and D8 the receiver enable (RE), which most
+ * transceivers have active low. Connect them as your transceiver needs, and leave out a pin that it
+ * does not have.
+ *
+ * This is a pattern. The example was never built for this board.
+ */
+&arduino_serial {
+	status = "okay";
+	current-speed = <19200>;
+};
+
+/ {
+	zephyr,user {
+		serial = <&arduino_serial>;
+		driver-enable-gpios = <&arduino_header 15 GPIO_ACTIVE_HIGH>; /* D9 */
+		receiver-enable-gpios = <&arduino_header 14 GPIO_ACTIVE_LOW>; /* D8 */
+	};
+};

@@ -6,10 +6,11 @@ For a developer who looks for a call, a setting or a result. This page lists wha
 
 | Header | Contents | Linux | Zephyr |
 |---|---|---|---|
-| [`client.h`](#clienth) | TCP client and serial master | yes | yes, for TCP |
-| [`server.h`](#serverh) | TCP server and serial slave, with ready-made tables | yes | yes, for TCP |
+| [`client.h`](#clienth) | TCP client and serial master | yes | yes |
+| [`server.h`](#serverh) | TCP server and serial slave, with ready-made tables | yes | yes |
 | [`tcp.h`](#tcph) | TCP connections | yes | yes, 4.4 or later |
 | [`serial_linux.h`](#serial_linuxh) | Serial port, with RS-485 | yes | no |
+| [`serial_zephyr.h`](#serial_zephyrh) | The same for a UART of Zephyr | no | yes, 4.5 |
 | [`convert.h`](#converth) | Numbers of 32 and 64 bits, `float`, and single bits | yes | yes |
 | [`pdu.h`](#pduh) | Results; requests and replies without a connection | yes | yes |
 | [`tcp_frame.h`](#tcp_frameh) | Frames on TCP | yes | yes |
@@ -177,6 +178,25 @@ In the settings, 0 means the default. Pass `NULL` for all defaults. There are al
 | `silence_us` | 3.5 characters, or 1750 above 19200 baud | The silence that ends a frame |
 | `piece_gap_ms` | 20 | The longest delay that the adapter or driver adds inside a frame |
 | `local_echo` | off | The line returns the sent bytes |
+
+## `serial_zephyr.h`
+
+[Header](../include/omnimodbus/serial_zephyr.h). It needs `CONFIG_OMNIMODBUS_SERIAL`, which is on when `CONFIG_UART_INTERRUPT_DRIVEN` is. With a few UART drivers, the step that sends can [wait](user-guide.md#exception-3-a-serial-line-on-zephyr-with-a-pl011-or-ambiq-uart).
+
+| Name | Purpose |
+|---|---|
+| `omnimodbus_serial_zephyr()` | Stores the UART and its settings |
+| `omnimodbus_serial_poll_entries()` | What to wait for, for your own `zsock_poll()`; only with `CONFIG_OMNIMODBUS_SERIAL_POLL` |
+| `struct omnimodbus_serial` | The port; give its member `transport` to the open call |
+| `struct omnimodbus_serial_settings` | Settings, see below |
+
+The settings `baud`, `parity`, `stop_bits`, `silence_us` and `local_echo` are those of [`serial_linux.h`](#serial_linuxh). These differ:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `mode` | `OMNIMODBUS_SERIAL_RS232` | `OMNIMODBUS_SERIAL_RS485`: the UART driver switches the direction |
+| `driver_enable`, `receiver_enable` | no pin | RS-485: the pins with which the library switches the transceiver |
+| `piece_gap_ms` | 0 | The longest delay that the UART adds inside a frame |
 
 ## `convert.h`
 

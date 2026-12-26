@@ -604,16 +604,60 @@ static enum omnimodbus_result step_replying_line(const struct omnimodbus_server 
 		trace(server, LINE, true, OMNIMODBUS_OK, connection->reply,
 		      connection->reply_length);
 		connection->phase = LEAVING;
+		connection->line_length = 0U;
 	}
 	return OMNIMODBUS_OK;
 }
 
+/* Whether the server still waits for a part of the echo of its reply. */
+static bool echo_is_open(const struct omnimodbus_server *server)
+{
+	const struct omnimodbus_server_connection *connection = &server->settings.connections[LINE];
+
+	return server->transport->local_echo && !connection->out_of_step &&
+	       connection->line_length < connection->reply_length;
+}
+
+/* Takes what is there of the echo, and no byte of what follows. A damaged or wrong echo sets
+ * out_of_step. */
+static enum omnimodbus_result take_echo(const struct omnimodbus_server *server)
+{
+	struct omnimodbus_server_connection *connection = &server->settings.connections[LINE];
+	uint8_t *bytes = connection->input.line;
+
+	while (echo_is_open(server)) {
+		struct omnimodbus_received received;
+		uint64_t time_us;
+		enum omnimodbus_result result = look_at_line(
+			server, &bytes[connection->line_length],
+			connection->reply_length - connection->line_length, &received, &time_us);
+
+		if (result != OMNIMODBUS_OK) {
+			return result;
+		}
+		if (received.count == 0U && !received.damaged) {
+			break;
+		}
+		connection->line_length += received.count;
+		if (received.damaged ||
+		    memcmp(bytes, connection->reply, connection->line_length) != 0) {
+			lose_step(server, OMNIMODBUS_ERROR_LINE, connection->line_length);
+		}
+	}
+	return OMNIMODBUS_OK;
+}
+
+/* The echo is taken while the reply still leaves, because the port may hold less than a frame. */
 static enum omnimodbus_result step_leaving_line(const struct omnimodbus_server *server)
 {
 	const struct omnimodbus_transport *transport = server->transport;
 	struct omnimodbus_server_connection *connection = &server->settings.connections[LINE];
 	const uint64_t time_us = now_us(server);
+	enum omnimodbus_result result = take_echo(server);
 
+	if (result != OMNIMODBUS_OK) {
+		return end_line(server, result);
+	}
 	if (time_us >= connection->limit_us) {
 		return end_line(server, OMNIMODBUS_ERROR_TIMEOUT);
 	}
@@ -625,49 +669,30 @@ static enum omnimodbus_result step_leaving_line(const struct omnimodbus_server *
 	}
 	/* looked_us stays: what is there now can have come at any time since the last look. */
 	connection->last_byte_us = time_us;
-	begin_receiving_line(connection);
-	connection->deadline_us = AT_ONCE;
-	if (transport->local_echo) {
-		connection->phase = ECHOING;
-	}
+	connection->phase = ECHOING;
 	return OMNIMODBUS_OK;
 }
 
-/* Drops the echo of the reply, and no byte of what follows. */
+/* Waits for the rest of the echo, if there is one. */
 static enum omnimodbus_result step_echoing_line(const struct omnimodbus_server *server)
 {
 	struct omnimodbus_server_connection *connection = &server->settings.connections[LINE];
-	uint8_t *bytes = connection->input.line;
+	const uint64_t time_us = now_us(server);
+	enum omnimodbus_result result = take_echo(server);
 
-	while (connection->line_length < connection->reply_length) {
-		struct omnimodbus_received received;
-		uint64_t time_us;
-		enum omnimodbus_result result = look_at_line(
-			server, &bytes[connection->line_length],
-			connection->reply_length - connection->line_length, &received, &time_us);
+	if (result != OMNIMODBUS_OK) {
+		return end_line(server, result);
+	}
+	if (echo_is_open(server)) {
+		const uint64_t end_us = connection->last_byte_us + server->transport->piece_gap_us;
 
-		if (result != OMNIMODBUS_OK) {
-			return end_line(server, result);
+		if (time_us < end_us) {
+			connection->deadline_us = end_us;
+			return OMNIMODBUS_OK;
 		}
-		if (received.count == 0U && !received.damaged) {
-			const uint64_t end_us =
-				connection->last_byte_us + server->transport->piece_gap_us;
-
-			if (time_us < end_us) {
-				connection->deadline_us = end_us;
-				return OMNIMODBUS_OK;
-			}
-			/* The line does not echo, or a part was lost. After this pause, the next byte
-			 * starts a new frame. */
-			trace_line(server, OMNIMODBUS_ERROR_LINE, connection->line_length);
-			break;
-		}
-		connection->line_length += received.count;
-		if (received.damaged ||
-		    memcmp(bytes, connection->reply, connection->line_length) != 0) {
-			lose_step(server, OMNIMODBUS_ERROR_LINE, connection->line_length);
-			break;
-		}
+		/* The line does not echo, or a part was lost. After this pause, the next byte starts a
+		 * new frame. */
+		trace_line(server, OMNIMODBUS_ERROR_LINE, connection->line_length);
 	}
 	begin_receiving_line(connection);
 	connection->deadline_us = AT_ONCE;
@@ -698,8 +723,10 @@ static enum omnimodbus_result step_line(const struct omnimodbus_server *server)
 	if (connection->phase == REPLYING) {
 		want(server, LINE, OMNIMODBUS_WANT_SEND);
 	} else if (connection->phase != FREE) {
-		/* While a reply leaves, received bytes stay in the system. */
-		want(server, LINE, connection->phase == LEAVING ? 0U : OMNIMODBUS_WANT_RECEIVE);
+		/* While a reply leaves, all but its echo stays in the system. */
+		want(server, LINE,
+		     connection->phase == LEAVING && !echo_is_open(server) ? 0U
+									   : OMNIMODBUS_WANT_RECEIVE);
 	}
 	return result;
 }

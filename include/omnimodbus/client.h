@@ -3,11 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * A Modbus client on a transport: a TCP client with tcp.h, or the master of a serial line with
- * serial_linux.h. There are two forms of the same calls:
+ * serial_linux.h or serial_zephyr.h. There are two forms of the same calls:
  *   - blocking: one call for each request, which returns its result;
  *   - steps: omnimodbus_client_start(), then omnimodbus_client_step() until the result is there. A
- *     step never waits, so one thread can run many clients in its own event loop. For TCP on
- *     Zephyr, tcp.h names an exception to every "never waits" of this file.
+ *     step never waits, so one thread can run many clients in its own event loop. On Zephyr,
+ *     tcp.h and serial_zephyr.h each name an exception to every "never waits" of this file.
  *
  * One client has one open request at a time, and belongs to one thread at a time. It allocates
  * nothing. The calls may change with each 0.x release.
@@ -102,6 +102,7 @@ struct omnimodbus_client {
 	uint64_t quiet_until_us; /* nothing is sent before, after a damaged reply */
 	bool unsettled; /* more of the last bytes may still come */
 	bool echo_open; /* the echo of the request has not ended */
+	bool echo_wrong; /* it is damaged or not equal to the request */
 	bool other_unit; /* another unit has replied to the open request */
 };
 
@@ -252,8 +253,9 @@ enum omnimodbus_result omnimodbus_client_start(struct omnimodbus_client *client,
 /* Goes on with the open request, without waiting: OMNIMODBUS_PENDING, or its result, as for the
  * blocking calls. Without an open request, OMNIMODBUS_ERROR_ARGUMENT.
  *
- * Step again when the transport has something to receive or send, for which tcp.h and serial_linux.h
- * fill the entries of poll(), and at the latest at the deadline. This loop is the blocking call:
+ * Step again when the transport has something to receive or send, for which tcp.h and the serial
+ * headers fill the entries of poll(), and at the latest at the deadline. This loop is the blocking
+ * call:
  *
  *   while ((result = omnimodbus_client_step(&client)) == OMNIMODBUS_PENDING) {
  *           transport->ops->wait(transport->context, omnimodbus_client_deadline(&client));

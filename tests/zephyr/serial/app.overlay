@@ -1,0 +1,21 @@
+/*
+ * Copyright 2026 The omnimodbus authors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	/* The enable pins of the transceiver, on an emulated GPIO. */
+	pins: gpio-emul-pins {
+		compatible = "zephyr,gpio-emul";
+		status = "okay";
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <2>;
+	};
+
+	zephyr,user {
+		driver-enable-gpios = <&pins 0 GPIO_ACTIVE_HIGH>;
+		receiver-enable-gpios = <&pins 1 GPIO_ACTIVE_LOW>;
+	};
+};

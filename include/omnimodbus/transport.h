@@ -2,9 +2,9 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * How a client or server reaches its connection or serial line. tcp.h and serial_linux.h supply
- * such transports. Implement this interface only to use another system or medium; every call of
- * client.h and server.h then works on it. It may change with each 0.x release.
+ * How a client or server reaches its connection or serial line. tcp.h, serial_linux.h and
+ * serial_zephyr.h supply such transports. Implement this interface only to use another system or
+ * medium; every call of client.h and server.h then works on it. It may change with each 0.x release.
  */
 #ifndef OMNIMODBUS_TRANSPORT_H_
 #define OMNIMODBUS_TRANSPORT_H_
@@ -44,7 +44,7 @@ struct omnimodbus_received {
 };
 
 /* The functions of a transport. Only wait() waits; every other one returns at once.
- * tcp.h names an exception for TCP on Zephyr.
+ * On Zephyr, tcp.h and serial_zephyr.h each name an exception.
  *
  * A channel is one connection. A client and a serial line use channel 0; a TCP server uses the
  * channels from 0 to channel_count - 1, and OMNIMODBUS_LISTENER. All times are microseconds of one

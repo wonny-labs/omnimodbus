@@ -1,0 +1,14 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+sample:
+  name: Modbus RTU master
+tests:
+  omnimodbus.example.rtu_master:
+    # scripts/test-zephyr.sh runs it.
+    build_only: true
+    tags:
+      - modbus
+    platform_allow:
+      - native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64

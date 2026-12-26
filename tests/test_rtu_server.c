@@ -504,6 +504,31 @@ static void the_echo_of_a_reply_is_no_request(void)
 	omnimodbus_server_close(&server);
 }
 
+/* As the port on Zephyr does. */
+static void a_port_that_holds_less_than_the_echo(void)
+{
+	begin_with_echo();
+	sim.holds = 112U;
+	ask(UNIT, 0x03, 0, 100);
+	run_for(SILENCE + (5U + 200U) * CHARACTER);
+	CHECK_INT(sim.frames, 1);
+	/* The next request comes at once, so the slave may not wait for a pause. */
+	ask(UNIT, 0x06, 3, 0x0BB0);
+	run_for(AGE);
+	CHECK_INT(sim.frames, 2);
+	CHECK_INT(data.writes, 1);
+	a_good_request_follows();
+	/* The echo is wrong at its start. */
+	ask(UNIT, 0x03, 0, 100);
+	run_for(SILENCE);
+	CHECK_INT(sim.frames, 4);
+	sim.bytes[sim.taken] ^= 0x01U;
+	run_for(AGE);
+	a_good_request_follows();
+	CHECK(sim.waits < 10U * OMNIMODBUS_RTU_FRAME_MAX);
+	omnimodbus_server_close(&server);
+}
+
 static void a_wrong_echo_is_dropped_until_a_pause(void)
 {
 	begin_with_echo();
@@ -1046,6 +1071,7 @@ int main(void)
 	RUN(a_line_that_never_pauses_holds_no_step);
 	RUN(a_broadcast_is_carried_out_without_a_reply);
 	RUN(the_echo_of_a_reply_is_no_request);
+	RUN(a_port_that_holds_less_than_the_echo);
 	RUN(a_wrong_echo_is_dropped_until_a_pause);
 	RUN(a_slave_does_not_wait_for_ever_for_an_echo);
 	RUN(a_request_that_can_be_too_old_is_dropped);

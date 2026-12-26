@@ -1,0 +1,61 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+
+menu "Example"
+
+config EXAMPLE_BAUD
+	int "Baud rate"
+	default 19200
+
+choice EXAMPLE_PARITY
+	prompt "Parity"
+	default EXAMPLE_PARITY_EVEN
+
+config EXAMPLE_PARITY_EVEN
+	bool "Even"
+
+config EXAMPLE_PARITY_ODD
+	bool "Odd"
+
+config EXAMPLE_PARITY_NONE
+	bool "None"
+
+endchoice
+
+config EXAMPLE_STOP_BITS
+	int "Stop bits"
+	range 1 2
+	default 1
+
+config EXAMPLE_PIECE_GAP_MS
+	int "Longest delay inside a frame in ms, or 0 for the default"
+	range 0 1000
+	default 0
+	help
+	  For a UART that hands over its bytes late or in groups.
+
+config EXAMPLE_UNIT
+	int "Unit of the slave"
+	range 1 247
+	default 1
+
+config EXAMPLE_REGISTER
+	int "First holding register"
+	range 0 65535
+	default 0
+
+config EXAMPLE_QUANTITY
+	int "How many registers are read"
+	range 1 125
+	default 4
+
+config EXAMPLE_VALUE
+	int "Value that is first written to the first register, or -1"
+	range -1 65535
+	default -1
+	help
+	  With -1, the master only reads.
+
+endmenu
+
+source "Kconfig.zephyr"
