@@ -4,8 +4,9 @@
  *
  * The whole library with one include. It chooses the headers by the system only: tcp.h on a POSIX
  * system, and on Zephyr with CONFIG_OMNIMODBUS_TCP; serial_linux.h on a POSIX system other than
- * Zephyr, and serial_zephyr.h on Zephyr with CONFIG_OMNIMODBUS_SERIAL; client.h and server.h always, on Zephyr with their Kconfig options. A CMake build that
- * leaves a part out still declares it here, so it fails at link time, and only if the part is used.
+ * Zephyr, and serial_zephyr.h on Zephyr with CONFIG_OMNIMODBUS_SERIAL; client.h and server.h always,
+ * on Zephyr with their Kconfig options. A CMake build that leaves a part out still declares it here,
+ * so it fails at link time, and only if the part is used.
  */
 #ifndef OMNIMODBUS_H_
 #define OMNIMODBUS_H_

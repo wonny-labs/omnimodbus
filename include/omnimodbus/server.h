@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * A Modbus server on a transport: a TCP server with tcp.h, which serves several clients at the same
- * time in one thread, or a slave on a serial line with serial_linux.h. There are two forms:
+ * time in one thread, or a slave on a serial line with serial_linux.h or serial_zephyr.h. There are
+ * two forms:
  *   - blocking: omnimodbus_server_run() in a loop;
  *   - steps: omnimodbus_server_step(), which never waits, for a program with its own event loop.
  *     For TCP on Zephyr, tcp.h names an exception to every "never waits" of this file.
@@ -173,9 +174,9 @@ enum omnimodbus_result omnimodbus_server_run(struct omnimodbus_server *server, u
  * OMNIMODBUS_ERROR_CLOSED in each step after such a fault; or OMNIMODBUS_ERROR_ARGUMENT, because
  * the server is not open. Then close it. It can be opened again.
  *
- * Step again when the transport has something to receive or send, for which tcp.h and serial_linux.h
- * fill the entries of poll(), and at the latest at the deadline. On a serial line, a step that comes
- * much later than that finds requests that are too old to answer; see request_age_ms. */
+ * Step again when the transport has something to receive or send, for which tcp.h and the serial
+ * headers fill the entries of poll(), and at the latest at the deadline. On a serial line, a step
+ * that comes much later than that finds requests that are too old to answer; see request_age_ms. */
 enum omnimodbus_result omnimodbus_server_step(struct omnimodbus_server *server);
 
 /* When to step at the latest, on the clock now_us() of the transport. It may be in the past.
