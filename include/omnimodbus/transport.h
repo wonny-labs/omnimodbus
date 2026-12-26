@@ -119,7 +119,12 @@ struct omb_trace_event {
 	 * For the slave of a serial line: OMB_ERROR_UNIT_MISMATCH on frames that it does not answer,
 	 * because they are for or from another unit, or because more bytes followed at once.
 	 * OMB_ERROR_TIMEOUT on a request that is too old. OMB_ERROR_CHECKSUM also on bytes that do not
-	 * begin at the start of a frame. */
+	 * begin at the start of a frame.
+	 *
+	 * OMB_OK on a received request means that the slave carries it out, not that it replies. A
+	 * reply has its own event, with sent set, when the driver has all of it. If none follows before
+	 * the next request, the request was a broadcast, or the reply was dropped because it came too
+	 * late, or the port failed. */
 	enum omb_result result;
 	/* The whole frame, or the part that came; for a slave also several frames that it drops
 	 * together. Valid only during the call. */

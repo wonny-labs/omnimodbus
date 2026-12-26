@@ -16,9 +16,9 @@
 #define MS        1000U
 #define STEPS_MAX 20000U
 #define UNIT      5U
-#define CHARACTER 1146U
-#define SILENCE   4011U
-#define GAP       20000U
+#define CHARACTER (sim.transport.character_us)
+#define SILENCE   (sim.transport.silence_us)
+#define GAP       (sim.transport.piece_gap_us)
 #define AGE       (100U * (uint64_t)MS)
 #define REPLY     (300U * (uint64_t)MS)
 
@@ -30,6 +30,7 @@ static struct {
 	unsigned int requests; /* in this step */
 	uint64_t arrived_us;   /* the last byte of the last request */
 	uint64_t busy_us;      /* how long the callbacks take */
+	uint64_t answered_us;  /* when they were done */
 	uint8_t unit;
 	uint8_t function;
 } last;
@@ -47,16 +48,6 @@ static uint64_t last_arrival(void)
 	return arrival_us;
 }
 
-/* From when the age of a request counts. No master sends while the slave does, so a request that did
- * counts from the end of the reply. A driver that got stuck after the reply says nothing. */
-static uint64_t age_begins(void)
-{
-	const uint64_t came_us = last_arrival();
-
-	return sim.line_free_us != OMB_NEVER && sim.line_free_us > came_us ? sim.line_free_us
-									   : came_us;
-}
-
 static void begin_request(void *context)
 {
 	REQUIRE(context == &data_of_server && !last.held);
@@ -69,6 +60,7 @@ static void end_request(void *context)
 {
 	REQUIRE(context == &data_of_server && last.held);
 	last.held = false;
+	last.answered_us = sim.now_us;
 }
 
 static void check_trace(void *context, const struct omb_trace_event *event)
@@ -92,7 +84,7 @@ static void check_trace(void *context, const struct omb_trace_event *event)
 	/* The line is silent behind it. */
 	REQUIRE(sim.taken == sim.count || sim.times[sim.taken] > sim.now_us);
 	REQUIRE(sim.now_us >= last_arrival() + SILENCE);
-	last.arrived_us = age_begins();
+	last.arrived_us = last_arrival();
 	REQUIRE(sim.now_us <= last.arrived_us + AGE);
 	last.unit = event->data[0];
 	last.function = event->data[1];
@@ -103,7 +95,8 @@ static void check_reply(struct sim *line, const uint8_t *frame, size_t length)
 	const uint8_t *pdu;
 	size_t pdu_length;
 
-	(void)line;
+	/* The driver has not taken the end of it after the limit. */
+	REQUIRE(line->now_us < last.answered_us + REPLY + length * CHARACTER);
 	REQUIRE(omb_rtu_reply_check(frame, length, UNIT, &pdu, &pdu_length) == OMB_OK);
 	REQUIRE(last.unit == UNIT);
 	REQUIRE((pdu[0] & 0x7FU) == (last.function & 0x7FU));
@@ -158,7 +151,7 @@ static void next_event(const uint8_t **data, size_t *size)
 	uint8_t event = take_byte(data, size);
 	uint8_t value = take_byte(data, size);
 
-	switch (event % 13U) {
+	switch (event % 16U) {
 	case 0:
 		sim.now_us += value * (uint64_t)MS;
 		break;
@@ -195,14 +188,20 @@ static void next_event(const uint8_t **data, size_t *size)
 		} else if (value > 240U) {
 			sim.line_free_us = OMB_NEVER;
 		} else {
-			sim.send_free_us = sim.now_us + value * (uint64_t)MS;
+			/* This can be later than the limit for a reply. */
+			sim.send_free_us = sim.now_us + value * 4U * (uint64_t)MS;
 		}
 		break;
 	case 10:
 		last.busy_us = value > 128U ? value * (uint64_t)MS : 0U;
 		break;
+	case 11:
+	case 12:
+		send_frame(1U, 5U, data, size); /* a write to this unit */
+		break;
 	default:
-		sim_wait(&sim, sim.now_us + value * 100U);
+		/* Often long enough for the pause that brings the slave back into step. */
+		sim_wait(&sim, sim.now_us + value * 200U);
 		break;
 	}
 }
@@ -282,6 +281,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	bool good = true;
 
 	sim_init_line(&sim);
+	if ((setup & 8U) != 0U) {
+		/* 1200 baud: also a short reply takes most of the age of a request. */
+		sim.transport.character_us = 9167U;
+		sim.transport.silence_us = 32084U;
+		sim.transport.piece_gap_us = 32084U;
+	}
 	sim.on_request = check_reply;
 	memset(&last, 0, sizeof(last));
 	data_of_server.server_id = (const uint8_t *)"\x07\xFF";

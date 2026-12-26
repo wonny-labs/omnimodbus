@@ -85,7 +85,12 @@ struct omb_server_settings {
 	 * Linux does not tell when a byte came in. There, the time counts from the last look at the
 	 * line before the byte was found, which is up to half of this time earlier. So with the
 	 * default, a callback that needs more than about 200 ms can cost the reply. Choose at least
-	 * twice the piece gap of the line, or good requests are dropped too. */
+	 * twice the piece gap of the line, or good requests are dropped too.
+	 *
+	 * The slave does not look while it sends a reply. If the program is busy when the reply ends,
+	 * the time of the reply counts for the next request too. The longest reply takes about 580 ms
+	 * at 4800 baud, so there and below, a request that is in time can then be dropped. A longer
+	 * time here prevents this. */
 	uint32_t request_age_ms;
 
 	/* TCP: whether a new client may connect. Refuse it by its address, before anything is read from
@@ -105,8 +110,9 @@ struct omb_server_settings {
 	 * takes replies for a client that does not read, often some megabytes. Only when it takes no
 	 * more is a reply late. Until then, such a client counts as idle; see the next two.
 	 *
-	 * On a serial line, for the driver to send the reply, in addition to the time of its bytes. If
-	 * the driver is stuck, the port is closed, and the server ends with OMB_ERROR_TIMEOUT. */
+	 * On a serial line, for the driver to send the reply, in addition to the time of its bytes.
+	 * Then the port is closed, and the server ends with OMB_ERROR_TIMEOUT: the driver is stuck, or
+	 * the program did not step for that long after a reply began, so that nobody can tell. */
 	uint32_t reply_ms;
 	/* TCP: close a connection that has had no request for this time: never. */
 	uint32_t idle_ms;

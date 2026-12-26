@@ -439,12 +439,13 @@ How the master keeps these rules (*project-specific*):
 How the slave keeps them (*project-specific*):
 
 - While its reply leaves, it does not look at the line, and received bytes wait in the system. On a line without real timing, they can already be the next request.
-- If the reply does not leave in time, the port is closed and `omb_server_run()` returns `OMB_ERROR_TIMEOUT`, because a part of the reply is still in the driver.
+- If the reply has not left at its limit, the port is closed and `omb_server_run()` returns `OMB_ERROR_TIMEOUT`, because a part of the reply can still be in the driver. The limit comes before any more sending: what the driver takes after it is behind a gap and no frame. A program that does not step until the limit gets the same result, although the reply may have left.
 
 **Too late to reply.** A slave whose program was busy elsewhere finds an old request. A reply now would collide with other traffic. The slave therefore drops a request whose last byte came in more than 500 ms (settable) ago. If the data functions themselves took longer, or the driver does not take the reply in time, the request is carried out but gets no reply. This is *project-specific* and requirement SER-10.
 
 - On Zephyr, the interrupt handler notes the time of each byte, so the age is exact.
-- Linux does not tell when a byte came in. There the age counts from the last look at the line that found nothing, so it is never too short, but up to one look too long. The slave asks to be stepped at least every half of the time, 250 ms, also on a quiet line. So a request is always in time if the program steps when asked and its data functions take less than about 200 ms. `omb_server_run()` steps by itself; an own event loop gets the time from the deadline. The price is four wake-ups each second.
+- Linux does not tell when a byte came in. There the age counts from the last look at the line that found nothing, so it is never too short, but up to one look too long. The slave asks to be stepped at least every half of the time, 250 ms, also on a quiet line. So a request is in time if the program steps when asked and its data functions take less than about 200 ms. `omb_server_run()` steps by itself; an own event loop gets the time from the deadline. The price is four wake-ups each second.
+- While a reply leaves, there is no look. The age of a request that waits when the slave looks again therefore counts from before the reply. A program that steps when asked finds an empty line first and loses nothing. But the longest reply takes about 580 ms at 4800 baud. There and below, a program that is busy as the reply ends can lose a request that is still in time; at 9600 baud, 290 of the 500 ms are used up. The rejected alternative counts from the end of the reply, because no master sends before that. A master that gave up early does, and a write would then be carried out long after its time.
 
 **Echo.** Some RS-485 circuits return the sent bytes. The reply to code 6 equals its request, so a slave would write again and reply to itself for ever. With the setting `local_echo`, the state machine compares what comes in after sending with what it sent, byte by byte, and drops it when it is the same (SER-7).
 
@@ -542,7 +543,7 @@ The promise: no input from outside makes a step wait or stops another connection
 | A refused address connects again and again | Each one is closed after its address is read. One for each step, so the others go on |
 | No descriptor is left for a new client | The server pauses accepting; its connections go on |
 | The network is down at every reconnect | One try for each request, each with its time limit |
-| The application stops for a while and then steps again | TCP: requests are answered late, which is harmless. Slave: old requests are dropped (section 6) |
+| The application stops for a while and then steps again | TCP: requests are answered late, which is harmless. Slave: old requests are dropped; after more than 5 s in the middle of a reply, the port is closed (section 6) |
 | A damaged frame, then a good request, without a visible gap | Everything is dropped until a pause; the master times out and repeats |
 | More bytes than the interrupt ring holds | The bytes are marked as damaged; the slave is out of step until a pause |
 | A parity error in a character that was 0 | The frame is dropped, although its checksum fits |

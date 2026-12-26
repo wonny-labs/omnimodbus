@@ -675,48 +675,57 @@ static void a_reply_may_leave_in_pieces(void)
 	omb_server_close(&server);
 }
 
-/* A line without timing, such as a pseudo terminal: the master has the reply at once and sends again,
- * while the slave still counts the time of its bytes. The slave does not look before that is over,
- * and then answers, also when the reply takes longer than the age of a request. */
-static void a_request_that_comes_while_the_slave_sends_is_answered(void)
+/* Sends a reply of 255 characters, and has just begun with it. */
+static void begin_long_reply(uint32_t character_us)
 {
-	static uint8_t reply[252] = {0x03, 250U};
-
-	for (unsigned int i = 0U; i < 125U; i++) {
-		reply[2U + 2U * i] = 0x20U;
-		reply[3U + 2U * i] = (uint8_t)i;
-	}
 	sim_init_line(&sim);
-	sim.transport.character_us = 5U * MS;
+	sim.transport.character_us = character_us;
 	sim.sent_late_us = 700U;
 	start(NULL);
 	run_for(PIECE_GAP);
 	ask(UNIT, 0x03, 0, 125);
 	run_for(SILENCE);
-	check_reply(1U, reply, sizeof(reply));
-	ask(UNIT, 0x03, 0x37, 1);
-	run_for(255U * 5U * MS);
-	CHECK_INT(sim.taken, REQUEST);
-	run_for(100U * MS);
-	check_reply(2U, (const uint8_t[]){0x03, 0x02, 0x20, 0x37}, 4U);
-	omb_server_close(&server);
+	CHECK_INT(sim.frames, 1);
+	CHECK_INT(sim.sent_count, 255);
 }
 
-/* But a program that was busy while the slave sent does not answer what may be old. */
-static void the_age_also_counts_after_a_reply(void)
+/* A line without timing, such as a pseudo terminal: the master has the reply at once and sends again,
+ * while the slave still counts the time of its bytes. The slave does not look before that is over.
+ * Then nobody knows when the request came. If the reply took longer than the age, it is dropped. */
+static void a_request_that_comes_while_the_slave_sends_waits_for_the_end(void)
 {
-	begin(NULL);
-	ask(UNIT, 0x06, 3, 0x0BB0);
-	run_for(SILENCE);
-	CHECK_INT(sim.frames, 1);
-	be_busy(REQUEST * CHARACTER);
-	ask(UNIT, 0x06, 4, 0x0CC0);
-	be_busy(AGE);
-	run_for(100U * MS);
-	CHECK_INT(sim.frames, 1);
-	CHECK_INT(data.writes, 1);
-	a_good_request_follows();
-	omb_server_close(&server);
+	for (unsigned int i = 0U; i < 2U; i++) {
+		const uint32_t character_us = i == 0U ? 1U * MS : 5U * MS;
+
+		begin_long_reply(character_us);
+		ask(UNIT, 0x06, 3, 0x0BB0);
+		run_for(255U * (uint64_t)character_us);
+		CHECK_INT(sim.taken, REQUEST);
+		run_for(100U * MS);
+		CHECK_INT(sim.taken, 2U * REQUEST);
+		CHECK_INT(sim.frames, i == 0U ? 2 : 1);
+		CHECK_INT(data.writes, i == 0U ? 1 : 0);
+		a_good_request_follows();
+		omb_server_close(&server);
+	}
+}
+
+/* A program that was busy while a long reply left. The request behind it can have come at any time
+ * since the last look, which was before the reply: SER-10 does not end with a reply. */
+static void a_request_from_the_time_of_a_long_reply_can_be_too_old(void)
+{
+	for (unsigned int i = 0U; i < 2U; i++) {
+		begin_long_reply(CHARACTER);
+		ask(UNIT, 0x06, 3, 0x0BB0);
+		/* Its reply would begin at the limit, or 1 microsecond later. */
+		be_busy(AGE - SILENCE + i);
+		run_for(100U * MS);
+		CHECK_INT(sim.frames, i == 0U ? 2 : 1);
+		CHECK_INT(data.writes, i == 0U ? 1 : 0);
+		CHECK_INT(data.registers[0][3], i == 0U ? 0x0BB0 : 0x2003);
+		a_good_request_follows();
+		omb_server_close(&server);
+	}
 }
 
 /* Steps until the port has failed, which must happen. */
@@ -757,6 +766,46 @@ static void a_reply_that_never_leaves_ends_the_server(void)
 		sim.send_free_us = 0U; /* the driver has discarded its bytes */
 		start(NULL);
 		a_good_request_follows();
+		omb_server_close(&server);
+	}
+}
+
+/* The driver goes on at the very moment when the time for the reply is over, or the program looks only
+ * then. The rest of a reply after such a gap is no frame, so it does not count as sent. */
+static void a_driver_that_goes_on_too_late_ends_the_server(void)
+{
+	for (unsigned int i = 0U; i < 3U; i++) {
+		uint64_t limit_us;
+
+		begin(&(const struct omb_server_settings){.reply_ms = 700U});
+		ask(UNIT, 0x06, 3, 0x0BB0);
+		CHECK_INT(omb_server_step(&server), OMB_OK);
+		be_busy(SILENCE);
+		limit_us = sim.now_us + 700U * MS + REQUEST * CHARACTER;
+		if (i == 0U) {
+			/* It has taken a part. */
+			sim.send_max = 3U;
+			sim.send_free_us = 0U;
+			CHECK_INT(omb_server_step(&server), OMB_OK);
+			CHECK_INT(sim.sent_count, 3);
+			sim.send_max = SIM_BYTES;
+			sim.send_free_us = limit_us;
+		} else {
+			/* It has taken all, and the last bit leaves at the limit. */
+			sim.sent_late_us = 700U * MS;
+			CHECK_INT(omb_server_step(&server), OMB_OK);
+			CHECK_INT(sim.sent_count, REQUEST);
+		}
+		if (i == 2U) {
+			be_busy(limit_us - sim.now_us - 300U);
+			CHECK_INT(omb_server_step(&server), OMB_OK);
+			CHECK_INT(omb_server_deadline(&server), limit_us);
+		}
+		CHECK_INT(run_until_failure(), OMB_ERROR_TIMEOUT);
+		CHECK_INT(sim.now_us, limit_us);
+		CHECK_INT(sim.sent_count, i == 0U ? 3 : REQUEST);
+		CHECK_INT(sim.closes, 1);
+		CHECK_INT(omb_server_step(&server), OMB_ERROR_CLOSED);
 		omb_server_close(&server);
 	}
 }
@@ -1001,9 +1050,10 @@ int main(void)
 	RUN(a_reply_that_comes_too_late_is_not_sent);
 	RUN(a_reply_that_the_driver_does_not_take_in_time_is_dropped);
 	RUN(a_reply_may_leave_in_pieces);
-	RUN(a_request_that_comes_while_the_slave_sends_is_answered);
-	RUN(the_age_also_counts_after_a_reply);
+	RUN(a_request_that_comes_while_the_slave_sends_waits_for_the_end);
+	RUN(a_request_from_the_time_of_a_long_reply_can_be_too_old);
 	RUN(a_reply_that_never_leaves_ends_the_server);
+	RUN(a_driver_that_goes_on_too_late_ends_the_server);
 	RUN(a_port_that_fails_ends_the_server);
 	RUN(a_port_that_does_not_open_is_reported_at_once);
 	RUN(wrong_arguments_are_refused);

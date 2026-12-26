@@ -564,6 +564,11 @@ static enum omb_result step_replying_line(const struct omb_server *server)
 		connection->deadline_us = AT_ONCE;
 		return OMB_OK;
 	}
+	if (time_us >= connection->limit_us) {
+		/* A part of the reply may be in the driver; closing discards it. What the driver
+		 * would take now is behind a gap, and no frame any more. */
+		return end_line(server, OMB_ERROR_TIMEOUT);
+	}
 	result = transport->ops->send(transport->context, LINE, &connection->reply[connection->sent],
 				      connection->reply_length - connection->sent, &count);
 	if (result != OMB_OK) {
@@ -584,9 +589,6 @@ static enum omb_result step_replying_line(const struct omb_server *server)
 	if (connection->sent == connection->reply_length) {
 		trace(server, LINE, true, OMB_OK, connection->reply, connection->reply_length);
 		connection->phase = LEAVING;
-	} else if (time_us >= connection->limit_us) {
-		/* A part of the reply is in the driver; closing discards it. */
-		return end_line(server, OMB_ERROR_TIMEOUT);
 	}
 	return OMB_OK;
 }
@@ -597,15 +599,16 @@ static enum omb_result step_leaving_line(const struct omb_server *server)
 	struct omb_server_connection *connection = &server->settings.connections[LINE];
 	const uint64_t time_us = now_us(server);
 
-	if (!transport->ops->sent(transport->context, LINE)) {
-		connection->deadline_us =
-			time_us < connection->left_us ? connection->left_us : time_us + SENT_AGAIN_US;
-		return time_us < connection->limit_us ? OMB_OK
-						      : end_line(server, OMB_ERROR_TIMEOUT);
+	if (time_us >= connection->limit_us) {
+		return end_line(server, OMB_ERROR_TIMEOUT);
 	}
-	/* No master sends before the reply has left, so what comes next came after that. */
-	connection->looked_us =
-		later(connection->looked_us, earlier(connection->left_us, time_us));
+	if (!transport->ops->sent(transport->context, LINE)) {
+		connection->deadline_us = earlier(
+			connection->limit_us, time_us < connection->left_us ? connection->left_us
+									    : time_us + SENT_AGAIN_US);
+		return OMB_OK;
+	}
+	/* looked_us stays: what is there now can have come at any time since the last look. */
 	connection->last_byte_us = time_us;
 	begin_receiving_line(connection);
 	connection->deadline_us = AT_ONCE;
