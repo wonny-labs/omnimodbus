@@ -650,7 +650,7 @@ These hold for all code and are checked in every step: PLT-1, PLT-3, PLT-4, PLT-
 | 10 | Gateway (after 1.0) | 5, 7 | SRV-5 | 350 + 500 |
 | 11 | Device identification (43/14) (after 1.0) | 4 | FC-2 | 300 + 400 |
 | 12 | Codes 8, 7, 11 and 12 with the counters of the line (after 1.0) | 7 | FC-3, FC-4 | 400 + 500 |
-| 13 | Bench runs, long fuzzing, second interop partner. Then 1.0, on the owner's word | all | SER-1, SER-6, API-7, QUA-8, QUA-9 | small |
+| 13 | Bench runs, long fuzzing, second interop partner. Then 1.0, on the owner's word | 1 to 9 | SER-1, SER-6, API-7, QUA-8, QUA-9 | small |
 
 **The serial examples on one PC:** the master drops bytes that come before its request can have left at the set baud rate (section 6). A pseudo terminal passes bytes on at once, so our slave answers earlier than that, and the examples (EXA-1) would fail with time-outs. The program that joins the two pseudo terminals therefore holds each frame for the time of a real line (*project-specific workaround*, in the tests only). Rejected:
 
