@@ -663,7 +663,7 @@ SER-1, SER-6 and API-7 wait for the bench, because pseudo terminals have neither
 
 **First target, 2026-12-31:** steps 1 to 9 on Linux and Zephyr, as a 0.x release. Zephyr is part of this target, not an extra. Step 13 comes after the target; steps 10 to 12 come after 1.0.
 
-**Versions** (requirements, decision 12): 0.1.0-alpha has steps 1 to 8. A beta has steps 1 to 9, and a release candidate follows the bench runs of step 13.
+**Versions** (requirements, decision 12): 0.1.0-alpha had steps 1 to 8. A beta, the first being 0.2.0-beta, has steps 1 to 9, and a release candidate follows the bench runs of step 13.
 
 After 1.0, each with its own page: ASCII (SER-9), several open requests (TCP-5), codes 20, 21 and 24 (FC-5), TLS (SEC-7). TLS fits behind `transport.h`; Zephyr has TLS sockets. Whether they give access to the role in the client's certificate, which Modbus Security needs, is not verified.
 

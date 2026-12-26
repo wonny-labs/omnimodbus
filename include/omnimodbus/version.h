@@ -10,8 +10,8 @@
 
 /* CMakeLists.txt has the version too, and a test compares the two. */
 #define OMNIMODBUS_VERSION_MAJOR  0
-#define OMNIMODBUS_VERSION_MINOR  1
+#define OMNIMODBUS_VERSION_MINOR  2
 #define OMNIMODBUS_VERSION_PATCH  0
-#define OMNIMODBUS_VERSION_STRING "0.1.0-alpha"
+#define OMNIMODBUS_VERSION_STRING "0.2.0-beta"
 
 #endif /* OMNIMODBUS_VERSION_H_ */
