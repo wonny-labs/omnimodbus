@@ -118,7 +118,7 @@ struct omnimodbus_client {
  * Any other: the port or the connection failed at once, for example OMNIMODBUS_ERROR_SYSTEM, see
  *     omnimodbus_transport.system_error, or OMNIMODBUS_ERROR_NOT_SUPPORTED for settings that the
  *     serial driver does not accept. The client is closed. With the setting reconnect, the result is
- *     OMNIMODBUS_OK instead: the first request tries again and reports the failure. */
+ *     OMNIMODBUS_OK instead of these: the first request tries again and reports the failure. */
 enum omnimodbus_result omnimodbus_client_open(struct omnimodbus_client *client,
 					      struct omnimodbus_transport *transport,
 					      const struct omnimodbus_client_settings *settings);

@@ -426,6 +426,10 @@ static void a_second_client_on_an_open_transport_gets_an_error(void)
 	open_client("127.0.0.1", port, NULL);
 	exchange(listener, &peer, 1);
 	CHECK_INT(omnimodbus_client_open(&other, &tcp.transport, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_client_open(
+			  &other, &tcp.transport,
+			  &(const struct omnimodbus_client_settings){.reconnect = true}),
+		  OMNIMODBUS_ERROR_ARGUMENT);
 	exchange(listener, &peer, 2);
 	omnimodbus_client_close(&client);
 	(void)close(peer);

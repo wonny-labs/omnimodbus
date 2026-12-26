@@ -159,8 +159,10 @@ enum omnimodbus_result omnimodbus_client_open(struct omnimodbus_client *client,
 		client->settings = *settings;
 	}
 	result = try_open(client);
-	/* With reconnect, the first request tries again, so nothing has failed for good yet. */
-	if (result == OMNIMODBUS_OK || result == OMNIMODBUS_PENDING || client->settings.reconnect) {
+	/* With reconnect, the first request tries again, so nothing has failed for good yet. But a
+	 * transport that another client has open is a mistake of the program. */
+	if (result == OMNIMODBUS_OK || result == OMNIMODBUS_PENDING ||
+	    (client->settings.reconnect && result != OMNIMODBUS_ERROR_ARGUMENT)) {
 		return OMNIMODBUS_OK;
 	}
 	*client = (struct omnimodbus_client){0};
