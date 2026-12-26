@@ -130,13 +130,15 @@ static enum omb_result set_rs485(struct omb_serial *serial)
 	const struct omb_serial_settings *settings = &serial->settings;
 	const uint32_t levels = SER_RS485_RTS_ON_SEND | SER_RS485_RTS_AFTER_SEND;
 	const int descriptor = serial->entry.fd;
+	struct serial_rs485 before;
 	struct serial_rs485 wanted;
 	struct serial_rs485 found;
 	uint64_t turnaround_us;
 
-	if (ioctl(descriptor, TIOCGRS485, &wanted) != 0) {
+	if (ioctl(descriptor, TIOCGRS485, &before) != 0) {
 		return setup_error(serial, errno);
 	}
+	wanted = before;
 	wanted.flags |= SER_RS485_ENABLED;
 	if (settings->rts_on_send != OMB_RTS_UNCHANGED || (wanted.flags & levels) == 0U) {
 		wanted.flags &= ~levels;
@@ -165,6 +167,8 @@ static enum omb_result set_rs485(struct omb_serial *serial)
 	     found.delay_rts_before_send != settings->rts_before_ms) ||
 	    (settings->rts_after_ms != 0U &&
 	     found.delay_rts_after_send != settings->rts_after_ms)) {
+		/* The mode would stay after the port is closed. */
+		(void)ioctl(descriptor, TIOCSRS485, &before);
 		return OMB_ERROR_NOT_SUPPORTED;
 	}
 	turnaround_us =
@@ -254,12 +258,15 @@ static enum omb_result serial_receive(void *context, size_t channel, uint8_t *da
 	*received = (struct omb_received){0};
 	/* Again only when all that came was a part of a mark. */
 	while (received->count == 0U && !received->damaged) {
-		ssize_t count = read(serial->entry.fd, data, size);
+		ssize_t count;
 
+		/* A signal says nothing about whether bytes are there, so ask again. */
+		do {
+			count = read(serial->entry.fd, data, size);
+		} while (count < 0 && errno == EINTR);
 		received->last_byte_us = posix_now_us(NULL);
 		if (count < 0) {
-			return errno == EAGAIN || errno == EINTR ? OMB_OK
-								 : system_error(serial, errno);
+			return errno == EAGAIN ? OMB_OK : system_error(serial, errno);
 		}
 		if (count == 0) {
 			/* The end of the file: the port is gone. */

@@ -31,6 +31,7 @@ static struct {
 	size_t input_length;
 	size_t read_max;
 	int read_error; /* after the input; 0: end of file */
+	unsigned int interrupts; /* so many calls of read() fail with EINTR first */
 
 	struct termios settings;
 	tcflag_t dropped_flags; /* of c_cflag, which the driver does not take */
@@ -56,6 +57,11 @@ static ssize_t fake_read(int descriptor, void *data, size_t size)
 	size_t count = driver.input_length;
 
 	(void)descriptor;
+	if (driver.interrupts > 0U) {
+		driver.interrupts--;
+		errno = EINTR;
+		return -1;
+	}
 	if (count == 0U && driver.read_error != 0) {
 		errno = driver.read_error;
 		return -1;
@@ -332,6 +338,27 @@ static void half_a_mark_is_forgotten_when_the_port_closes(void)
 	serial_close(&serial, 0U);
 }
 
+/* A count of 0 says that nothing is there. After a signal, this could be wrong, and the client would
+ * send although an old reply waits in the system. */
+static void a_signal_does_not_hide_received_bytes(void)
+{
+	static const uint8_t byte[] = {0x55};
+	struct omb_received received;
+	uint8_t data[4];
+
+	begin();
+	CHECK_INT(open_with(NULL), OMB_OK);
+	driver.input = byte;
+	driver.input_length = sizeof(byte);
+	driver.interrupts = 2U;
+	CHECK_INT(serial_receive(&serial, 0U, data, sizeof(data), &received), OMB_OK);
+	CHECK_INT(received.count, 1);
+	driver.interrupts = 1U;
+	CHECK_INT(serial_receive(&serial, 0U, data, sizeof(data), &received), OMB_OK);
+	CHECK_INT(received.count, 0);
+	serial_close(&serial, 0U);
+}
+
 static void a_port_that_is_gone_is_a_system_error(void)
 {
 	struct omb_received received;
@@ -339,8 +366,6 @@ static void a_port_that_is_gone_is_a_system_error(void)
 
 	begin();
 	CHECK_INT(open_with(NULL), OMB_OK);
-	CHECK_INT(serial_receive(&serial, 0U, data, sizeof(data), &received), OMB_OK);
-	driver.read_error = EINTR;
 	CHECK_INT(serial_receive(&serial, 0U, data, sizeof(data), &received), OMB_OK);
 	driver.read_error = EIO;
 	CHECK_INT(serial_receive(&serial, 0U, data, sizeof(data), &received), OMB_ERROR_SYSTEM);
@@ -485,7 +510,11 @@ static void a_driver_with_a_shorter_delay_is_not_supported(void)
 
 	begin();
 	driver.rs485_delay_max = 100U;
+	driver.rs485.delay_rts_after_send = 7U;
 	CHECK_INT(open_with(&settings), OMB_ERROR_NOT_SUPPORTED);
+	/* The port is as before, and not in a mode that nobody asked for. */
+	CHECK_INT(driver.rs485.flags, 0);
+	CHECK_INT(driver.rs485.delay_rts_after_send, 7);
 	settings.rts_after_ms = 100U;
 	CHECK_INT(open_with(&settings), OMB_OK);
 	serial_close(&serial, 0U);
@@ -499,6 +528,7 @@ int main(void)
 	RUN(settings_that_the_driver_does_not_take_are_an_error);
 	RUN(marks_are_taken_out_wherever_a_read_ends);
 	RUN(half_a_mark_is_forgotten_when_the_port_closes);
+	RUN(a_signal_does_not_hide_received_bytes);
 	RUN(a_port_that_is_gone_is_a_system_error);
 	RUN(a_request_has_not_left_while_the_driver_holds_bytes);
 	RUN(the_line_is_free_only_after_the_delays_of_rts);

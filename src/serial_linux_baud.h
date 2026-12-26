@@ -9,6 +9,13 @@
 
 #include <stdint.h>
 
+/* For the second argument of ioctl(): glibc has an unsigned long there, but POSIX and musl an int. */
+#ifdef __GLIBC__
+#define IOCTL_REQUEST(request) (request)
+#else
+#define IOCTL_REQUEST(request) ((int)(request))
+#endif
+
 /* Sets the rate of an open port for both directions and keeps all other settings. Returns 0 or an
  * errno value: ENOTSUP when the system or the driver does not offer this rate. */
 int omb_serial_set_baud(int descriptor, uint32_t baud);

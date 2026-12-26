@@ -10,6 +10,7 @@
 #include <errno.h>
 
 #ifdef __linux__
+#include <asm/ioctls.h> /* TCGETS2, which <sys/ioctl.h> has with glibc only */
 #include <asm/termbits.h>
 #include <sys/ioctl.h>
 #endif
@@ -20,7 +21,7 @@ int omb_serial_set_baud(int descriptor, uint32_t baud)
 	struct termios2 settings;
 	uint32_t difference;
 
-	if (ioctl(descriptor, TCGETS2, &settings) != 0) {
+	if (ioctl(descriptor, IOCTL_REQUEST(TCGETS2), &settings) != 0) {
 		return errno;
 	}
 	settings.c_cflag &= ~(tcflag_t)(CBAUD | (CBAUD << IBSHIFT));
@@ -28,8 +29,8 @@ int omb_serial_set_baud(int descriptor, uint32_t baud)
 	settings.c_ispeed = baud;
 	settings.c_ospeed = baud;
 	/* The driver takes the nearest rate that it has, and this tells which. */
-	if (ioctl(descriptor, TCSETS2, &settings) != 0 ||
-	    ioctl(descriptor, TCGETS2, &settings) != 0) {
+	if (ioctl(descriptor, IOCTL_REQUEST(TCSETS2), &settings) != 0 ||
+	    ioctl(descriptor, IOCTL_REQUEST(TCGETS2), &settings) != 0) {
 		return errno;
 	}
 	difference = settings.c_ospeed > baud ? settings.c_ospeed - baud : baud - settings.c_ospeed;

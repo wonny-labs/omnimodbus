@@ -9,6 +9,7 @@
 
 #include "../src/serial_linux_baud.h"
 #include "check.h"
+#include <asm/ioctls.h>
 #include <asm/termbits.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -39,7 +40,7 @@ static void a_port_gets_a_rate_that_has_no_name(void)
 		if (result != OMB_OK) {
 			break;
 		}
-		CHECK_INT(ioctl(serial.entry.fd, TCGETS2, &found), 0);
+		CHECK_INT(ioctl(serial.entry.fd, IOCTL_REQUEST(TCGETS2), &found), 0);
 		CHECK_INT(found.c_ospeed, rates[i]);
 		CHECK_INT(found.c_ispeed, rates[i]);
 		/* The other settings stay. */
