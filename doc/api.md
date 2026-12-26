@@ -292,7 +292,7 @@ The settings `baud`, `parity`, `stop_bits`, `silence_us` and `local_echo` are th
 
 | Name | Value now |
 |---|---|
-| `OMNIMODBUS_VERSION_MAJOR`, `OMNIMODBUS_VERSION_MINOR`, `OMNIMODBUS_VERSION_PATCH` | 0, 1, 0 |
-| `OMNIMODBUS_VERSION_STRING` | `"0.1.0-alpha"` |
+| `OMNIMODBUS_VERSION_MAJOR`, `OMNIMODBUS_VERSION_MINOR`, `OMNIMODBUS_VERSION_PATCH` | 0, 2, 0 |
+| `OMNIMODBUS_VERSION_STRING` | `"0.2.0-beta"` |
 
-The numbers are the same for an alpha version and its final release. Only the text tells them apart.
+The numbers are the same for a pre-release and its final release. Only the text tells them apart.

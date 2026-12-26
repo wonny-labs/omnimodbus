@@ -2,7 +2,7 @@
 
 OmniModbus is a C99 library for Modbus on Linux and Zephyr. It is for developers whose program reads or writes the data of a Modbus device, or acts as one. This page says what the library can do today and how to start.
 
-**Version 0.1.0-alpha.** The calls can still change, and some planned parts are missing; see [Versions](#versions).
+**Version 0.2.0-beta.** The features planned for 1.0 are there, the calls can still change, and the tests on real hardware are open; see [Versions](#versions).
 
 **Modbus has no login and no encryption.** Everyone who reaches a server or a serial line can read and change the data. Use it only on a protected network, never directly on the internet.
 
@@ -127,8 +127,8 @@ Version numbers follow [Semantic Versioning](https://semver.org). Until 1.0.0, a
 
 | Mark | Meaning |
 |---|---|
-| `alpha` (now) | Usable; the calls can still change, and the step to beta has not been made |
-| `beta` | All features planned for 1.0 are there |
+| `alpha` | Usable, but features planned for 1.0 are missing |
+| `beta` (now) | All features planned for 1.0 are there |
 | `rc` | The tests on real hardware have passed |
 
 Your program can read the version from [`version.h`](include/omnimodbus/version.h).

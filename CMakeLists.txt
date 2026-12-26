@@ -4,8 +4,8 @@
 cmake_minimum_required(VERSION 3.20.0)
 # project() takes numbers only, so the mark of a pre-release has a line of its own. The same version is
 # in include/omnimodbus/version.h.
-project(omnimodbus VERSION 0.1.0 LANGUAGES C)
-set(omnimodbus_version_text "${omnimodbus_VERSION}-alpha")
+project(omnimodbus VERSION 0.2.0 LANGUAGES C)
+set(omnimodbus_version_text "${omnimodbus_VERSION}-beta")
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(omnimodbus_is_top_level ON)
