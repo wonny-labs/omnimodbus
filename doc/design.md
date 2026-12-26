@@ -197,7 +197,7 @@ The blocking calls take `enum omnimodbus_result (struct omnimodbus_client *, uin
 | 1 to 4 | `omnimodbus_read_coils`, `omnimodbus_read_discrete_inputs`, `omnimodbus_read_holding_registers`, `omnimodbus_read_input_registers` |
 | 5, 6, 15, 16 | `omnimodbus_write_coil`, `omnimodbus_write_register`, `omnimodbus_write_coils`, `omnimodbus_write_registers` |
 | 17, 22, 23 | `omnimodbus_report_server_id`, `omnimodbus_mask_write_register`, `omnimodbus_write_read_registers` |
-| 43/14, 8, 7, 11, 12 | `omnimodbus_read_device_id`, `omnimodbus_diagnostics`, `omnimodbus_read_exception_status`, `omnimodbus_read_event_counter`, `omnimodbus_read_event_log` |
+| 43/14, 8, 7, 11, 12 (after 1.0) | `omnimodbus_read_device_id`, `omnimodbus_diagnostics`, `omnimodbus_read_exception_status`, `omnimodbus_read_event_counter`, `omnimodbus_read_event_log` |
 | Any other | `omnimodbus_raw_request`: a request PDU in, the reply PDU out. The raw PDU also goes out with a chosen transaction identifier |
 
 The step form uses one request structure, which the blocking calls also fill:
@@ -230,7 +230,7 @@ enum omnimodbus_result omnimodbus_client_step(struct omnimodbus_client *client);
 uint64_t omnimodbus_client_deadline(const struct omnimodbus_client *client); /* when to step at the latest */
 ```
 
-Code 8 uses `address` for the sub-function, and `raw` when it carries free data. Code 43/14 uses `address` for the kind of access (1 to 4) and `quantity` for the first object. Both put the reply PDU into `reply`. Code 17 puts only its data there. A `reply` with less than `OMNIMODBUS_PDU_MAX` bytes is an argument error, because a reply that does not fit would show only after the request was carried out (*project-specific*).
+After 1.0, code 8 uses `address` for the sub-function, and `raw` when it carries free data. Code 43/14 uses `address` for the kind of access (1 to 4) and `quantity` for the first object. Both put the reply PDU into `reply`. Code 17 puts only its data there. A `reply` with less than `OMNIMODBUS_PDU_MAX` bytes is an argument error, because a reply that does not fit would show only after the request was carried out (*project-specific*).
 
 The arrays in the request belong to the client until the result is there. A second `start` before that returns `OMNIMODBUS_ERROR_BUSY`.
 
@@ -618,7 +618,7 @@ The promise: no input from outside makes a step wait or stops another connection
 | Unit | Simulated transport and clock: short reads and writes, delays, closed connections, errors from every operation | Host; each step |
 | Serial line on Zephyr | A UART driver of the tests that has the time of a real line, reports errors and calls the handler in an interrupt. Zephyr's own emulated UART has no baud timing and calls the handler from a work queue. On the emulated Arm board also two UARTs with their real driver and interrupts, joined to a line. A real UART with its baud rate, parity and hardware buffer waits for the bench | Zephyr 4.5 |
 | Fuzzing | Message decoder, request and reply check, row of RTU frames, and whole connections with random times. libFuzzer gets only bug fixes today, so the targets keep to its plain entry function, which other fuzzers also accept | Linux with Clang |
-| Interop | Against the libmodbus package, and after 1.0 also pymodbus, each in its own process. Our helper programs use only the public documentation of libmodbus and are not installed. The serial tests use a pair of pseudo terminals, which have no parity. The program that joins them adds the time of a real line | Linux |
+| Interop | Against the libmodbus package and pymodbus, each in its own process. Our helper programs use only the public documentation of libmodbus and are not installed. The serial tests use a pair of pseudo terminals, which have no parity. The program that joins them adds the time of a real line | Linux |
 | Build checks | Names, heap calls, writable data, vendor headers, sizes, stack, licence lines | Linux and Zephyr |
 | Bench | RS-485 direction, silence, adapters | Hardware, before 1.0 |
 
@@ -650,7 +650,7 @@ These hold for all code and are checked in every step: PLT-1, PLT-3, PLT-4, PLT-
 | 10 | Gateway (after 1.0) | 5, 7 | SRV-5 | 350 + 500 |
 | 11 | Device identification (43/14) (after 1.0) | 4 | FC-2 | 300 + 400 |
 | 12 | Codes 8, 7, 11 and 12 with the counters of the line (after 1.0) | 7 | FC-3, FC-4 | 400 + 500 |
-| 13 | Bench runs, long fuzzing. Then 1.0, on the owner's word | 1 to 9 | SER-1, SER-6, API-7, QUA-8, QUA-9 | small |
+| 13 | Bench runs, long fuzzing, second interop partner. Then 1.0, on the owner's word | all | SER-1, SER-6, API-7, QUA-8, QUA-9 | small |
 
 **The serial examples on one PC:** the master drops bytes that come before its request can have left at the set baud rate (section 6). A pseudo terminal passes bytes on at once, so our slave answers earlier than that, and the examples (EXA-1) would fail with time-outs. The program that joins the two pseudo terminals therefore holds each frame for the time of a real line (*project-specific workaround*, in the tests only). Rejected:
 

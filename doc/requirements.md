@@ -139,7 +139,7 @@ What a user of the library can do, and where it is required. The README [says wh
 | QUA-6 | At most 1 KiB of memory for each TCP connection, at most 2 KiB for each serial line, and at most 1.5 KiB of stack in the library's own functions. Proposed limits; the [design](design.md#8-threads-and-memory) has the measured values | 1.0 | Build: a size check on a 32-bit target; a stack report |
 | QUA-7 | C99 without warnings; headers usable from C++ | 1.0 | Build with GCC and Clang, warnings as errors, and one C++ file that includes every header |
 | QUA-8 | Every function that reads received bytes is fuzzed | 1.0 | One hour for each fuzz target before a release, with AddressSanitizer and UndefinedBehaviorSanitizer, without a finding |
-| QUA-9 | Interoperability with libmodbus in all four roles. After 1.0, also with a second implementation (pymodbus, BSD licence) for what libmodbus does not offer | 1.0 | Interop tests run before each release; a bench run with one real RS-485 line on Linux and on one Zephyr board |
+| QUA-9 | Interoperability with libmodbus in all four roles, and with a second implementation (pymodbus, BSD licence) for what libmodbus does not offer | 1.0 | Interop tests run before each release; a bench run with one real RS-485 line on Linux and on one Zephyr board |
 
 **Examples:**
 
@@ -188,7 +188,7 @@ Approved by the owner on 2026-12-25.
 | 10 | 0.x releases are published before 1.0 | Each step is usable by itself, and users find interface faults before the names are fixed |
 | 11 | The requirements and the documentation describe the library by its own features, without a comparison with libmodbus or a table of its calls (owner, 2026-12-26). The interop tests stay (QUA-9) | libmodbus was only the reference and the goal at the start |
 | 12 | Versions follow [Semantic Versioning](https://semver.org). The first one is 0.1.0-alpha. A version is a beta when all features for 1.0 are in it, and a release candidate (rc) after the bench runs. Only the owner decides on 1.0.0 (owner, 2026-12-26) | *Standard*. The mark tells a user how far the library is |
-| 13 | The gateway, function code 43/14 and codes 7, 8, 11 and 12 come after 1.0 (owner, 2026-12-26) | The first goal is what libmodbus offers, on Linux and Zephyr |
+| 13 | The gateway, function code 43/14 and codes 7, 8, 11 and 12 come after 1.0 (owner, 2026-12-26) | 1.0 is ready sooner, and FC-7 already lets an application use these codes |
 
 ## 9. Sources
 
