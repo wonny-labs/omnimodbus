@@ -25,8 +25,9 @@ add_library(omnimodbus STATIC
   src/tcp_frame.c
 )
 if(UNIX)
-  # The TCP transport needs POSIX sockets; the rest needs no operating system.
-  target_sources(omnimodbus PRIVATE src/tcp.c)
+  # The transports need POSIX sockets and terminals; the rest needs no operating system. On another
+  # system than Linux, the serial one has no RS-485 and only the usual baud rates.
+  target_sources(omnimodbus PRIVATE src/serial_linux.c src/serial_linux_baud.c src/tcp.c)
 endif()
 add_library(omnimodbus::omnimodbus ALIAS omnimodbus)
 target_include_directories(omnimodbus PUBLIC include)

@@ -2,9 +2,9 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * How a client or server reaches its connection or serial line. tcp.h supplies such a transport.
- * Implement this interface only to use another system or medium; every call of client.h and server.h
- * then works on it. It may change with each 0.x release.
+ * How a client or server reaches its connection or serial line. tcp.h and serial_linux.h supply
+ * such transports. Implement this interface only to use another system or medium; every call of
+ * client.h and server.h then works on it. It may change with each 0.x release.
  */
 #ifndef OMNIMODBUS_TRANSPORT_H_
 #define OMNIMODBUS_TRANSPORT_H_

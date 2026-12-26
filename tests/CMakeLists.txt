@@ -18,7 +18,11 @@ set(tests client convert random result rtu_client rtu_frame rtu_random server ta
   tcp_client tcp_client_calls tcp_frame tcp_server)
 if(UNIX)
   # The two with sockets use the loopback interface only. server_lock has a second thread.
-  list(APPEND tests server_lock tcp_server_socket tcp_socket)
+  # serial_port has a pseudo terminal.
+  list(APPEND tests serial_calls serial_port server_lock tcp_server_socket tcp_socket)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  list(APPEND tests serial_baud)
 endif()
 foreach(name IN LISTS tests)
   add_executable(omnimodbus_test_${name} test_${name}.c)
@@ -29,7 +33,7 @@ if(UNIX)
   find_package(Threads REQUIRED)
   target_link_libraries(omnimodbus_test_server_lock PRIVATE Threads::Threads)
   # Ends a test that hangs.
-  set_tests_properties(omnimodbus.server_lock omnimodbus.tcp_server_socket
+  set_tests_properties(omnimodbus.serial_port omnimodbus.server_lock omnimodbus.tcp_server_socket
     omnimodbus.tcp_socket PROPERTIES TIMEOUT 60)
 endif()
 
@@ -42,8 +46,8 @@ if(CMAKE_CXX_COMPILER)
   set(all_headers "")
   foreach(header IN LISTS headers)
     get_filename_component(header "${header}" NAME)
-    # tcp.h needs POSIX sockets.
-    if(UNIX OR NOT header STREQUAL "tcp.h")
+    # These two need POSIX.
+    if(UNIX OR NOT header MATCHES "^(tcp|serial_linux)\\.h$")
       string(APPEND all_headers "#include <omnimodbus/${header}>\n")
     endif()
   endforeach()

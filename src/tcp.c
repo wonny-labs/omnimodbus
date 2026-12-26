@@ -7,30 +7,20 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include "posix_clock.h"
 #include <omnimodbus/tcp.h>
 
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <time.h>
 #include <unistd.h>
 
 #define NO_SOCKET (-1)
-
-static uint64_t tcp_now_us(void *context)
-{
-	struct timespec now = {0};
-
-	(void)context;
-	(void)clock_gettime(CLOCK_MONOTONIC, &now);
-	return (uint64_t)now.tv_sec * 1000000U + (uint64_t)now.tv_nsec / 1000U;
-}
 
 static enum omb_result system_error(struct omb_tcp *tcp, int error)
 {
@@ -181,7 +171,7 @@ static enum omb_result tcp_receive(void *context, size_t channel, uint8_t *data,
 	struct omb_tcp *tcp = context;
 	ssize_t count = recv(tcp->slots[channel].entry.fd, data, size, 0);
 
-	*received = (struct omb_received){.last_byte_us = tcp_now_us(context)};
+	*received = (struct omb_received){.last_byte_us = posix_now_us(context)};
 	if (count < 0) {
 		return transfer_error(tcp, errno);
 	}
@@ -251,22 +241,6 @@ size_t omb_tcp_poll_entries(const struct omb_tcp *tcp, omb_pollfd *entries, size
 	return count;
 }
 
-/* The time until until_us for poll(). */
-static int poll_timeout(uint64_t until_us)
-{
-	uint64_t now_us = tcp_now_us(NULL);
-	uint64_t left_ms = 0U;
-
-	if (until_us == OMB_NEVER) {
-		return -1;
-	}
-	if (until_us > now_us) {
-		/* Rounded up; otherwise the last part of a millisecond would be a busy loop. */
-		left_ms = (until_us - now_us - 1U) / 1000U + 1U;
-	}
-	return (int)(left_ms < INT_MAX ? left_ms : INT_MAX);
-}
-
 /* In both waits, a signal or a time beyond the range of poll() ends the wait early, which is
  * allowed. */
 static void client_wait(void *context, uint64_t until_us)
@@ -274,7 +248,7 @@ static void client_wait(void *context, uint64_t until_us)
 	omb_pollfd entry;
 	nfds_t count = (nfds_t)omb_tcp_poll_entries(context, &entry, 1U);
 
-	(void)poll(&entry, count, poll_timeout(until_us));
+	(void)poll(&entry, count, posix_poll_timeout(until_us));
 }
 
 static void tcp_close(void *context, size_t channel)
@@ -292,7 +266,7 @@ static void tcp_close(void *context, size_t channel)
 }
 
 static const struct omb_transport_ops client_ops = {
-	.now_us = tcp_now_us,
+	.now_us = posix_now_us,
 	.open = tcp_open,
 	.receive = tcp_receive,
 	.send = tcp_send,
@@ -458,12 +432,12 @@ static void hide_or_show_unwanted(struct omb_tcp *tcp)
 static void server_wait(void *context, uint64_t until_us)
 {
 	hide_or_show_unwanted(context);
-	(void)poll_slots(context, poll_timeout(until_us));
+	(void)poll_slots(context, posix_poll_timeout(until_us));
 	hide_or_show_unwanted(context);
 }
 
 static const struct omb_transport_ops server_ops = {
-	.now_us = tcp_now_us,
+	.now_us = posix_now_us,
 	.open = server_open,
 	.accept = server_accept,
 	.assign = server_assign,
