@@ -41,11 +41,13 @@ check "shows an exception of the slave" 1 "exception 2: illegal data address" $?
 out=$("$peer" "$example" -P none -u 2 '{device}' 2>&1)
 check "shows that no slave has this unit" 1 "time limit passed" $? "$out"
 
-# A pseudo terminal has no RS-485.
-out=$("$peer" "$example" -P none -r '{device}' 2>&1)
-code=$?
-case $out in "not supported"*) out=reason ;; esac
-check "shows that the driver cannot switch RS-485" 1 reason $code "$out"
+# A pseudo terminal has neither RS-485 nor RTS.
+for option in -r -t; do
+	out=$("$peer" "$example" -P none $option '{device}' 2>&1)
+	code=$?
+	case $out in "not supported"*) out=reason ;; esac
+	check "shows that the driver cannot switch RS-485, with $option" 1 reason $code "$out"
+done
 
 out=$("$example" /dev/omnimodbus-none 2>&1)
 code=$?

@@ -31,15 +31,21 @@ enum omnimodbus_parity {
 enum omnimodbus_serial_mode {
 	/* Nobody: RS-232, or an adapter that switches by itself, as most USB adapters do. */
 	OMNIMODBUS_SERIAL_RS232,
-	/* The driver of the port, with its RTS line. Many drivers cannot do this. The mode stays set
-	 * after the port is closed. */
+	/* The driver of the port, with its RTS line. The best way, because the driver knows when the
+	 * last bit has left, but many drivers cannot do this. The mode stays set after the port is
+	 * closed. */
 	OMNIMODBUS_SERIAL_RS485,
+	/* The library, with RTS or with set_direction. Only for a driver that cannot do it: the library
+	 * releases the line some milliseconds after the last bit, and only if the program steps at the
+	 * deadline. Until then it hears no reply, so a device that answers faster is not understood.
+	 * Linux can also raise RTS for a moment when it opens the port. */
+	OMNIMODBUS_SERIAL_RTS,
 };
 
-/* The level of RTS while an RS-485 port sends. */
+/* The level of RTS while an RS-485 port sends. High means that RTS is active (TIOCM_RTS). */
 enum omnimodbus_rts_level {
 	OMNIMODBUS_RTS_UNCHANGED, /* as the driver has it, for example from the devicetree, or else
-	                           * high */
+	                           * high. With OMNIMODBUS_SERIAL_RTS always high */
 	OMNIMODBUS_RTS_HIGH,
 	OMNIMODBUS_RTS_LOW,
 };
@@ -52,13 +58,22 @@ struct omnimodbus_serial_settings {
 	uint8_t stop_bits;      /* 1 or 2: 1. Without parity, the specification asks for 2 */
 	enum omnimodbus_serial_mode mode;
 
-	/* Only for OMNIMODBUS_SERIAL_RS485. The delays are between the switch of RTS and the first
-	 * bit, and between the last bit and the switch back: 0 keeps those that the driver has. A
-	 * driver that shortens a delay is not supported, because the end of a request could be cut
-	 * off. */
+	/* Only for OMNIMODBUS_SERIAL_RS485 and OMNIMODBUS_SERIAL_RTS. The delays are between the
+	 * switch of RTS and the first bit, and between the last bit and the switch back: 0 keeps those
+	 * that the driver has. A driver that shortens a delay is not supported, because the end of a
+	 * request could be cut off. With OMNIMODBUS_SERIAL_RTS, 0 is no delay, and a delay can take
+	 * some milliseconds more. If the driver cannot tell when the transmitter is empty, as with
+	 * some USB adapters, set rts_after_ms so that the last characters are not cut off. */
 	enum omnimodbus_rts_level rts_on_send;
 	uint32_t rts_before_ms;
 	uint32_t rts_after_ms;
+	/* Only for OMNIMODBUS_SERIAL_RTS: switches the transceiver in place of RTS, for example with a
+	 * GPIO. sending is true before the port sends. It is false after that, when the port opens,
+	 * and when it closes while it sends. Returns 0, or an errno value, which ends the request or
+	 * the server with OMNIMODBUS_ERROR_SYSTEM. It must not wait, and must not call the client or
+	 * server. rts_on_send has then no effect. */
+	int (*set_direction)(void *context, bool sending);
+	void *direction_context;
 
 	/* The silence that ends a frame: 3.5 characters, or 1750 above 19200 baud (MSL 2.5.1.1). A
 	 * shorter time has no effect. */
@@ -88,6 +103,12 @@ struct omnimodbus_serial {
 	uint64_t send_end_us;   /* when the last sent bit has left, by calculation */
 	uint32_t turnaround_us; /* the RTS delays that the driver uses */
 	uint8_t mark;           /* how much of the mark of a damaged character has come */
+
+	/* OMNIMODBUS_SERIAL_RTS only. */
+	const uint8_t *unwritten; /* the rest of the frame that send() took */
+	size_t unwritten_length;
+	bool driving; /* the transceiver is switched to sending */
+	int failure;  /* errno value for the next receive(), or 0 */
 };
 
 /* Prepares a serial port, such as "/dev/ttyUSB0". For a master, omnimodbus_client_open() starts to
@@ -97,7 +118,7 @@ struct omnimodbus_serial {
  * OMNIMODBUS_ERROR_SYSTEM: see serial->transport.system_error, for example ENOENT when there is no
  *     such device, EACCES when the user may not use it, or ENOTTY when it is no serial port.
  * OMNIMODBUS_ERROR_NOT_SUPPORTED: the driver does not accept the baud rate, the parity or the stop
- *     bits, or cannot switch RS-485. For an adapter that switches by itself, use
+ *     bits, or cannot switch RS-485 or RTS. For an adapter that switches by itself, use
  *     OMNIMODBUS_SERIAL_RS232. The pseudo terminals of Linux have no parity: use
  *     OMNIMODBUS_PARITY_NONE there.
  *

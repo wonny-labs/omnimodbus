@@ -19,7 +19,8 @@ set(tests client convert random result rtu_client rtu_frame rtu_random rtu_serve
 if(UNIX)
   # The two with sockets use the loopback interface only. server_lock has a second thread.
   # serial_port and serial_server have a pseudo terminal.
-  list(APPEND tests serial_calls serial_port serial_server server_lock tcp_server_socket tcp_socket)
+  list(APPEND tests serial_calls serial_port serial_rts serial_server server_lock
+    tcp_server_socket tcp_socket)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND tests serial_baud)
