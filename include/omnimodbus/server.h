@@ -53,7 +53,9 @@ struct omb_server_settings {
 	/* Needed: the data, and the memory for the clients. As many clients as there are connections
 	 * can be connected at the same time. */
 	const struct omb_server_callbacks *callbacks;
-	void *context; /* for the callbacks and for the three functions below; may be NULL */
+	/* For the callbacks and for the three functions below. omb_table_callbacks need their struct
+	 * omb_tables here; your own functions may do with NULL. */
+	void *context;
 	struct omb_server_connection *connections;
 	size_t connection_count;
 
@@ -69,7 +71,9 @@ struct omb_server_settings {
 	uint32_t message_gap_ms;
 	/* From the first to the last byte of a request: 5000. */
 	uint32_t whole_message_ms;
-	/* For a client to take a whole reply: 5000. */
+	/* For a client to take a whole reply: 5000. The time starts with the reply, but the system also
+	 * takes replies for a client that does not read, often some megabytes. Only when it takes no
+	 * more is a reply late. Until then, such a client counts as idle; see the next two. */
 	uint32_t reply_ms;
 	/* Close a connection that has had no request for this time: never. */
 	uint32_t idle_ms;
@@ -100,8 +104,10 @@ struct omb_server {
  *
  * Returns OMB_OK; OMB_ERROR_ARGUMENT, also when the transport is that of a client or has fewer
  * channels than the server has connections; OMB_ERROR_NOT_SUPPORTED for a serial line; or
- * OMB_ERROR_SYSTEM, for example when another program uses the port; see omb_transport.system_error.
- * After an error the server is closed. */
+ * OMB_ERROR_SYSTEM, for example when another program uses the port, or when there are more slots
+ * than the system lets one call of poll() take; see omb_transport.system_error. After an error the
+ * server is closed, with one exception: if it, or another server on this transport, is open already,
+ * the result is OMB_ERROR_ARGUMENT and the open one goes on. */
 enum omb_result omb_server_open(struct omb_server *server, struct omb_transport *transport,
 				const struct omb_server_settings *settings);
 
@@ -129,8 +135,9 @@ enum omb_result omb_server_step(struct omb_server *server);
 uint64_t omb_server_deadline(const struct omb_server *server);
 
 /* Data in arrays. The first member of the array has the address start; a request for an address
- * outside gets exception 2 (illegal data address), and a table with a count of 0 does not exist:
- * its function codes get exception 1 (illegal function). A refused request changes nothing. */
+ * outside gets exception 2 (illegal data address). A table with a count of 0 does not exist: a
+ * valid request for it gets exception 1 (illegal function). In both cases, a wrong quantity, such as
+ * 0, gets exception 3 (illegal data value). A refused request changes nothing. */
 
 struct omb_bit_table {
 	/* Eight bits in a byte, the lowest address in bit 0 of the first byte: OMB_BITS_TO_BYTES(count)
@@ -155,9 +162,10 @@ struct omb_tables {
 	struct omb_register_table input_registers;
 };
 
-/* The callbacks for these arrays. The context in the settings is the struct omb_tables. They serve
- * every unit, and codes 1 to 6, 15, 16, 22 and 23. To add a code, copy the structure and set
- * another member of the copy; its function gets the struct omb_tables as its context, too. */
+/* The callbacks for these arrays. The context in the settings is the struct omb_tables, and must not
+ * be NULL. They serve every unit, and codes 1 to 6, 15, 16, 22 and 23. To add a code, copy the
+ * structure and set another member of the copy; its function gets the struct omb_tables as its
+ * context, too. */
 extern const struct omb_server_callbacks omb_table_callbacks;
 
 #ifdef __cplusplus

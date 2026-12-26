@@ -157,7 +157,7 @@ size_t omb_tcp_poll_entries(const struct omb_tcp *tcp, omb_pollfd *entries, size
 size_t omb_serial_poll_entries(const struct omb_serial *serial, omb_pollfd *entries, size_t size);
 ```
 
-`struct omb_tcp` and `struct omb_serial` start with a `struct omb_transport`. `omb_tcp_server()` needs one slot for each connection and one for listening. It takes its address only in numbers, because a name could mean another interface than the caller thinks (SEC-5). With port 0 the system chooses the port (*standard*), and `omb_tcp_port()` tells it; the tests need this (*project-specific*).
+`struct omb_tcp` and `struct omb_serial` start with a `struct omb_transport`. `omb_tcp_server()` needs one slot for each connection and one for listening. It takes its address only in numbers, because a name could mean another interface than the caller thinks (SEC-5, *project-specific*). With port 0 the system chooses the port (common practice, but *not verified*: the POSIX pages in section 12 do not define it), and `omb_tcp_port()` tells it; the tests need this (*project-specific*).
 
 ### Client (TCP client, RTU master)
 
@@ -293,7 +293,7 @@ The ready-made tables check the whole range before they write (SRV-3). Coils are
 |---|---|---|
 | Gap inside a TCP message | off | API-3 |
 | Time for one TCP message, first to last byte | 5 s | SEC-2. A limit for the gap alone would let a client send one byte at a time for minutes |
-| Time to take a reply | 5 s | SEC-2 |
+| Time to take a reply | 5 s | SEC-2. It ends a connection only when the system's buffers are full, see section 9 |
 | Close a connection without requests | off | libmodbus also waits for ever when its limit is 0 |
 | Idle time before a new client may take the place | 60 s | SEC-3 |
 
@@ -365,7 +365,7 @@ To need no second buffer, the server asks the system for exactly the bytes that 
 2. The application sees its address and may refuse it. A refused client is closed here and never costs a good client its place (SEC-4).
 3. If a connection is free, the client gets it. If not, the server closes the connection that was idle longest, provided it was idle for the set time. Otherwise it closes the new client (SEC-3).
 
-Closing the oldest unused connection is *standard* (TCP guide 4.2.1); the minimum time is *project-specific*. If the system has no descriptor or memory left for a new client, the server goes on with its connections and looks for new clients again after 100 ms, then after twice the time, up to 1 s. Without the pause, the waiting client would end every wait at once.
+Closing the oldest unused connection is *standard* (TCP guide 4.2.1); the minimum time is *project-specific*. If the system has no descriptor or memory left for a new client, the server goes on with its connections and looks for new clients again after 100 ms, then after twice the time, up to 1 s. Without the pause, the waiting client would end every wait at once. The pause and its times are *project-specific*.
 
 **Socket options:** no delay, keep-alive and address reuse, as the TCP guide recommends (4.3.2, *standard*). Zephyr 3.7 has the last two only with their own options. A failure to set one of the three is not an error.
 
@@ -510,14 +510,14 @@ The build leaves out roles and transports by source file: `OMNIMODBUS_CLIENT`, `
 
 ## 9. When something goes wrong
 
-The promise: no input from outside makes a step wait or stops another connection, and an exception to a write means that the data is unchanged. One case is outside the promise: code 23, when the application's read function first allows a read and then refuses the same read after the write. The write then stays although the client gets an exception. The ready-made tables never do this. The new parts have no code yet, so these cases were gone through **by hand**. Each becomes a test on the simulated transport.
+The promise: no input from outside makes a step wait or stops another connection, and an exception to a write means that the data is unchanged. One case is outside the promise: code 23, when the application's read function first allows a read and then refuses the same read after the write. The write then stays although the client gets an exception. The ready-made tables never do this. The client and the server on TCP have code and tests on the simulated transport. The serial cases and those on Zephyr have no code yet and were gone through **by hand**; each becomes a test with its step.
 
 | Case | What happens |
 |---|---|
 | The peer accepts the connection and stays silent | The time for the reply ends the request; the connection stays |
 | The peer closes in the middle of a reply | Result "connection closed"; the next request connects again only if that is on |
 | A client sends one byte each second | Its connection is closed 5 s after the first byte |
-| A client sends requests and never reads | Its reply cannot be sent; closed after 5 s. The others go on |
+| A client sends requests and never reads | The system takes replies until its buffers are full, often some megabytes. Then a reply cannot be sent, and the connection is closed after 5 s. On Linux, a client's full buffer can also stop its own requests first; then no reply is late, and the connection counts as idle. The others go on |
 | The time ends in the middle of sending a request | The connection is closed; the next request needs a new one |
 | A refused address connects again and again | Each one is closed after its address is read. One for each step, so the others go on |
 | No descriptor is left for a new client | The server pauses accepting; its connections go on |
@@ -531,7 +531,7 @@ The promise: no input from outside makes a step wait or stops another connection
 
 ### Traps for the implementation
 
-- **Zephyr, number of sockets:** one poll call takes 3 entries by default (`NET_SOCKETS_POLL_MAX` in 3.7, `ZVFS_POLL_MAX` later). A server with 4 clients needs 5. `omb_tcp_server()` returns an error when the slots exceed the limit. The network stack has limits of its own: `NET_MAX_CONTEXTS` (6 in 3.7) and `NET_MAX_CONN` (4, or 8 with IPv4 and IPv6). A server with 4 clients needs 6 contexts: the listening one, the clients, and one for a new client that will be refused. Each serial line with an event descriptor needs one entry in the poll call and one in `ZVFS_EVENTFD_MAX`, which is 1 by default. The documentation and the example configuration name all four.
+- **Zephyr, number of sockets:** one poll call takes 3 entries by default (`NET_SOCKETS_POLL_MAX` in 3.7, `ZVFS_POLL_MAX` later). A server with 4 clients needs 5. `omb_server_open()` returns `OMB_ERROR_SYSTEM` when the slots exceed the limit. The network stack has limits of its own: `NET_MAX_CONTEXTS` (6 in 3.7) and `NET_MAX_CONN` (4, or 8 with IPv4 and IPv6). A server with 4 clients needs 6 contexts: the listening one, the clients, and one for a new client that will be refused. Each serial line with an event descriptor needs one entry in the poll call and one in `ZVFS_EVENTFD_MAX`, which is 1 by default. The documentation and the example configuration name all four.
 - **Zephyr, clock:** a kernel tick can be 10 ms on simulators and old drivers. The silence is rounded up to a tick, so replies get slower but no frame is cut. Real boards need at least 2000 ticks per second for 1.75 ms.
 - **Zephyr, hardware buffer:** if a UART interrupts only every 8 characters, 3.5 characters of silence appear inside a frame. `piece_gap` must then be larger. Only a board shows this.
 - **Zephyr 3.7, simulator:** its serial port on a pseudo terminal does not state support for interrupts; the one of the main branch does. On 3.7 the emulated UART runs the tests, and the serial examples are only built.
@@ -600,5 +600,5 @@ Besides the [sources of the requirements](requirements.md#9-sources), read on 20
 - [libFuzzer](https://llvm.org/docs/LibFuzzer.html)
 - Zephyr 3.7.0, sockets and names: [setsockopt](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/subsys/net/lib/sockets/sockets.c) (it sets "no delay", although a comment in `socket.h` says that the option is ignored), [getaddrinfo](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/subsys/net/lib/sockets/getaddrinfo.c), [resolver](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/include/zephyr/net/dns_resolve.h), [network limits](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/subsys/net/ip/Kconfig)
 - Zephyr, waiting: [event descriptor](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/include/zephyr/zvfs/eventfd.h), [work queues](https://docs.zephyrproject.org/3.7.0/kernel/services/threads/workqueue.html), [timers](https://docs.zephyrproject.org/3.7.0/kernel/services/timing/timers.html), simulator UART of [3.7](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/drivers/serial/Kconfig.native_posix) and of the [main branch](https://github.com/zephyrproject-rtos/zephyr/blob/main/drivers/serial/Kconfig.native_pty)
-- POSIX: [accept](https://pubs.opengroup.org/onlinepubs/9799919799/functions/accept.html), [connect](https://pubs.opengroup.org/onlinepubs/9799919799/functions/connect.html), [poll](https://pubs.opengroup.org/onlinepubs/9799919799/functions/poll.html), [send](https://pubs.opengroup.org/onlinepubs/9799919799/functions/send.html)
-- Not verified: whether Zephyr's resolver itself uses the heap (step 5 checks it with a build that has none); whether closing a Linux terminal waits for its output with every driver; that `termios2` and the query for an empty transmit buffer work with every Linux serial driver; that all UART drivers of the boards in question support the interrupt-driven API
+- POSIX: [accept](https://pubs.opengroup.org/onlinepubs/9799919799/functions/accept.html), [bind](https://pubs.opengroup.org/onlinepubs/9799919799/functions/bind.html), [connect](https://pubs.opengroup.org/onlinepubs/9799919799/functions/connect.html), [poll](https://pubs.opengroup.org/onlinepubs/9799919799/functions/poll.html), [send](https://pubs.opengroup.org/onlinepubs/9799919799/functions/send.html)
+- Not verified: that every system chooses a free port for port 0, because POSIX `bind` says nothing about it (the tests rely on it on Linux and macOS); whether Zephyr's resolver itself uses the heap (step 5 checks it with a build that has none); whether closing a Linux terminal waits for its output with every driver; that `termios2` and the query for an empty transmit buffer work with every Linux serial driver; that all UART drivers of the boards in question support the interrupt-driven API

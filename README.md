@@ -129,8 +129,12 @@ enum omb_result run(struct omb_client *client, struct omb_tcp *tcp,
 		size_t count = omb_tcp_poll_entries(tcp, entries, 1);
 		uint64_t now = tcp->transport.ops->now_us(tcp->transport.context);
 		uint64_t deadline = omb_client_deadline(client);
+		int timeout = -1; /* no limit */
 
-		poll(entries, count, deadline > now ? (int)((deadline - now) / 1000 + 1) : 0);
+		if (deadline != OMB_NEVER) {
+			timeout = deadline > now ? (int)((deadline - now) / 1000 + 1) : 0;
+		}
+		poll(entries, count, timeout);
 	}
 	return result;
 }
@@ -142,6 +146,7 @@ enum omb_result run(struct omb_client *client, struct omb_tcp *tcp,
 #include <omnimodbus/server.h>
 #include <omnimodbus/tcp.h>
 #include <stdio.h>
+#include <string.h>
 
 static uint16_t registers[100];
 /* The array, the address of its first register, the number of registers. */
@@ -169,6 +174,10 @@ int main(void)
 		result = omb_server_run(&server, 1000);
 	}
 	fprintf(stderr, "%s\n", omb_result_text(result));
+	if (result == OMB_ERROR_SYSTEM) {
+		/* For example that the port needs a special right. */
+		fprintf(stderr, "%s\n", strerror(tcp.transport.system_error));
+	}
 	omb_server_close(&server);
 	return 1;
 }
@@ -180,13 +189,13 @@ int main(void)
 - **Port:** on many systems, a port below 1024 needs a special right, and 502 is one. With port 0 the system chooses, and `omb_tcp_port()` tells the port.
 - **Which clients may connect:** set `accept` in the settings. It sees the address of a new client before anything is read from it. This is no login: whoever has an allowed address gets in.
 - **More clients than connections:** a new client gets the place of the one that has had no request for the longest time, if that was at least 60 s. Otherwise it is refused.
-- **Time limits:** a client loses its connection when a request does not end 5 s after its first byte, or when it does not take a reply within 5 s. A client without requests stays connected, unless you set `idle_ms`. `struct omb_server_settings` has all limits.
+- **Time limits:** a client loses its connection when a request does not end 5 s after its first byte, or when a reply cannot be sent within 5 s. The system also takes replies for a client that never reads, often some megabytes. Until these buffers are full, the server cannot notice it, and the client counts as one without requests. A client without requests stays connected, unless you set `idle_ms` or a new client needs its place. `struct omb_server_settings` has all limits.
 - **Failures:** a fault of one client closes only its connection. If `omb_server_run()` returns anything but `OMB_OK`, no new client can come any more: close the server and open it again.
 - **Unit:** the ready-made tables answer every unit.
 
 **Your own data functions.** Set `callbacks` to your own `struct omb_server_callbacks`; [the rules for callbacks](#callbacks) apply. They run in the thread that calls the server, and all clients wait while one runs.
 
-**Your own event loop.** `omb_server_step()` never waits. Use it with `omb_tcp_poll_entries()` and `omb_server_deadline()`, like the client above. The array for `poll()` then needs one entry for each slot. The server never ends a step with `OMB_PENDING`: step again after each `poll()`.
+**Your own event loop.** `omb_server_step()` never waits. Use it with `omb_tcp_poll_entries()` and `omb_server_deadline()`, like the client above. The array for `poll()` then needs one entry for each slot. The deadline is often `OMB_NEVER`, when only a client can give the server something to do. A step of the server never returns `OMB_PENDING`: step again after each `poll()`.
 
 ## TCP client with your own connection
 
@@ -361,7 +370,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-To find memory errors and undefined behaviour, build them with sanitizers. If AddressSanitizer does not work on your host, use `undefined` alone:
+With a C++ compiler, they also check that every header works in C++. To find memory errors and undefined behaviour, build them with sanitizers. If AddressSanitizer does not work on your host, use `undefined` alone:
 
 ```sh
 cmake -S . -B build-sanitizers -DOMNIMODBUS_SANITIZERS=address,undefined
