@@ -55,3 +55,11 @@ jobs:
             --target omnimodbus_test_threads omnimodbus_test_server_lock
           ctest --test-dir build-threads --output-on-failure --no-tests=error \
             -R '^omnimodbus\.(threads|server_lock)$'
+
+      - name: Temporary, a shared variable must make the test fail
+        run: |
+          sed -i 's/^\(enum omnimodbus_result omnimodbus_client_step(.*\)$/static unsigned int shared_steps;\n\1/' src/client.c
+          sed -i '/^enum omnimodbus_result omnimodbus_client_step(/,/^{/ s/^{/{\n\tshared_steps++;/' src/client.c
+          git diff src/client.c
+          cmake --build build-threads --target omnimodbus_test_threads
+          if build-threads/tests/omnimodbus_test_threads; then exit 1; fi
