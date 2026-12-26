@@ -119,7 +119,7 @@ With `-s`, it also looks for memory errors and undefined behaviour, and builds i
 | Workflow | Runs | What |
 |---|---|---|
 | `ci.yml` | For every push and pull request | This script on Ubuntu 24.04 with GCC and with Clang, each without and with `-s`, with libmodbus and pymodbus installed; the tests with threads under ThreadSanitizer |
-| `platforms.yml` | For every push to `main`, and by hand | This script on 32-bit Arm with glibc and with musl, in an emulator, and on x86-64 with musl |
+| `platforms.yml` | For every push to `main`, and by hand | This script on x86-64 with musl; a debug build and its tests on 32-bit Arm with musl and with glibc, in an emulator |
 | `fuzz.yml` | By hand, before a release | Each fuzz target for one hour. If one finds something, the job keeps the input as an artifact |
 
 **Threads.** With `-DOMNIMODBUS_SANITIZERS=thread` for CMake, the test `omnimodbus.threads` finds data that several clients or servers share by mistake.
