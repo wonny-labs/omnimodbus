@@ -175,10 +175,11 @@ boards="$native $arm"
 [ -z "$quick" ] || boards=$native
 
 # The serial line, with the time of a real one. unchecked: a driver that loses bytes when it is asked for
-# errors. ticks: characters that are shorter than a tick of the kernel. They take 24 us, and QEMU runs one
-# instruction in 64 ns, which is too slow for them; with the option, it takes 16 ns.
+# errors. short: a receive buffer that does not hold a long frame. ticks: characters that are shorter than
+# a tick of the kernel. They take 24 us, and QEMU runs one instruction in 64 ns, which is too slow for
+# them; with the option, it takes 16 ns.
 for board in $boards; do
-	for kind in wait poll unchecked ticks; do
+	for kind in wait poll unchecked short ticks; do
 		option=
 		faster=
 		[ $kind = wait ] || option=-DEXTRA_CONF_FILE=$kind.conf

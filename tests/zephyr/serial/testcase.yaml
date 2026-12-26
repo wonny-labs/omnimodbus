@@ -18,6 +18,9 @@ tests:
   omnimodbus.serial.unchecked:
     extra_args:
       - EXTRA_CONF_FILE=unchecked.conf
+  omnimodbus.serial.short:
+    extra_args:
+      - EXTRA_CONF_FILE=short.conf
   omnimodbus.serial.ticks:
     extra_args:
       - EXTRA_CONF_FILE=ticks.conf

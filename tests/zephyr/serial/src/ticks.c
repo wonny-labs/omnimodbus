@@ -17,6 +17,7 @@
 #define FIFO         16U
 
 BUILD_ASSERT(CONFIG_SYS_CLOCK_TICKS_PER_SEC == 1000000U / TICK_US);
+BUILD_ASSERT(CONFIG_OMNIMODBUS_SERIAL_BUFFER_SIZE < 255, "an echo must not fit into the ring");
 
 static struct omnimodbus_serial serial;
 static const struct omnimodbus_serial_settings settings = {

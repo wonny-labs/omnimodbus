@@ -485,6 +485,32 @@ ZTEST(serial, test_two_long_frames)
 	check_sent(UNIT, reply, sizeof(reply));
 }
 
+/* The ring holds the longest frame, so a program that is busy for so long only replies later. */
+ZTEST(serial, test_long_frame_while_the_program_is_busy)
+{
+	static const uint8_t reply[] = {16U, 0U, 0U, 0U, OMNIMODBUS_WRITE_REGISTERS_MAX};
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX] = {
+		0U, 16U, 0U, 0U, 0U, OMNIMODBUS_WRITE_REGISTERS_MAX,
+		2U * OMNIMODBUS_WRITE_REGISTERS_MAX};
+	size_t length;
+
+	if (CONFIG_OMNIMODBUS_SERIAL_BUFFER_SIZE < OMNIMODBUS_RTU_FRAME_MAX) {
+		ztest_test_skip();
+	}
+	for (size_t i = 0U; i < 2U * OMNIMODBUS_WRITE_REGISTERS_MAX; i++) {
+		frame[7U + i] = (uint8_t)i;
+	}
+	length = finish(frame, UNIT, 6U + 2U * OMNIMODBUS_WRITE_REGISTERS_MAX);
+	open_slave(&line_settings);
+	line_put(frame, length, 0U, 0);
+	line_flush();
+	k_msleep(10);
+	serve(50U);
+	zassert_equal(registers[0], 0x0001U);
+	zassert_equal(registers[OMNIMODBUS_WRITE_REGISTERS_MAX - 1U], 0xF4F5U);
+	check_sent(UNIT, reply, sizeof(reply));
+}
+
 ZTEST(serial, test_thread_is_late)
 {
 	open_slave(&line_settings);
@@ -948,7 +974,7 @@ ZTEST(serial, test_echo)
 	check_answers();
 }
 
-/* Longer than the ring. */
+/* With short.conf, it is longer than the ring. */
 ZTEST(serial, test_long_echo)
 {
 	static const struct omnimodbus_serial_settings with_long_gap = {
@@ -1030,7 +1056,7 @@ ZTEST(serial, test_master_reads)
 	zassert_true(line_sent[0].start_us > now_us() - 500U * MS);
 }
 
-/* The echo of the request is longer than the ring. */
+/* With short.conf, the echo of the request is longer than the ring. */
 ZTEST(serial, test_master_writes_with_echo)
 {
 	static const uint16_t values[OMNIMODBUS_WRITE_REGISTERS_MAX] = {1U, 2U, 3U};

@@ -29,8 +29,9 @@
 #include <omnimodbus/tcp_frame.h>
 #include <zephyr/toolchain.h>
 
-/* QUA-6: the memory of one connection, with that of the transport. */
+/* QUA-6: the memory of one TCP connection or serial line, with that of the transport. */
 #define CONNECTION_MAX 1024U
+#define LINE_MAX       2048U
 
 #ifdef CONFIG_OMNIMODBUS_TCP
 #include <omnimodbus/tcp.h>
@@ -47,8 +48,8 @@ uint16_t omnimodbus_tcp_port(void)
 
 #ifdef CONFIG_OMNIMODBUS_SERIAL
 BUILD_ASSERT(sizeof(struct omnimodbus_server_connection) + sizeof(struct omnimodbus_serial) <=
-	     CONNECTION_MAX);
-BUILD_ASSERT(sizeof(struct omnimodbus_client) + sizeof(struct omnimodbus_serial) <= CONNECTION_MAX);
+	     LINE_MAX);
+BUILD_ASSERT(sizeof(struct omnimodbus_client) + sizeof(struct omnimodbus_serial) <= LINE_MAX);
 #else
 void omnimodbus_serial_zephyr(void)
 {

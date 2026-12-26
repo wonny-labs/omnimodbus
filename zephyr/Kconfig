@@ -56,13 +56,15 @@ if OMNIMODBUS_SERIAL
 
 config OMNIMODBUS_SERIAL_BUFFER_SIZE
 	int "Receive buffer of a serial line, in bytes"
-	default 112
+	default 256
 	range 16 4096
 	help
-	  Holds the bytes that come in while the program does something else. The thread is woken
-	  when half of it is full; the other half is the time that it has to react: 56 bytes take
-	  4.8 ms at 115200 baud and 32 ms at 19200 baud. A longer pause needs a larger buffer, or
-	  frames are lost. With the default, one serial line needs less than 1 KiB in all.
+	  Holds the bytes that come in while the program does something else. The default holds the
+	  longest frame. The thread is woken when half of it is full; the other half is the time that
+	  it has to react if more bytes follow: 128 bytes take 11 ms at 115200 baud and 66 ms at
+	  19200 baud. A longer pause needs a larger buffer, or frames are lost. A smaller buffer
+	  saves memory and shortens this time. With the default, one serial line needs less
+	  than 1.2 KiB in all.
 
 config OMNIMODBUS_SERIAL_ERROR_CHECK
 	bool "Ask the UART driver for parity, framing and overrun errors"

@@ -228,7 +228,7 @@ static void open_reports_why_the_port_does_not_open(void)
 	pty_close(&pty);
 }
 
-/* QUA-6: at most 1 KiB for each serial line, with the server. */
+/* QUA-6 allows 2 KiB for each serial line. On Linux, 1 KiB is enough, with the server. */
 static void a_serial_line_fits_into_one_kibibyte(void)
 {
 	CHECK(sizeof(struct omnimodbus_server) + sizeof(struct omnimodbus_server_connection) +
