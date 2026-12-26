@@ -1,10 +1,10 @@
-# Requirements of omnimodbus
+# Requirements of OmniModbus
 
 For the engineers who design, build and test the library. It says what the library must do and how each point is checked. How it does it is in the [design](design.md).
 
-Status: **approved** by the owner on 2026-12-25, with the [decisions](#8-decisions) as recommended. The examples (EXA-1, EXA-2) were added on the owner's request on the same day.
+Status: **approved** by the owner on 2026-12-25, with the [decisions](#8-decisions) as recommended. The examples (EXA-1, EXA-2) were added on the owner's request on the same day. On 2026-12-26 the owner decided that section 3 is the library's own feature list ([decision 11](#8-decisions)); no requirement was dropped.
 
-**In short:** omnimodbus is a C library for all four Modbus roles, TCP client and server and RTU master and slave, on Linux and Zephyr. Version 1.0 does everything that libmodbus documents, except the points marked "not planned" in section 3, and adds five function codes and a way to add more. It uses no heap and no vendor driver, and a call never waits unless the caller asks for it, apart from the exceptions in QUA-1.
+**In short:** OmniModbus is a C library for all four Modbus roles, TCP client and server and RTU master and slave, on Linux and Zephyr. Version 1.0 has 16 function codes and a way to add more, a gateway from TCP to a serial line, and the other features of section 3. It uses no heap and no vendor driver, and a call never waits unless the caller asks for it, apart from the exceptions in QUA-1.
 
 ## 1. Purpose and users
 
@@ -14,9 +14,9 @@ Status: **approved** by the owner on 2026-12-25, with the [decisions](#8-decisio
 | Developer of Zephyr firmware | The same calls on a microcontroller, with memory use known at build time |
 | Developer with another transport or system | Use the protocol with their own way to send and receive bytes |
 
-libmodbus is the reference for features and behaviour. It is under the LGPL, and Embox is the only real-time system that its README names. Zephyr's own Modbus stack covers the serial line and leaves the TCP connection to the application. nanoMODBUS (MIT licence) is close in scope, but its README asks the user to supply blocking read and write functions.
+Zephyr's own Modbus stack covers the serial line and leaves the TCP connection to the application. nanoMODBUS (MIT licence) is close in scope, but its README asks the user to supply blocking read and write functions.
 
-**Words.** *Client* and *master* send requests; *server* and *slave* answer them. *Unit* is the address of a device, which libmodbus calls slave ID. *1.0* is the first release that meets every requirement marked 1.0. Smaller releases before it are 0.x. *Later* means after 1.0, without a date.
+**Words.** *Client* and *master* send requests; *server* and *slave* answer them. *Unit* is the address of a device, also called slave ID. *1.0* is the first release that meets every requirement marked 1.0. Smaller releases before it are 0.x; [decision 12](#8-decisions) says how they are marked. *Later* means after 1.0, without a date.
 
 **How a requirement is checked.** *Unit test*: on the host, with a simulated transport and a simulated clock. *Interop*: against another implementation, in a separate process. *Build*: a check in the build or on its output. *Bench*: on real hardware. *Review*: by reading.
 
@@ -48,37 +48,36 @@ Reasons for the limits:
 - SER-1 and SER-2 are *standard* (serial line specification, 2.5.1 and 5).
 - SER-3 is a *project-specific workaround*. A common USB adapter chip holds received bytes for up to 16 ms by default, so a Linux program cannot see the real gaps.
 - SER-10 is *project-specific*: a late reply disturbs the traffic of all units on the line. The owner added it on 2026-12-25.
-- SER-9 comes later because the specification makes ASCII optional and libmodbus does not document it.
+- SER-9 comes later because the specification makes ASCII optional.
 
-## 3. Features of libmodbus
+## 3. Features
 
-The list is the [reference index](https://libmodbus.org/reference/) of libmodbus, read on 2026-12-25; the latest release was 3.2.0. The source code of libmodbus was not read.
+What a user of the library can do, and where it is required. The README [says what the current version can do](../README.md#what-works-today).
 
-| libmodbus feature | Release | Requirement or reason |
+| Feature | Release | Requirement or reason |
 |---|---|---|
-| RTU, TCP over IPv4, TCP over IPv4 and IPv6 with host and service names | 1.0 | ROL-1, TCP-1. A port is given as a number, because Modbus has one well-known port |
-| Connect, close, discard received bytes | 1.0 | API-1 |
-| Set and read the unit; 0xFF as the default on TCP; broadcast | 1.0 | API-1, SER-5 |
+| RTU, and TCP over IPv4 and IPv6, with host names. The port is a number, because Modbus has one well-known port | 1.0 | ROL-1, TCP-1 |
+| Connect, close, and discard received bytes | 1.0 | API-1 |
+| Set the unit of each request; 0xFF for a directly connected TCP device; broadcast | 1.0 | API-1, SER-5 |
 | Client calls for codes 1 to 6, 15, 16, 17, 22 and 23 | 1.0 | FC-1 |
 | Raw request and raw reply, also with a chosen transaction identifier | 1.0 | FC-7 |
 | Server: listen, accept, receive, reply, reply with an exception | 1.0 | SRV-1 |
 | Data tables in memory with a start address for each | 1.0 | SRV-2 |
 | Allocation of these tables by the library | Not planned | The caller supplies the memory (QUA-4) |
-| Forward requests between two connections (gateway, `modbus_proxy`) | 1.0 | SRV-5 |
-| Response, byte and indication time limits | 1.0 | API-3 |
-| Error recovery of the link and of the protocol | 1.0 | API-5, API-6 |
-| RS-232 and RS-485 mode of the Linux kernel | 1.0 | SER-6 |
+| Gateway: forward requests from TCP to a serial line | 1.0 | SRV-5 |
+| Time limits for connecting, for a reply, for a gap inside a message and for an idle connection | 1.0 | API-3 |
+| Connect again after a lost connection; repeat a request without a reply | 1.0 | API-5, API-6 |
+| RS-232, and RS-485 switched by the Linux kernel | 1.0 | SER-6 |
 | RTS set by the library, with polarity and delay, or by the caller's function | 1.0 | API-7 |
 | Baud rates that are not in the usual list | 1.0 | SER-1 |
 | 5, 6 or 7 data bits | Later | RTU needs 8. ASCII uses 7 and brings this setting with it |
-| Read and replace the socket | 1.0 | API-4, PLT-5 |
-| Header length | Not planned | The caller never handles a frame header |
+| Own event loop: read what to wait for, and supply an own connection | 1.0 | API-4, PLT-5 |
+| Length of the frame header for the caller | Not planned | The caller never handles a frame header |
 | Texts for errors | 1.0 | API-2 |
-| Debug output of the bytes | 1.0 | API-8 |
-| Quirk: units 248 to 255 on a serial line | 1.0 | API-9, off by default |
-| Quirk: reply to a broadcast | Not planned | Several slaves that reply at once destroy each other's frames, and the specification forbids it |
+| Trace of the sent and received bytes | 1.0 | API-8 |
+| Units 248 to 255 on a serial line | 1.0 | API-9, off by default |
+| Reply to a broadcast | Not planned | Several slaves that reply at once destroy each other's frames, and the specification forbids it |
 | Float in the byte orders ABCD, BADC, CDAB and DCBA; 32-bit and 64-bit integers; bits and bytes | 1.0 | API-10 |
-| Same function names, types and error codes | Not planned | [Decision 1](#8-decisions). A table shows our call for each libmodbus call |
 | FreeBSD, QNX, Windows, macOS, Embox | Not planned | The owner chose Linux and Zephyr. PLT-5 leaves the way open |
 
 ## 4. Function codes
@@ -87,7 +86,7 @@ The list is the [reference index](https://libmodbus.org/reference/) of libmodbus
 
 | ID | Priority | Codes | Client | Server | Release |
 |---|---|---|---|---|---|
-| FC-1 | 1, as in libmodbus | 1, 2, 3, 4, 5, 6, 15, 16, 17, 22, 23 | yes | yes | 1.0 |
+| FC-1 | 1 | 1, 2, 3, 4, 5, 6, 15, 16, 17, 22, 23 | yes | yes | 1.0 |
 | FC-2 | 2 | 43/14 (read device identification): basic, regular, extended and one object | yes | yes | 1.0 |
 | FC-3 | 3 | 8 (diagnostics): echo of data, and the counters of the serial line | yes | serial only | 1.0 |
 | FC-4 | 4 | 7 (exception status), 11 (event counter), 12 (event log) | yes | serial only | 1.0 |
@@ -95,8 +94,8 @@ The list is the [reference index](https://libmodbus.org/reference/) of libmodbus
 | FC-6 | – | 43/13 (CANopen) | no | no | Not planned |
 | FC-7 | 2 | Any other code, with the caller's own function on the server and a raw request on the client | yes | yes | 1.0 |
 
-- FC-2 comes first of the additions: it works on TCP and serial, and it is the standard way to ask a device what it is.
-- FC-3 and FC-4 are "serial line only" in the specification, so a TCP server answers them with exception 1 by default. Code 17 has the same mark, but works on both, because libmodbus documents no such limit for it.
+- FC-2 comes first after FC-1: it works on TCP and serial, and it is the standard way to ask a device what it is.
+- FC-3 and FC-4 are "serial line only" in the specification, so a TCP server answers them with exception 1 by default. Code 17 has the same mark, but works on both (*project-specific*), because the application decides: a server answers it only if the application supplies the data.
 - FC-5 can wait, because FC-7 already lets an application use these codes.
 - FC-6 needs the CANopen specification of another organisation.
 
@@ -142,12 +141,12 @@ The list is the [reference index](https://libmodbus.org/reference/) of libmodbus
 | QUA-8 | Every function that reads received bytes is fuzzed | 1.0 | One hour for each fuzz target before a release, with AddressSanitizer and UndefinedBehaviorSanitizer, without a finding |
 | QUA-9 | Interoperability with libmodbus in all four roles, and with a second implementation (pymodbus, BSD licence) for what libmodbus does not offer | 1.0 | Interop tests run before each release; a bench run with one real RS-485 line on Linux and on one Zephyr board |
 
-**Examples**, as libmodbus has them:
+**Examples:**
 
 | ID | Requirement | Release | Accepted when |
 |---|---|---|---|
 | EXA-1 | A program that runs for each role, TCP server, TCP client, RTU master and RTU slave, on Linux and on Zephyr | 1.0 | Linux: each client or master example reads from and writes to the matching server or slave example on one PC, serial over a pair of pseudo terminals. Zephyr, newest release: the same in Zephyr's simulator against the Linux examples. Zephyr 3.7: all four build |
-| EXA-2 | A user can run them without changing the source. Linux takes address, port, device, baud rate and unit on the command line; Zephyr takes them from its configuration | 1.0 | The commands in the README run as written, in the automatic tests |
+| EXA-2 | A user can run them without changing the source. Linux takes address, port, device, baud rate and unit on the command line; Zephyr takes them from its configuration | 1.0 | The commands in the user documentation run as written, in the automatic tests |
 
 The limit of 30 lines in API-1 and SRV-2 counts the Modbus part, without the command line.
 
@@ -177,23 +176,26 @@ Approved by the owner on 2026-12-25.
 
 | No. | Decision | Reason |
 |---|---|---|
-| 1 | Own function names, with the prefix `omnimodbus_` (owner, 2026-12-26; also in capitals for macros), and a table "libmodbus call, our call" for people who switch | libmodbus and Zephyr both use the prefix `modbus_`, so equal names break PLT-6. Equal names would also promise equal behaviour, such as `errno` and allocated contexts |
-| 2 | The library is called **omnimodbus**. Headers are in `<omnimodbus/...>`, `<omnimodbus.h>` includes them all, macros start with `OMNIMODBUS_`, and the Zephyr option is `CONFIG_OMNIMODBUS` | The name says what the library is for, and differs from libmodbus. Modbus is a registered trademark of Schneider Electric USA, Inc., so the README names the owner of the mark and says that the project is independent |
+| 1 | Own function names, with the prefix `omnimodbus_` (owner, 2026-12-26; also in capitals for macros) | Other Modbus software uses the prefix `modbus_`, such as Zephyr's own stack, so equal names break PLT-6 |
+| 2 | The library is called **OmniModbus** in text and `omnimodbus` in names and paths. Headers are in `<omnimodbus/...>`, `<omnimodbus.h>` includes them all, macros start with `OMNIMODBUS_`, and the Zephyr option is `CONFIG_OMNIMODBUS` | The name says what the library is for. Modbus is a registered trademark of Schneider Electric USA, Inc., so the README names the owner of the mark and says that the project is independent |
 | 3 | Apache-2.0, "Copyright 2026 The omnimodbus authors" | Zephyr uses the same licence, and it includes a patent grant |
 | 4 | The tests use our own values and name the section of the specification that they check. The example messages of the specification leave the tests before the first commit | The specifications state no terms for reuse, and the website reserves all rights. Interop (QUA-9) gives the independent check |
 | 5 | A receiver does not drop a frame because of a gap of more than 1.5 characters inside it, and the documentation says so. This departs from the serial specification (2.5.1.1) | Neither system reports the time of each character reliably, and the checksum finds damaged frames. Zephyr's own stack does not check it either |
-| 6 | ASCII mode comes after 1.0 | It is optional in the specification and not in libmodbus |
+| 6 | ASCII mode comes after 1.0 | It is optional in the specification |
 | 7 | Modbus Security (TLS) comes after 1.0 | It needs a TLS library on Linux, certificates and roles. PLT-5 keeps the way open |
 | 8 | The function codes and their priority are those of section 4 | – |
 | 9 | Zephyr 3.7 and the newest release | 3.7 has support until July 2029 |
 | 10 | 0.x releases are published before 1.0 | Each step is usable by itself, and users find interface faults before the names are fixed |
+| 11 | The requirements and the documentation describe the library by its own features, without a comparison with libmodbus or a table of its calls (owner, 2026-12-26). The interop tests stay (QUA-9) | libmodbus was only the reference and the goal at the start |
+| 12 | Versions follow [Semantic Versioning](https://semver.org). The first one is 0.1.0-alpha. A version is a beta when all features for 1.0 are in it, and a release candidate (rc) after the bench runs. Only the owner decides on 1.0.0 (owner, 2026-12-26) | *Standard*. The mark tells a user how far the library is |
 
 ## 9. Sources
 
 Read on 2026-12-25, unless marked.
 
 - Modbus Organization, [specifications](https://www.modbus.org/modbus-specifications): Application Protocol V1.1b3 (function codes in 5.1 and 6, exceptions in 7); Serial Line V1.02 (addresses 2.2, broadcast 2.4.1, RTU and ASCII 2.5, defaults 5); Messaging on TCP/IP V1.0b (connections 4.2, unit and open requests 4.4.1); Security Protocol (port 802, R-01 to R-03). [Legal page](https://www.modbus.org/legal)
-- libmodbus: [reference](https://libmodbus.org/reference/), [README](https://github.com/stephane/libmodbus/blob/master/README.md), [releases](https://github.com/stephane/libmodbus/releases)
+- libmodbus, for the interop tests: [reference](https://libmodbus.org/reference/)
 - Zephyr: [Modbus](https://docs.zephyrproject.org/latest/services/connectivity/modbus/index.html) and its [serial source](https://github.com/zephyrproject-rtos/zephyr/blob/main/subsys/modbus/modbus_serial.c), [UART](https://docs.zephyrproject.org/latest/hardware/peripherals/uart.html), [sockets](https://docs.zephyrproject.org/latest/services/connectivity/networking/api/sockets.html), [releases](https://docs.zephyrproject.org/latest/releases/index.html)
 - Linux: [RS-485](https://docs.kernel.org/driver-api/serial/serial-rs485.html). USB adapter delay: [FTDI](https://www.ftdichip.com/Support/Knowledgebase/settingacustomdefaultlaten.htm), read only as a search result
 - Other libraries: [nanoMODBUS](https://github.com/debevv/nanoMODBUS), [pymodbus](https://github.com/pymodbus-dev/pymodbus). Which function codes pymodbus offers is not verified
+- [Semantic Versioning 2.0.0](https://semver.org), read on 2026-12-26

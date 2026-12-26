@@ -1,6 +1,6 @@
 # Security
 
-For anyone who finds a vulnerability in omnimodbus, or decides where to use it.
+For anyone who finds a vulnerability in OmniModbus, or decides where to use it.
 
 ## Report a vulnerability
 

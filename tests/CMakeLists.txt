@@ -15,7 +15,7 @@ target_compile_options(omnimodbus PRIVATE -Wconversion -Wshadow)
 
 # Target names are global in CMake, so these must not clash with the targets of a parent project.
 set(tests client convert random result rtu_client rtu_frame rtu_random rtu_server
-  server tables tcp_client tcp_client_calls tcp_frame tcp_server umbrella)
+  server tables tcp_client tcp_client_calls tcp_frame tcp_server umbrella version)
 if(UNIX)
   # The two with sockets use the loopback interface only. server_lock has a second thread.
   # serial_port and serial_server have a pseudo terminal.
@@ -29,6 +29,8 @@ foreach(name IN LISTS tests)
   target_link_libraries(omnimodbus_test_${name} PRIVATE omnimodbus)
   add_test(NAME omnimodbus.${name} COMMAND omnimodbus_test_${name})
 endforeach()
+target_compile_definitions(omnimodbus_test_version PRIVATE
+  OMNIMODBUS_TEST_VERSION="${omnimodbus_version_text}")
 if(UNIX)
   find_package(Threads REQUIRED)
   target_link_libraries(omnimodbus_test_server_lock PRIVATE Threads::Threads)
@@ -129,7 +131,7 @@ if(UNIX)
         $<TARGET_FILE:omnimodbus_rtu_peer> $<TARGET_FILE:omnimodbus_rtu_master>)
     set_tests_properties(omnimodbus.example_rtu_master PROPERTIES TIMEOUT 60)
   endif()
-  # Also to try the examples by hand; see README.md.
+  # Also to try the examples by hand; see doc/getting-started.md.
   add_executable(omnimodbus_pty_pair pty_pair.c)
   target_link_libraries(omnimodbus_pty_pair PRIVATE omnimodbus)
   if(TARGET omnimodbus_rtu_slave)

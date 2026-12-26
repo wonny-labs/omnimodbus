@@ -1,4 +1,4 @@
-# Design of omnimodbus
+# Design of OmniModbus
 
 For the engineer who reviews or builds the library. It says how the library meets its [requirements](requirements.md), whose IDs are used here, and in which steps it is built.
 
@@ -48,7 +48,7 @@ Reasons:
 | Data functions run in | the caller's thread | the caller's thread | a thread that the caller did not start |
 | Size of the library | largest | smallest | between |
 
-B is the usual shape: libmodbus and nanoMODBUS work this way. It breaks QUA-1 and QUA-3. C is the shape of Zephyr's own stack, which works in a kernel work queue; it breaks QUA-3, and each user has to lock their data.
+B is the shape of nanoMODBUS, for example. It breaks QUA-1 and QUA-3. C is the shape of Zephyr's own stack, which works in a kernel work queue; it breaks QUA-3, and each user has to lock their data.
 
 ## 3. Execution model
 
@@ -298,7 +298,7 @@ The ready-made tables check the whole range before they write (SRV-3). Coils are
 | Gap inside a TCP message | off | API-3 |
 | Time for one TCP message, first to last byte | 5 s | SEC-2. A limit for the gap alone would let a client send one byte at a time for minutes |
 | Time to take a reply | 5 s | SEC-2. It ends a connection only when the system's buffers are full, see section 9 |
-| Close a connection without requests | off | libmodbus also waits for ever when its limit is 0 |
+| Close a connection without requests | off | A quiet client is no fault. When another client needs the place, SEC-3 frees it after the idle time in the next row |
 | Idle time before a new client may take the place | 60 s | SEC-3 |
 
 ### Trace
@@ -470,7 +470,7 @@ How the slave keeps them (*project-specific*):
 | Settings that the driver does not take | The transport reads parity, stop bits and baud rate back, because `tcsetattr()` also succeeds when only a part was taken. Opening then fails with "not supported". Pseudo terminals of Linux have no parity, so tests on them use none | *standard* (POSIX) |
 | Damaged characters | `INPCK` and `PARMRK`: the system replaces a damaged character by three bytes, 0xFF 0x00 and the character, and doubles a good 0xFF. The transport removes all three bytes and reports `damaged`, and makes one 0xFF of two, also when they are split between two reads. Without the marks, a damaged character reads as 0 and would pass if a 0 was sent | *standard* (POSIX) |
 | RS-485 | The kernel switches the direction (`TIOCSRS485`). The level of RTS and the delays that the caller does not set stay as the driver has them, for example from the devicetree. If the driver refuses the mode, or a level or delay that the caller set, opening fails with "not supported", and the port gets its earlier mode back | *standard* |
-| RTS by the library or by the caller's function (API-7) | For drivers without RS-485 support. The delay of the system adds to the switching time, so the documentation recommends the kernel's way | *project-specific workaround*, as in libmodbus |
+| RTS by the library or by the caller's function (API-7) | For drivers without RS-485 support. The delay of the system adds to the switching time, so the documentation recommends the kernel's way | *project-specific workaround* |
 
 `tcdrain()` waits until everything is sent, so the library does not use it. It computes the end of sending from length and baud rate, and then asks the driver whether its buffers are empty (`TIOCOUTQ`). A driver that cannot tell counts as empty. `close` first discards what is not sent (`tcflush()`), because closing a terminal can otherwise wait for its output.
 
@@ -579,31 +579,31 @@ The promise: no input from outside makes a step wait or stops another connection
 
 Eight programs in `examples/`: `tcp_server`, `tcp_client`, `rtu_master` and `rtu_slave`, each for Linux and for Zephyr (EXA-1, EXA-2). The Modbus part is the same source on both; only opening the port differs.
 
-- **Linux:** address, port, device, baud rate and unit come from the command line. The README shows how to run a pair on one PC: TCP over `127.0.0.1`, and serial over two pseudo terminals, which the program `tests/pty_pair.c` joins to a line.
+- **Linux:** address, port, device, baud rate and unit come from the command line. [Getting started](getting-started.md) shows how to run a pair on one PC: TCP over `127.0.0.1`, and serial over two pseudo terminals, which the program `tests/pty_pair.c` joins to a line.
 - **Zephyr:** the same values come from Kconfig and the devicetree. Each example runs in Zephyr's simulator against the Linux example of the other role, with numeric addresses. An overlay shows the wiring of a real RS-485 board.
 - The test run starts each pair and compares the values, so an example cannot go stale.
 
 ### Steps
 
-Each step ends with its tests, its example and its part of the README, and is usable alone. Sizes are lines of code and tests, *estimated*. A requirement stands at the step that completes it.
+Each step ends with its tests, its example and its part of the user documentation, and is usable alone. Sizes are lines of code and tests, *estimated*. A requirement stands at the step that completes it.
 
 These hold for all code and are checked in every step: PLT-1, PLT-3, PLT-4, PLT-6, QUA-1, QUA-2, QUA-4, QUA-5, QUA-7, SEC-1, LIC-1, LIC-2, LIC-3.
 
 | Step | Content | Needs | Completes | Lines |
 |---|---|---|---|---|
-| 1 | Rename today's code to omnimodbus and `omnimodbus_`; own test values; licence lines; trademark note. No change in behaviour | – | – | mechanical |
+| 1 | Rename today's code to OmniModbus and `omnimodbus_`; own test values; licence lines; trademark note. No change in behaviour | – | – | mechanical |
 | 2 | Codec: client side of 17, 22 and 23; `struct omnimodbus_access`; `other_function`; number conversion; names and texts for results; `omnimodbus_tcp_decoder_missing()`; lengths of RTU frames and slave side of RTU framing; highest unit as an argument of `omnimodbus_rtu_frame_finish()` | 1 | API-10: tests also run on a big-endian CPU in the emulator QEMU | 800 + 1000 |
 | 3 | `transport.h`, simulated transport, TCP client on Linux; example; first interop test and fuzz targets | 2 | TCP-4, API-1, API-5, API-6 | 1000 + 1200 |
-| 4 | TCP server and ready-made tables on Linux; example; how to report a vulnerability. **First release, 0.1** | 3 | TCP-2, TCP-3, API-3, SRV-1, SRV-2, SRV-3, SRV-4, QUA-3, SEC-2, SEC-3, SEC-4, SEC-5, SEC-6, SEC-8 | 800 + 1200 |
+| 4 | TCP server and ready-made tables on Linux; example; how to report a vulnerability | 3 | TCP-2, TCP-3, API-3, SRV-1, SRV-2, SRV-3, SRV-4, QUA-3, SEC-2, SEC-3, SEC-4, SEC-5, SEC-6, SEC-8 | 800 + 1200 |
 | 5 | TCP client and server on Zephyr; examples | 4 | TCP-1 | 300 + 400 |
 | 6 | RTU master on Linux with kernel RS-485; example | 3 | SER-8 | 700 + 900 |
 | 7 | RTU slave on Linux; example | 4, 6 | ROL-2, SER-3, SER-5, SER-7, SER-10, FC-1, FC-7, API-2, API-8 | 400 + 900 |
 | 8 | RTU master and slave on Zephyr; examples; build options for roles. TCP on Zephyr 3.7: today it needs 4.4, where the names of the network types changed | 5, 7 | ROL-1, ROL-3, SER-2, SER-4, API-4, PLT-2, QUA-6, EXA-1, EXA-2 | 600 + 600 |
-| 9 | Units 248 to 255; RTS by the library or the caller; table "libmodbus call, our call" | 7 | API-9 | 250 + 300 |
+| 9 | Units 248 to 255; RTS by the library or the caller | 7 | API-9 | 250 + 300 |
 | 10 | Gateway | 5, 7 | SRV-5, PLT-5 | 350 + 500 |
 | 11 | Device identification (43/14) | 4 | FC-2 | 300 + 400 |
 | 12 | Codes 8, 7, 11 and 12 with the counters of the line | 7 | FC-3, FC-4 | 400 + 500 |
-| 13 | Bench runs, long fuzzing, second interop partner. **Release 1.0** | all | SER-1, SER-6, API-7, QUA-8, QUA-9 | small |
+| 13 | Bench runs, long fuzzing, second interop partner. Then 1.0, on the owner's word | all | SER-1, SER-6, API-7, QUA-8, QUA-9 | small |
 
 **The serial examples on one PC:** the master drops bytes that come before its request can have left at the set baud rate (section 6). A pseudo terminal passes bytes on at once, so our slave answers earlier than that, and the examples (EXA-1) would fail with time-outs. The program that joins the two pseudo terminals therefore holds each frame for the time of a real line (*project-specific workaround*, in the tests only). Rejected:
 
@@ -614,7 +614,9 @@ These hold for all code and are checked in every step: PLT-1, PLT-3, PLT-4, PLT-
 
 SER-1, SER-6 and API-7 wait for the bench, because pseudo terminals have neither a baud rate nor parity nor a direction signal. The baud rates of SER-1 need two real adapters, or one adapter and one board.
 
-**First target, 2026-12-31:** the features of libmodbus on Linux and Zephyr, as a 0.x release. These are steps 1 to 10. Zephyr is part of this target, not an extra. If time runs short, this is left out first, in this order: the gateway (step 10), then step 9. Not left out: a role, a platform, the examples, and the tests of a step. Steps 11 to 13 come after the target.
+**First target, 2026-12-31:** steps 1 to 10 on Linux and Zephyr, as a 0.x release. Zephyr is part of this target, not an extra. If time runs short, this is left out first, in this order: the gateway (step 10), then step 9. Not left out: a role, a platform, the examples, and the tests of a step. Steps 11 to 13 come after the target.
+
+**Versions** (requirements, decision 12): 0.1.0-alpha has steps 1 to 7. A beta has steps 1 to 12, and a release candidate follows the bench runs of step 13.
 
 After 1.0, each with its own page: ASCII (SER-9), several open requests (TCP-5), codes 20, 21 and 24 (FC-5), TLS (SEC-7). TLS fits behind `transport.h`; Zephyr has TLS sockets. Whether they give access to the role in the client's certificate, which Modbus Security needs, is not verified.
 

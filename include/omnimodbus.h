@@ -15,6 +15,7 @@
 #include <omnimodbus/rtu_frame.h>
 #include <omnimodbus/tcp_frame.h>
 #include <omnimodbus/transport.h>
+#include <omnimodbus/version.h>
 
 #if !defined(__ZEPHYR__) || defined(CONFIG_OMNIMODBUS_CLIENT)
 #include <omnimodbus/client.h>
