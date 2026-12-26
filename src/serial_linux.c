@@ -13,7 +13,7 @@
 #define _DARWIN_C_SOURCE /* the baud rates above 38400 */
 #endif
 
-#include "posix_clock.h"
+#include "system_clock.h"
 #include "serial_linux_baud.h"
 #include <omnimodbus/serial_linux.h>
 
@@ -264,7 +264,7 @@ static enum omb_result serial_receive(void *context, size_t channel, uint8_t *da
 		do {
 			count = read(serial->entry.fd, data, size);
 		} while (count < 0 && errno == EINTR);
-		received->last_byte_us = posix_now_us(NULL);
+		received->last_byte_us = system_now_us(NULL);
 		if (count < 0) {
 			return errno == EAGAIN ? OMB_OK : system_error(serial, errno);
 		}
@@ -284,7 +284,7 @@ static enum omb_result serial_send(void *context, size_t channel, const uint8_t 
 	struct omb_serial *serial = context;
 	/* Before the call, because it can return long after the first bytes have left. An end that is
 	 * calculated too late would make the client drop the start of the reply. */
-	uint64_t start_us = posix_now_us(NULL) + serial->turnaround_us;
+	uint64_t start_us = system_now_us(NULL) + serial->turnaround_us;
 	ssize_t written = write(serial->entry.fd, data, length);
 
 	(void)channel;
@@ -308,7 +308,7 @@ static bool serial_sent(void *context, size_t channel)
 	int unsent = 0;
 
 	(void)channel;
-	if (posix_now_us(NULL) < serial->send_end_us) {
+	if (system_now_us(NULL) < serial->send_end_us) {
 		return false;
 	}
 	return ioctl(serial->entry.fd, TIOCOUTQ, &unsent) != 0 || unsent == 0;
@@ -341,7 +341,7 @@ static void serial_wait(void *context, uint64_t until_us)
 	struct pollfd entry;
 	nfds_t count = (nfds_t)omb_serial_poll_entries(context, &entry, 1U);
 
-	(void)poll(&entry, count, posix_poll_timeout(until_us));
+	(void)poll(&entry, count, system_poll_timeout(until_us));
 }
 
 static void serial_close(void *context, size_t channel)
@@ -357,7 +357,7 @@ static void serial_close(void *context, size_t channel)
 }
 
 static const struct omb_transport_ops serial_ops = {
-	.now_us = posix_now_us,
+	.now_us = system_now_us,
 	.open = serial_open,
 	.receive = serial_receive,
 	.send = serial_send,

@@ -6,3 +6,5 @@ build:
   kconfig: zephyr/Kconfig
 tests:
   - tests/zephyr
+samples:
+  - examples

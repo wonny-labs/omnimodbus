@@ -1,0 +1,53 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+common:
+  tags:
+    - modbus
+  build_only: true
+  platform_allow:
+    - qemu_cortex_m3
+  integration_platforms:
+    - qemu_cortex_m3
+tests:
+  omnimodbus.build.library: {}
+  # Zephyr's own Modbus stack in the same image: no name may be in both.
+  omnimodbus.build.with_zephyr_modbus:
+    extra_configs:
+      - CONFIG_MODBUS=y
+      - CONFIG_MODBUS_RAW_ADU=y
+      - CONFIG_MODBUS_NUMOF_RAW_ADU=1
+  # Every other combination of the parts of the library.
+  omnimodbus.build.no_client:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_CLIENT=n
+  omnimodbus.build.no_server:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_SERVER=n
+  omnimodbus.build.no_tcp:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_TCP=n
+  omnimodbus.build.only_client:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_SERVER=n
+      - CONFIG_OMNIMODBUS_TCP=n
+  omnimodbus.build.only_server:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_CLIENT=n
+      - CONFIG_OMNIMODBUS_TCP=n
+  omnimodbus.build.only_tcp:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_CLIENT=n
+      - CONFIG_OMNIMODBUS_SERVER=n
+  omnimodbus.build.only_codec:
+    extra_configs:
+      - CONFIG_OMNIMODBUS_CLIENT=n
+      - CONFIG_OMNIMODBUS_SERVER=n
+      - CONFIG_OMNIMODBUS_TCP=n
+  # Too few poll entries: Kconfig leaves TCP out, and the program would not link with it.
+  omnimodbus.build.one_poll_entry:
+    extra_configs:
+      - CONFIG_ZVFS_POLL_MAX=1
+  # Without a network, nothing of it may be needed.
+  omnimodbus.build.no_network:
+    extra_configs:
+      - CONFIG_NETWORKING=n

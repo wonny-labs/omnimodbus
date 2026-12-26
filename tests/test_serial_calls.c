@@ -442,7 +442,7 @@ static void the_line_is_free_only_after_the_delays_of_rts(void)
 	begin();
 	CHECK_INT(open_with(&(const struct omb_serial_settings){.baud = 4000000}), OMB_OK);
 	serial.turnaround_us = 5000U;
-	start_us = posix_now_us(NULL);
+	start_us = system_now_us(NULL);
 	CHECK_INT(serial_send(&serial, 0U, (const uint8_t[]){1U, 2U}, 2U, &count), OMB_OK);
 	/* Two characters of 3 microseconds, rounded up. */
 	CHECK(serial.send_end_us >= start_us + 5000U + 6U);

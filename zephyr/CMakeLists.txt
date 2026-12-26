@@ -9,7 +9,13 @@ if(CONFIG_OMNIMODBUS)
     ../src/rtu_frame.c
     ../src/tcp_frame.c
   )
+  zephyr_library_sources_ifdef(CONFIG_OMNIMODBUS_CLIENT ../src/client.c)
+  zephyr_library_sources_ifdef(CONFIG_OMNIMODBUS_SERVER ../src/server.c ../src/tables.c)
+  zephyr_library_sources_ifdef(CONFIG_OMNIMODBUS_TCP ../src/tcp.c)
   # A value cut to fewer bits is how a length check goes wrong, so it must not happen silently.
   zephyr_library_compile_options(-Wconversion -Wshadow)
+  # Zephyr's own headers do not pass this check. The CMake build for Linux checks the shared part.
+  set_source_files_properties(../src/tcp.c PROPERTIES
+    COMPILE_OPTIONS "-Wno-conversion;-Wno-sign-conversion")
   zephyr_include_directories(../include)
 endif()

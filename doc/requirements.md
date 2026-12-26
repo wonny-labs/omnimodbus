@@ -4,7 +4,7 @@ For the engineers who design, build and test the library. It says what the libra
 
 Status: **approved** by the owner on 2026-12-25, with the [decisions](#8-decisions) as recommended. The examples (EXA-1, EXA-2) were added on the owner's request on the same day.
 
-**In short:** omnimodbus is a C library for all four Modbus roles, TCP client and server and RTU master and slave, on Linux and Zephyr. Version 1.0 does everything that libmodbus documents, except the points marked "not planned" in section 3, and adds five function codes and a way to add more. It uses no heap and no vendor driver, and a call never waits unless the caller asks for it.
+**In short:** omnimodbus is a C library for all four Modbus roles, TCP client and server and RTU master and slave, on Linux and Zephyr. Version 1.0 does everything that libmodbus documents, except the points marked "not planned" in section 3, and adds five function codes and a way to add more. It uses no heap and no vendor driver, and a call never waits unless the caller asks for it, apart from the exceptions in QUA-1.
 
 ## 1. Purpose and users
 
@@ -132,7 +132,7 @@ The list is the [reference index](https://libmodbus.org/reference/) of libmodbus
 | PLT-4 | The protocol part builds alone with any C99 compiler | 1.0 | Build without an operating system |
 | PLT-5 | A user can supply an own transport without a change in the library, and all calls of section 5 work on it | 1.0 | Unit test: the simulated transport uses public headers only |
 | PLT-6 | The library can be in one program with libmodbus and in one image with Zephyr's own Modbus stack | 1.0 | Build: both link without a name clash |
-| QUA-1 | Every operation has a form that returns at once. The only exception is the lookup of a host name; a numeric address never waits | 1.0 | Unit test: with a silent peer, no call waits |
+| QUA-1 | Every operation has a form that returns at once. There are two exceptions: the lookup of a host name; and, for TCP on Zephyr, a wait for a free network buffer when a connection is opened or closed, sends or receives. The configuration limits each of these waits. A numeric address needs no lookup | 1.0 | Unit test: with a silent peer, no call waits |
 | QUA-2 | Every operation that waits has a time limit and keeps it, also when bytes arrive one by one | 1.0 | Unit test on the simulated clock |
 | QUA-3 | The number of clients and servers has no limit in the library. One thread can run all of them. The library starts no thread | 1.0 | Unit test: 4 clients and 4 servers in one thread; review |
 | QUA-4 | No heap use by the library; all memory comes from the caller. On Linux, the host name lookup of the C library may use the heap | 1.0 | Build: no reference to `malloc`, `calloc`, `realloc`, `free` or `k_malloc` |

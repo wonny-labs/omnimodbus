@@ -44,6 +44,7 @@ struct omb_received {
 };
 
 /* The functions of a transport. Only wait() waits; every other one returns at once.
+ * tcp.h names an exception for TCP on Zephyr.
  *
  * A channel is one connection. A client and a serial line use channel 0; a TCP server uses the
  * channels from 0 to channel_count - 1, and OMB_LISTENER. All times are microseconds of one clock

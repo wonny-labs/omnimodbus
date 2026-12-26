@@ -37,6 +37,14 @@ if(UNIX)
     omnimodbus.tcp_server_socket omnimodbus.tcp_socket PROPERTIES TIMEOUT 60)
 endif()
 
+# Every combination of the parts that a build can leave out. This builds the library 16 more times.
+if(UNIX)
+  add_test(NAME omnimodbus.build_options
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_build_options.sh ${CMAKE_COMMAND}
+      ${CMAKE_GENERATOR} ${CMAKE_C_COMPILER} ${CMAKE_NM} ${omnimodbus_SOURCE_DIR})
+  set_tests_properties(omnimodbus.build_options PROPERTIES TIMEOUT 600)
+endif()
+
 # Every header in C++. The library itself needs only a C compiler.
 include(CheckLanguage)
 check_language(CXX)
