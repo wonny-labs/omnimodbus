@@ -38,7 +38,8 @@ enum omnimodbus_serial_mode {
 	/* The library, with RTS or with set_direction. Only for a driver that cannot do it: the library
 	 * releases the line some milliseconds after the last bit, and only if the program steps at the
 	 * deadline. Until then it hears no reply, so a device that answers faster is not understood.
-	 * Linux can also raise RTS for a moment when it opens the port. */
+	 * Linux can also raise RTS for a moment when it opens the port. Not supported while the mode
+	 * OMNIMODBUS_SERIAL_RS485 of the driver is on. */
 	OMNIMODBUS_SERIAL_RTS,
 };
 
@@ -47,6 +48,8 @@ enum omnimodbus_rts_level {
 	OMNIMODBUS_RTS_UNCHANGED, /* as the driver has it, for example from the devicetree, or else
 	                           * high. With OMNIMODBUS_SERIAL_RTS always high */
 	OMNIMODBUS_RTS_HIGH,
+	/* With OMNIMODBUS_SERIAL_RTS, this switches HUPCL of the port off, and it stays off after the
+	 * port is closed. Otherwise RTS would go low then, and the port would hold the line. */
 	OMNIMODBUS_RTS_LOW,
 };
 
@@ -70,8 +73,10 @@ struct omnimodbus_serial_settings {
 	/* Only for OMNIMODBUS_SERIAL_RTS: switches the transceiver in place of RTS, for example with a
 	 * GPIO. sending is true before the port sends. It is false after that, when the port opens,
 	 * and when it closes while it sends. Returns 0, or an errno value, which ends the request or
-	 * the server with OMNIMODBUS_ERROR_SYSTEM. It must not wait, and must not call the client or
-	 * server. rts_on_send has then no effect. */
+	 * the server with OMNIMODBUS_ERROR_SYSTEM. If it cannot switch to receiving, it is called again
+	 * at once and when the port closes. If that fails too, the library can do no more: the program
+	 * must release the line. It must not wait, and must not call the client or server.
+	 * rts_on_send has then no effect. */
 	int (*set_direction)(void *context, bool sending);
 	void *direction_context;
 

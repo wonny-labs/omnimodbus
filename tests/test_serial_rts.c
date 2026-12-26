@@ -61,9 +61,16 @@ static struct {
 	unsigned int refused;    /* so many calls of write() find no space */
 	int write_error;
 	bool hides_transmitter; /* the driver does not have TIOCSERGETLSR */
+	unsigned int early;     /* so many times, TIOCOUTQ says too early that all has left */
+	bool counts_all;        /* TIOCOUTQ counts the FIFO too */
+	int queue_error;        /* of TIOCOUTQ */
+	int transmitter_error;  /* of TIOCSERGETLSR */
+	bool keeps_hang_up;     /* the driver does not take HUPCL away */
+	bool switches_itself;   /* the RS-485 mode of the driver is on */
 	int modem_error;        /* of the calls for RTS */
 	int sending_error;      /* of the function of the caller */
 	int receiving_error;
+	unsigned int receiving_errors; /* so many times; 0: always */
 
 	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX]; /* that the port has sent */
 	size_t length;
@@ -176,6 +183,9 @@ static int fake_tcsetattr(int descriptor, int when, const struct termios *settin
 	(void)descriptor;
 	(void)when;
 	port.settings = *settings;
+	if (port.keeps_hang_up) {
+		port.settings.c_cflag |= HUPCL;
+	}
 	return 0;
 }
 
@@ -201,12 +211,31 @@ static int fake_ioctl(int descriptor, unsigned long request, ...)
 	argument = va_arg(arguments, int *);
 	va_end(arguments);
 	if (request == (unsigned long)TIOCOUTQ) {
+		if (port.queue_error != 0) {
+			return fail_with(port.queue_error);
+		}
 		*argument = left > FIFO ? (int)(left - FIFO) : 0;
+		if (port.early > 0U) {
+			port.early--;
+			*argument = 0;
+		} else if (port.counts_all) {
+			*argument = (int)left;
+		}
 		return 0;
 	}
 #ifdef TIOCSERGETLSR
+	if (request == (unsigned long)TIOCSERGETLSR && port.transmitter_error != 0) {
+		return fail_with(port.transmitter_error);
+	}
 	if (request == (unsigned long)TIOCSERGETLSR && !port.hides_transmitter) {
 		*argument = left == 0U ? TIOCSER_TEMT : 0;
+		return 0;
+	}
+#endif
+#ifdef __linux__
+	if (request == (unsigned long)TIOCGRS485 && port.switches_itself) {
+		*(struct serial_rs485 *)(void *)argument =
+			(struct serial_rs485){.flags = SER_RS485_ENABLED};
 		return 0;
 	}
 #endif
@@ -252,7 +281,16 @@ static int switch_direction(void *context, bool sending)
 {
 	CHECK(context == &port);
 	happened(sending ? SENDING : RECEIVING);
-	return sending ? port.sending_error : port.receiving_error;
+	if (sending) {
+		return port.sending_error;
+	}
+	if (port.receiving_error != 0 && port.receiving_errors > 0U && --port.receiving_errors == 0U) {
+		const int last = port.receiving_error;
+
+		port.receiving_error = 0;
+		return last;
+	}
+	return port.receiving_error;
 }
 
 /* The line carries a frame of 8 or fewer bytes to the port, whole after delay_us. */
@@ -370,8 +408,31 @@ static void without_delays_only_the_transmitter_counts(void)
 	CHECK_EVENTS(0U, RTS_LOW, RTS_HIGH, WRITTEN, RTS_LOW);
 	CHECK_INT(port.times[2], port.times[1]);
 	check_time(3U, port.line_end_us);
-	/* If the program is killed while it sends, the system makes RTS low and so frees the line. */
+	omnimodbus_client_close(&client);
+}
+
+/* If the program is killed while it sends, the system makes RTS low and so frees the line. */
+static void rts_goes_low_with_the_program_if_this_frees_the_line(void)
+{
+	prepare((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS});
+	port.settings.c_cflag = 0U; /* as a program before may have left it */
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
 	CHECK((port.settings.c_cflag & HUPCL) != 0U);
+	omnimodbus_client_close(&client);
+
+	/* The other modes do not change it. */
+	prepare((struct omnimodbus_serial_settings){0});
+	port.settings.c_cflag = 0U;
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+	CHECK((port.settings.c_cflag & HUPCL) == 0U);
+	omnimodbus_client_close(&client);
+
+	/* Here RTS would go low and hold the line, but the driver does not take the flag away. */
+	prepare((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS,
+						    .rts_on_send = OMNIMODBUS_RTS_LOW});
+	port.keeps_hang_up = true;
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+	CHECK_INT(read_one(), OMNIMODBUS_ERROR_NOT_SUPPORTED);
 	omnimodbus_client_close(&client);
 }
 
@@ -427,6 +488,79 @@ static void a_function_of_the_caller_takes_the_place_of_rts(void)
 	check_time(3U, port.line_end_us + 1U * MS);
 	/* The library does not touch RTS, so closing may do so as before. */
 	CHECK((port.settings.c_cflag & HUPCL) != 0U);
+	omnimodbus_client_close(&client);
+}
+
+/* As when the last characters go from one buffer to the next at the moment of the question. */
+static void a_driver_may_say_too_early_that_all_has_left(void)
+{
+	begin_master((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS,
+							 .rts_after_ms = 2U});
+	port.hides_transmitter = true;
+	port.counts_all = true;
+	port.starts_late_us = 9U * MS;
+	port.early = 1U;
+	CHECK_INT(read_one(), OMNIMODBUS_OK);
+	CHECK_EVENTS(0U, RTS_LOW, RTS_HIGH, WRITTEN, RTS_LOW);
+	/* The delay counts from the real end. */
+	check_time(3U, port.line_end_us + 2U * MS);
+	CHECK(port.waits <= 30U);
+	omnimodbus_client_close(&client);
+}
+
+/* The line carries the echo of the request, and right behind it a reply. */
+static enum omnimodbus_result read_with_echo(const uint8_t *echo, size_t length)
+{
+	static const uint8_t reply[] = {0x03, 0x02, 0x12, 0x34};
+	enum omnimodbus_result result;
+	bool asked = false;
+
+	start_read();
+	while ((result = omnimodbus_client_step(&client)) == OMNIMODBUS_PENDING) {
+		if (port.length == 8U && !asked) {
+			asked = true;
+			line_carries(reply, sizeof(reply), port.line_end_us - port.now_us);
+			memmove(&port.input[length], port.input, port.input_length);
+			memcpy(port.input, echo, length);
+			port.input_length += length;
+		}
+		wait_for_step(omnimodbus_client_deadline(&client));
+	}
+	return result;
+}
+
+static void the_line_may_return_the_sent_bytes(void)
+{
+	const struct omnimodbus_serial_settings settings = {.mode = OMNIMODBUS_SERIAL_RTS,
+							    .rts_before_ms = 1U,
+							    .rts_after_ms = 1U,
+							    .set_direction = switch_direction,
+							    .direction_context = &port,
+							    .local_echo = true};
+	static const uint8_t pdu[] = {0x03, 0x00, 0x00, 0x00, 0x01};
+	uint8_t echo[8];
+
+	memcpy(&echo[1], pdu, sizeof(pdu));
+	CHECK_INT(omnimodbus_rtu_frame_finish(echo, sizeof(echo), UNIT, 247U, sizeof(pdu)),
+		  sizeof(echo));
+	begin_master(settings);
+	CHECK_INT(read_with_echo(echo, sizeof(echo)), OMNIMODBUS_OK);
+	CHECK_INT(value, 0x1234);
+	CHECK_EVENTS(0U, RECEIVING, SENDING, WRITTEN, RECEIVING);
+	omnimodbus_client_close(&client);
+
+	/* After a wrong echo, the client does not look at the line again. The port must be free all
+	 * the same when the request ends, also if the first try to free it fails. */
+	echo[4] ^= 1U;
+	begin_master(settings);
+	port.receiving_error = EPERM;
+	port.receiving_errors = 1U;
+	CHECK_INT(read_with_echo(echo, sizeof(echo)), OMNIMODBUS_ERROR_LINE);
+	CHECK_EVENTS(0U, RECEIVING, SENDING, WRITTEN, RECEIVING, RECEIVING);
+	/* The next request reports the failure, and the one after it opens the port again. */
+	CHECK_INT(read_with_echo(echo, sizeof(echo)), OMNIMODBUS_ERROR_SYSTEM);
+	CHECK_INT(serial.transport.system_error, EPERM);
+	CHECK_EVENTS(5U, CLOSED);
 	omnimodbus_client_close(&client);
 }
 
@@ -531,8 +665,8 @@ static void a_failure_releases_the_line_and_is_reported(void)
 	port.receiving_error = EPERM;
 	CHECK_INT(read_one(), OMNIMODBUS_ERROR_SYSTEM);
 	CHECK_INT(serial.transport.system_error, EPERM);
-	/* It tries once more before it closes. */
-	CHECK_EVENTS(0U, RECEIVING, SENDING, WRITTEN, RECEIVING, RECEIVING, CLOSED);
+	/* It tries again at once, and before it closes. */
+	CHECK_EVENTS(0U, RECEIVING, SENDING, WRITTEN, RECEIVING, RECEIVING, RECEIVING, CLOSED);
 	omnimodbus_client_close(&client);
 
 	/* The object is as new after that. */
@@ -542,6 +676,45 @@ static void a_failure_releases_the_line_and_is_reported(void)
 	CHECK_INT(read_one(), OMNIMODBUS_OK);
 	CHECK_EVENTS(0U, RECEIVING, SENDING, WRITTEN, RECEIVING);
 	omnimodbus_client_close(&client);
+}
+
+/* An error does not mean that all has left. */
+static void an_error_of_the_question_is_reported(void)
+{
+	for (unsigned int transmitter = 0U; transmitter <= 1U; transmitter++) {
+		int *error = transmitter == 0U ? &port.queue_error : &port.transmitter_error;
+
+#ifndef TIOCSERGETLSR
+		if (transmitter == 1U) {
+			break;
+		}
+#endif
+		begin_master((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS});
+		*error = EIO;
+		CHECK_INT(read_one(), OMNIMODBUS_ERROR_SYSTEM);
+		CHECK_INT(serial.transport.system_error, EIO);
+		CHECK_EVENTS(0U, RTS_LOW, RTS_HIGH, WRITTEN, RTS_LOW, CLOSED);
+		omnimodbus_client_close(&client);
+
+		/* A driver that does not have the question */
+		begin_master((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS});
+		*error = EINVAL;
+		CHECK_INT(read_one(), OMNIMODBUS_OK);
+		omnimodbus_client_close(&client);
+	}
+}
+
+/* Both would switch, and Linux does not pass RTS on while the driver does. */
+static void a_driver_that_switches_itself_is_refused(void)
+{
+#ifdef __linux__
+	prepare((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS});
+	port.switches_itself = true;
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+	CHECK_INT(read_one(), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	CHECK_EVENTS(0U, CLOSED);
+	omnimodbus_client_close(&client);
+#endif
 }
 
 static void close_while_the_port_sends_releases_the_line(void)
@@ -576,13 +749,18 @@ int main(void)
 {
 	RUN(rts_is_high_from_before_the_first_bit_to_after_the_last);
 	RUN(without_delays_only_the_transmitter_counts);
+	RUN(rts_goes_low_with_the_program_if_this_frees_the_line);
 	RUN(rts_waits_for_a_driver_that_starts_late);
+	RUN(a_driver_may_say_too_early_that_all_has_left);
 	RUN(rts_can_be_low_while_the_port_sends);
 	RUN(a_function_of_the_caller_takes_the_place_of_rts);
 	RUN(a_driver_may_take_the_frame_in_parts);
+	RUN(the_line_may_return_the_sent_bytes);
 	RUN(a_slave_switches_for_its_reply_only);
 	RUN(a_port_without_rts_is_not_supported);
 	RUN(a_failure_releases_the_line_and_is_reported);
+	RUN(an_error_of_the_question_is_reported);
+	RUN(a_driver_that_switches_itself_is_refused);
 	RUN(close_while_the_port_sends_releases_the_line);
 	return check_result();
 }
