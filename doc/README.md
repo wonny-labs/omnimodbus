@@ -1,0 +1,32 @@
+# Documentation of OmniModbus
+
+This page lists every document and says who needs it. If you are new, read the [README](../README.md) and then [Getting started](getting-started.md).
+
+## Guides
+
+Each guide is about one task.
+
+| You want to | Read |
+|---|---|
+| Run the examples on Linux or in Zephyr's simulator | [Getting started](getting-started.md) |
+| Find an example | [Examples](../examples/README.md) |
+| Add the library to your program | [Add OmniModbus to a build](build.md) |
+| Read and write the data of a device | [Write a client](client.md) |
+| Offer data to clients | [Write a server](server.md) |
+| Write a master or slave, or use RS-485 | [Use a serial line](serial-line.md) |
+| Go on after a time-out or a lost connection | [Handle errors](errors.md) |
+| Write firmware | [Use OmniModbus on Zephyr](zephyr.md) |
+| Know which calls wait, use your own event loop, or use threads | [Waiting, event loops and threads](event-loop.md) |
+| Send the messages over a medium that the library does not have | [Use your own connection](own-connection.md) |
+
+## Reference
+
+- [API reference](api.md): every call, setting and result. The [headers](../include/omnimodbus) have the full contract.
+- [Security](../SECURITY.md): how to report a vulnerability, and what the library cannot protect against.
+
+## For those who change the library
+
+- [Contributing](../CONTRIBUTING.md): the rules for a change.
+- [Test OmniModbus](testing.md): all tests, and what CI runs.
+- [Requirements](requirements.md): what version 1.0 must do, and the decisions.
+- [Design](design.md): how the library works inside, and the plan.

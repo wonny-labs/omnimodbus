@@ -1,6 +1,6 @@
 # OmniModbus
 
-OmniModbus is a C99 library for Modbus on Linux and Zephyr. It is for developers whose program reads or writes the data of a Modbus device, or acts as one. This page says what the library can do today and how to start.
+OmniModbus is a C99 library for Modbus on Linux and Zephyr. It is for developers whose program reads or writes the data of a Modbus device, or acts as one.
 
 **Version 0.2.0-beta.** The features planned for 1.0 are there, the calls can still change, and the tests on real hardware are open; see [Versions](#versions).
 
@@ -15,10 +15,10 @@ OmniModbus is a C99 library for Modbus on Linux and Zephyr. It is for developers
 | RTU master (serial line) | yes | yes, 4.5 |
 | RTU slave (serial line) | yes | yes, 4.5 |
 
-- **Function codes:** 1 to 6, 15, 16, 17, 22 and 23. You can add any other code yourself.
+- **All common function codes:** 1 to 6, 15, 16, 17, 22 and 23. You can add any other code yourself.
+- **Two ways to call it:** blocking calls, one for each request; or steps for your own event loop, which do not wait, with [three exceptions](doc/event-loop.md#when-a-call-can-wait).
+- **Your program supplies all memory.** The library does not use the heap and starts no thread. On Linux, only the host name lookup of the C library may use the heap.
 - **Not there yet:** a gateway between TCP and a serial line, ASCII mode, and TLS (Modbus Security).
-- **Two ways to call it:** blocking calls, one for each request; or steps that do not wait, for your own event loop. [Three waits](doc/user-guide.md#when-a-call-can-wait) remain: the lookup of a host name, once, when you set the address of the server; with TCP on Zephyr, a short wait for a network buffer; and, with a few UART drivers on Zephyr and too few kernel ticks, a wait until the UART has taken a frame.
-- **Memory:** your program supplies all of it. The library does not use the heap; on Linux, only the host name lookup of the C library may do so. It starts no thread.
 - **Tested so far** with TCP on Linux inside one computer, on simulated serial lines, and with TCP and serial lines on Zephyr 4.5.0, in its simulator and on an emulated Arm Cortex-M3. It is not yet tested with real serial ports, RS-485 or a real Zephyr board.
 
 ## Quick start on Linux
@@ -56,21 +56,16 @@ The client prints:
 12: 33
 ```
 
-No serial port? [Getting started](doc/getting-started.md#a-serial-line-without-hardware) shows a master and a slave on a simulated line.
+## Choose a path
 
-## Quick start on Zephyr
+The calls are the same on both systems. Take the path of the system on which your program runs.
 
-You need Linux and a Zephyr environment, version 4.4 or later, in which Zephyr's own examples build, with `ZEPHYR_BASE` set. Build the server for Zephyr's simulator and start it, in the folder of the library:
-
-```sh
-cmake -G Ninja -S examples/tcp_server/zephyr -B build-zephyr-server \
-      -DBOARD=native_sim/native/64 -DZEPHYR_EXTRA_MODULES="$PWD" \
-      -DCONFIG_EXAMPLE_PORT=1502
-cmake --build build-zephyr-server
-build-zephyr-server/zephyr/zephyr.exe
-```
-
-Then use the Linux client from above in a second terminal. The output is the same. [Getting started](doc/getting-started.md#zephyr) also shows the client and a serial line on Zephyr, and what to change for a real board.
+| | Linux | Zephyr |
+|---|---|---|
+| First success | The quick start above | [A server in Zephyr's simulator](doc/getting-started.md#zephyr); no board is needed |
+| A serial line without hardware | [A master and a slave on a simulated line](doc/getting-started.md#a-serial-line-without-hardware) | [The same with Zephyr](doc/getting-started.md#a-serial-line-on-zephyr) |
+| Add it to your program | [CMake](doc/build.md#cmake) | [Zephyr module](doc/build.md#zephyr) |
+| Then | [Write a client](doc/client.md) or [a server](doc/server.md) | The same two pages, and [what differs on Zephyr](doc/zephyr.md) |
 
 ## Your first program
 
@@ -110,16 +105,17 @@ add_subdirectory(omnimodbus)
 target_link_libraries(my_program PRIVATE omnimodbus::omnimodbus)
 ```
 
-## Documentation
+## Where to read next
 
-| Page | For |
+| You want to | Read |
 |---|---|
-| [Getting started](doc/getting-started.md) | Running the examples and the tests, on Linux and Zephyr |
-| [User guide](doc/user-guide.md) | Writing your own client, server, master or slave |
-| [API reference](doc/api.md) | Finding a call, a result or a header |
-| [Requirements](doc/requirements.md) | What version 1.0 will do |
-| [Design](doc/design.md) | How the library works inside, and the plan |
-| [Security](SECURITY.md) | Reporting a vulnerability, and what the library cannot protect against |
+| Find an example to start from | [Examples](examples/README.md) |
+| Read and write the data of a device | [Write a client](doc/client.md) |
+| Offer data to clients | [Write a server](doc/server.md) |
+| Write a master or slave, or use RS-485 | [Use a serial line](doc/serial-line.md) |
+| Go on after a time-out or a lost connection | [Handle errors](doc/errors.md) |
+| Look up a call, a setting or a result | [API reference](doc/api.md) |
+| See everything, also the design and the plan | [Documentation map](doc/README.md) |
 
 ## Versions
 
@@ -132,6 +128,10 @@ Version numbers follow [Semantic Versioning](https://semver.org). Until 1.0.0, a
 | `rc` | The tests on real hardware have passed |
 
 Your program can read the version from [`version.h`](include/omnimodbus/version.h).
+
+## Contributing
+
+Ask a question or report a fault as an issue on GitHub. Read [CONTRIBUTING.md](CONTRIBUTING.md) before you change something, and [SECURITY.md](SECURITY.md) to report a vulnerability in private.
 
 ## Licence
 

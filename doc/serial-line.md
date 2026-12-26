@@ -1,0 +1,129 @@
+# Use a serial line
+
+For a developer who writes the master or a slave of a Modbus RTU line. The programs are for Linux; [on Zephyr](zephyr.md#serial-line), only the way to name the port differs.
+
+**Modbus has no login and no encryption.** Use a client or server only on a protected network; [Security](../SECURITY.md) says more.
+
+[Getting started](getting-started.md#a-serial-line-without-hardware) shows how to try a line without hardware. The library is tested on simulated lines only, not yet with real serial ports or RS-485.
+
+## Master
+
+A master is the same client on another transport. All calls, the settings and the notes of the [client guide](client.md) hold, apart from what this page says.
+
+```c
+#include <omnimodbus/client.h>
+#include <omnimodbus/serial_linux.h>
+#include <stdio.h>
+
+int main(void)
+{
+	const struct omnimodbus_serial_settings line = {.baud = 9600, .parity = OMNIMODBUS_PARITY_EVEN};
+	struct omnimodbus_serial serial;
+	struct omnimodbus_client client = {0};
+	uint16_t values[2];
+	enum omnimodbus_result result = omnimodbus_serial_linux(&serial, "/dev/ttyUSB0", &line);
+
+	if (result == OMNIMODBUS_OK) {
+		result = omnimodbus_client_open(&client, &serial.transport, NULL);
+	}
+	if (result == OMNIMODBUS_OK) {
+		/* Unit 17, two registers from address 100. */
+		result = omnimodbus_read_holding_registers(&client, 17, 100, 2, values);
+	}
+	if (result == OMNIMODBUS_OK) {
+		printf("%u %u\n", values[0], values[1]);
+	} else {
+		fprintf(stderr, "%s\n", omnimodbus_result_text(result));
+	}
+	omnimodbus_client_close(&client);
+	return result == OMNIMODBUS_OK ? 0 : 1;
+}
+```
+
+[`examples/rtu_master`](../examples/rtu_master) is a whole program with a command line.
+
+- **Line settings:** all devices on a line need the same. The defaults are those of the specification: 19200 baud, even parity, 1 stop bit. If the driver cannot do what you set, the first request returns `OMNIMODBUS_ERROR_NOT_SUPPORTED`.
+- **RS-485:** most USB adapters switch between sending and receiving by themselves; keep the default mode for them. For a port whose driver switches with RTS, set `mode` to `OMNIMODBUS_SERIAL_RS485`. If the first request then returns `OMNIMODBUS_ERROR_NOT_SUPPORTED`, the driver cannot do it, and [the library can](#rs-485-without-the-help-of-the-driver).
+- **Unit:** 1 to 247. A write to unit 0, `OMNIMODBUS_RTU_BROADCAST`, goes to all slaves. None of them replies, so `OMNIMODBUS_OK` then says only that it was sent. The specification reserves the units 248 to 255; if a device uses one all the same, set `unit_max` to 255 in the settings of the client.
+- **Time for the reply:** set `reply_ms` longer than the slowest device needs. RTU has no transaction identifier, so a reply that comes later can pass for the reply to the next request. It must also be longer than both RTS delays together.
+- **After a damaged reply**, the call returns at once, but the next request goes out only when the time for the reply is over. Until then, the right reply could still come. Keep the client open: closing it forgets this wait.
+- **Echo:** some RS-485 circuits return the sent bytes. Set `local_echo` for them. Without it, the echo of code 5 or 6 can pass for the reply, although no device may have carried out the write.
+- **USB adapters** can hold bytes back for up to 16 ms, so a pause of up to 20 ms inside a reply is accepted. `piece_gap_ms` changes this.
+- **Lines without real timing,** such as pseudo terminals: a reply that comes before the request could have left at the set baud rate is dropped. If a simulated slave answers too fast, set a high baud rate, or use [`tests/pty_pair.c`](../tests/pty_pair.c), which delays the bytes as a real line does.
+- **One master:** the library does not notice another program on the same port.
+
+## Slave
+
+A slave is the same server on another transport. The tables, your own data functions and `begin` and `end` work as [on TCP](server.md).
+
+```c
+#include <omnimodbus/serial_linux.h>
+#include <omnimodbus/server.h>
+#include <stdio.h>
+#include <string.h>
+
+static uint16_t registers[100];
+static struct omnimodbus_tables tables = {.holding_registers = {registers, 0, 100}};
+static struct omnimodbus_server_connection connection; /* one, because there is one line */
+
+int main(void)
+{
+	const struct omnimodbus_serial_settings line = {.baud = 9600, .parity = OMNIMODBUS_PARITY_EVEN};
+	const struct omnimodbus_server_settings settings = {
+		.callbacks = &omnimodbus_table_callbacks,
+		.context = &tables,
+		.connections = &connection,
+		.connection_count = 1,
+		.unit = 17,
+	};
+	struct omnimodbus_serial serial;
+	struct omnimodbus_server server = {0};
+	enum omnimodbus_result result = omnimodbus_serial_linux(&serial, "/dev/ttyUSB0", &line);
+
+	if (result == OMNIMODBUS_OK) {
+		result = omnimodbus_server_open(&server, &serial.transport, &settings);
+	}
+	while (result == OMNIMODBUS_OK) {
+		/* Your own work, for much less than half a second. */
+		result = omnimodbus_server_run(&server, 1000);
+	}
+	fprintf(stderr, "%s\n", omnimodbus_result_text(result));
+	if (result == OMNIMODBUS_ERROR_SYSTEM) {
+		/* For example that there is no such port. */
+		fprintf(stderr, "%s\n", strerror(serial.transport.system_error));
+	}
+	omnimodbus_server_close(&server);
+	return 1;
+}
+```
+
+[`examples/rtu_slave`](../examples/rtu_slave) is a whole program with all four tables and a command line. The line settings, RS-485 and USB adapters are as for the [master](#master).
+
+- **Unit:** needed, 1 to 247, and different for each slave on the line. For one of the reserved units 248 to 255, set `unit_max` to 255 too. The slave ignores requests to other units. It carries out writes to unit 0, the broadcast, and never replies to them. Your data functions see which unit a request has.
+- **Old requests are dropped.** A reply that comes too late would disturb the other units. So a reply begins at most 500 ms after the request, or not at all; `request_age_ms` changes this. With RS-485, the delay before the first bit comes on top. Linux does not tell when a byte came in, so the slave counts from its last look at the line, and looks at least every 250 ms. If your program or a data function takes longer than about 200 ms, the slave can drop a request that is still in time. It does not look while it replies, so with long replies at 4800 baud or below, a program that is busy when the reply ends can also lose the next request; a longer `request_age_ms` prevents this. **A write whose data function took too long is carried out without a reply.**
+- **Damaged bytes** are dropped, together with everything up to the next pause of 20 ms. The slave also waits for such a pause after it opens the port.
+- **Echo:** set `local_echo` if the line returns the sent bytes. Without it, the slave takes its own reply to code 5, 6 or 22 for a new request, and writes again for ever.
+- **Failures:** `omnimodbus_server_open()` reports a port that does not open. If the port fails later, for example because the adapter was pulled out, or if a reply has not left within 5 s, `omnimodbus_server_run()` returns an error. The latter also happens if your program does not call it for 5 s after a reply has begun. Then close the server and open it again.
+
+## RS-485 without the help of the driver
+
+This is for Linux, for master and slave. With `OMNIMODBUS_SERIAL_RTS`, the library itself makes RTS high before it sends, and low when the last bit has left. Use it only if `OMNIMODBUS_SERIAL_RS485` does not work. It is not yet tested with a real transceiver.
+
+```c
+#include <omnimodbus/serial_linux.h>
+
+const struct omnimodbus_serial_settings line = {
+	.baud = 9600,
+	.mode = OMNIMODBUS_SERIAL_RTS,
+	.rts_after_ms = 1,
+};
+```
+
+- **It is less exact.** The line is released up to about 2 ms after the last bit, or later on a busy computer. The start of a reply that comes earlier is lost. If requests time out, check first whether the device can wait longer before it replies.
+- **Level:** if your circuit sends while RTS is low, set `rts_on_send` to `OMNIMODBUS_RTS_LOW`.
+- **Delays:** `rts_before_ms` gives the transceiver time to switch on. Set `rts_after_ms` if the last characters of your frames are cut off: some drivers, often those of USB adapters, cannot tell when the last bit has left.
+- **Step on time.** With your own event loop, step at the deadline: until then, the port holds the line, and no other device can send. The blocking calls do this by themselves.
+- **When it cannot release the line:** if the program is killed while it sends, the line can stay taken until the port is opened again. With RTS high while sending, the system usually makes RTS low by itself.
+- **Another pin than RTS:** set `set_direction` to your own function, for example for a GPIO. The library calls it with `true` before it sends and with `false` after that, and when the port opens. It returns 0, or an `errno` value, and must not wait. If it cannot switch to receiving, also when the port closes, your program must release the line itself.
+- **Closing while the port sends** releases the line at once and cuts the frame off.
+- **`OMNIMODBUS_ERROR_NOT_SUPPORTED`** means that the port has no RTS that a program can switch, or that the driver switches already, for example because the devicetree says so. Then use `OMNIMODBUS_SERIAL_RS485`.
