@@ -688,7 +688,7 @@ static void a_message_of_unknown_length_has_at_most_256_bytes(void)
 		  OMNIMODBUS_ERROR_FRAME_TOO_LONG);
 }
 
-/* A slave as doc/user-guide.md describes it, with the receive buffer of the design. */
+/* A slave as doc/own-connection.md describes it, with the receive buffer of the design. */
 struct slave {
 	uint8_t unit;
 	uint8_t buffer[264];

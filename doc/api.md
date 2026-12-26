@@ -1,6 +1,6 @@
 # API reference of OmniModbus
 
-For a developer who looks for a call, a setting or a result. This page lists what each header has. **The header holds the full contract** of each call: its arguments, limits and results. To learn how to use the calls, read the [user guide](user-guide.md).
+For a developer who looks for a call, a setting or a result. This page lists what each header has. **The header holds the full contract** of each call: its arguments, limits and results. The [guides](README.md#guides) show how to use the calls.
 
 `#include <omnimodbus.h>` brings in every header that your system has. All names start with `omnimodbus_` or `OMNIMODBUS_`.
 
@@ -141,11 +141,11 @@ In the settings, 0 means the default. `callbacks`, `connections` and `connection
 
 ## `tcp.h`
 
-[Header](../include/omnimodbus/tcp.h). On Zephyr, a call can [wait for a short time](user-guide.md#exception-2-tcp-on-zephyr-without-a-free-network-buffer).
+[Header](../include/omnimodbus/tcp.h). On Zephyr, a call can [wait for a short time](event-loop.md#exception-2-tcp-on-zephyr-without-a-free-network-buffer).
 
 | Name | Purpose |
 |---|---|
-| `omnimodbus_tcp_client()` | Stores the address of a server. It [waits](user-guide.md#exception-1-the-lookup-of-a-host-name) if it must look up a name |
+| `omnimodbus_tcp_client()` | Stores the address of a server. It [waits](event-loop.md#exception-1-the-lookup-of-a-host-name) if it must look up a name |
 | `omnimodbus_tcp_server()` | Stores the address on which a server listens |
 | `omnimodbus_tcp_port()` | The port on which a server listens now |
 | `omnimodbus_tcp_poll_entries()` | What to wait for, for your own `poll()` |
@@ -184,7 +184,7 @@ In the settings, 0 means the default. Pass `NULL` for all defaults. There are al
 
 ## `serial_zephyr.h`
 
-[Header](../include/omnimodbus/serial_zephyr.h). It needs `CONFIG_OMNIMODBUS_SERIAL`, which is on when `CONFIG_UART_INTERRUPT_DRIVEN` is. With a few UART drivers, the step that sends can [wait](user-guide.md#exception-3-a-serial-line-on-zephyr-with-a-pl011-or-ambiq-uart).
+[Header](../include/omnimodbus/serial_zephyr.h). It needs `CONFIG_OMNIMODBUS_SERIAL`, which is on when `CONFIG_UART_INTERRUPT_DRIVEN` is. With a few UART drivers, the step that sends can [wait](event-loop.md#exception-3-a-serial-line-on-zephyr-with-a-pl011-or-ambiq-uart).
 
 | Name | Purpose |
 |---|---|
