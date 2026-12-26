@@ -352,8 +352,12 @@ static int begin_listen(struct omb_tcp *tcp)
 
 static enum omb_result server_open(void *context)
 {
-	int error = begin_listen(context);
+	int error;
 
+	if (slot_of(context, OMB_LISTENER)->entry.fd != NO_SOCKET) {
+		return OMB_ERROR_ARGUMENT;
+	}
+	error = begin_listen(context);
 	return error == 0 ? OMB_OK : system_error(context, error);
 }
 

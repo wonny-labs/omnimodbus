@@ -593,6 +593,44 @@ static void no_socket_is_left_open(void)
 	CHECK_INT(open_descriptors(), before);
 }
 
+/* An open server goes on when a program opens it, or its transport, once more. */
+static void a_second_open_is_refused_and_the_server_goes_on(void)
+{
+	struct omb_server other = {0};
+	struct omb_server_settings settings;
+	struct omb_server_connection others[1];
+	unsigned int before = open_descriptors();
+	unsigned int while_open;
+	uint16_t port;
+	int peer;
+
+	open_default("127.0.0.1");
+	port = omb_tcp_port(&station.tcp);
+	peer = connect_here();
+	check_exchange(peer);
+	while_open = open_descriptors();
+	settings = station.server.settings;
+
+	CHECK_INT(omb_server_open(&station.server, &station.tcp.transport, &settings),
+		  OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_server_open(&other, &station.tcp.transport, &settings), OMB_ERROR_ARGUMENT);
+	settings.connections = others;
+	settings.connection_count = 1U;
+	CHECK_INT(omb_server_open(&other, &station.tcp.transport, &settings), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_server_step(&other), OMB_ERROR_ARGUMENT);
+	omb_server_close(&other);
+
+	CHECK_INT(open_descriptors(), while_open);
+	CHECK_INT(omb_tcp_port(&station.tcp), port);
+	CHECK_INT(omb_tcp_poll_entries(&station.tcp, NULL, 0), 2);
+	if (omb_tcp_poll_entries(&station.tcp, NULL, 0) == 2U && station.server.transport != NULL) {
+		check_exchange(peer);
+	}
+	omb_server_close(&station.server);
+	(void)close(peer);
+	CHECK_INT(open_descriptors(), before);
+}
+
 #define PAIRS 4U
 #define TURNS 25U
 
@@ -695,6 +733,7 @@ int main(void)
 	RUN(without_a_descriptor_the_clients_go_on_and_new_ones_come_later);
 	RUN(more_slots_than_poll_takes_are_an_error);
 	RUN(no_socket_is_left_open);
+	RUN(a_second_open_is_refused_and_the_server_goes_on);
 	RUN(one_thread_runs_four_clients_and_four_servers);
 	return check_result();
 }

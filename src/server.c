@@ -340,20 +340,23 @@ enum omb_result omb_server_open(struct omb_server *server, struct omb_transport 
 	if (transport->framing != OMB_FRAMING_TCP) {
 		return OMB_ERROR_NOT_SUPPORTED;
 	}
-	if (transport->ops->accept == NULL ||
+	/* An open server would lose its sockets. */
+	if (transport->ops->accept == NULL || server->transport != NULL ||
 	    settings->connection_count > transport->channel_count) {
 		return OMB_ERROR_ARGUMENT;
 	}
 	*server = (struct omb_server){.transport = transport, .settings = *settings};
+	result = step_opening(server);
+	if (result != OMB_OK) {
+		*server = (struct omb_server){0};
+		return result;
+	}
+	/* Not before: if the transport is open already, they may be in use. */
 	for (size_t i = 0U; i < settings->connection_count; i++) {
 		settings->connections[i].phase = FREE;
 		settings->connections[i].in_message = false;
 	}
-	result = step_opening(server);
-	if (result != OMB_OK) {
-		*server = (struct omb_server){0};
-	}
-	return result;
+	return OMB_OK;
 }
 
 void omb_server_close(struct omb_server *server)

@@ -53,7 +53,8 @@ struct omb_received {
 struct omb_transport_ops {
 	uint64_t (*now_us)(void *context);
 	/* Starts to open, or continues: OMB_PENDING while it goes on. After any other error, and
-	 * after close(), the next call starts again. For a TCP server, this starts to listen. */
+	 * after close(), the next call starts again. For a TCP server, this starts to listen;
+	 * OMB_ERROR_ARGUMENT if it listens already, and then nothing changes. */
 	enum omb_result (*open)(void *context);
 
 	/* TCP server only; NULL otherwise. accept() takes one new client from the system and tells
