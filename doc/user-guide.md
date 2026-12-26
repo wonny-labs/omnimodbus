@@ -244,9 +244,9 @@ enum omnimodbus_result prepare(struct omnimodbus_serial *serial)
 - **RS-485:** leave out a pin that your transceiver does not have, or both if it switches by itself. If the UART switches the direction in hardware, set `mode` to `OMNIMODBUS_SERIAL_RS485` and give no pins; few drivers can do this. The pins change in interrupts, so they cannot be on an expander behind I2C or SPI.
 - **Echo:** with a receiver enable, the receiver is off while the port sends, so `local_echo` is refused together with it.
 - **Clock:** above 19200 baud, a frame ends after 1.75 ms of silence. Set `CONFIG_SYS_CLOCK_TICKS_PER_SEC` to 2000 or more. With fewer ticks, replies come later.
-- **Drivers for the PL011 and Ambiq:** the call that sends can wait until the UART has taken the whole frame, if its FIFO lasts less than two kernel ticks. That is the case at 2000 ticks with a FIFO of 16 characters above 176000 baud, or with a FIFO that is switched off. Set more ticks.
-- **Damaged characters:** the library asks the driver for parity, framing and overrun errors. The drivers of the Kinetis UART, as on the FRDM-K64F, and of the Renesas RA SAU would lose bytes by that, so `CONFIG_OMNIMODBUS_SERIAL_ERROR_CHECK` is off with them. Then only the checksum finds a damaged frame.
-- **Buffer:** the port holds `CONFIG_OMNIMODBUS_SERIAL_BUFFER_SIZE` bytes, 112 by default, until your program takes them. The library wakes your thread when half of them are there. At 115200 baud, the thread then has 4.8 ms before bytes are lost. A slower thread needs a larger buffer.
+- **Drivers for the PL011 and Ambiq:** with too few kernel ticks, the call that sends waits; see [exception 3](#exception-3-a-serial-line-on-zephyr-with-a-pl011-or-ambiq-uart).
+- **Damaged characters:** the library asks the driver for parity, framing and overrun errors. The drivers of the Kinetis UART, as on the FRDM-K64F, and of the Renesas RA SAU would lose bytes by that, so `CONFIG_OMNIMODBUS_SERIAL_ERROR_CHECK` is off with them. Then only the checksum finds a damaged frame, and a frame whose only fault is a parity bit is accepted.
+- **Buffer:** the port holds `CONFIG_OMNIMODBUS_SERIAL_BUFFER_SIZE` bytes, 256 by default, until your program takes them. That is enough for the longest frame. The library wakes your thread when half of them are there. If more bytes follow, the thread then has 11 ms at 115200 baud before bytes are lost. A slower thread needs a larger buffer. A smaller one saves memory.
 - **UART with a hardware buffer:** if it interrupts only after several characters, a frame seems to have gaps. Set `piece_gap_ms` to the time of these characters. It is 0 by default, and a pause inside a frame then ends it, unlike on Linux.
 - **Old requests:** the port knows when each byte came in, so the slave does not need to look at a quiet line.
 - **Line settings:** a UART driver that cannot change them keeps those of the devicetree. The library compares the two if the driver tells them. If it does not, nothing notices a difference.
@@ -257,7 +257,7 @@ enum omnimodbus_result prepare(struct omnimodbus_serial *serial)
 |---|---|
 | A request such as `omnimodbus_read_holding_registers()` | For the reply, within the time limits of the client's settings |
 | `omnimodbus_server_run()` | Until there is something to do, for at most the time that you give |
-| Every other call of a client or server and its connection, also `omnimodbus_client_step()`, `omnimodbus_server_step()` and the calls that open and close | Never, with the two exceptions below, and some UARTs on Zephyr ([PL011 and Ambiq](#serial-line-on-zephyr)) |
+| Every other call of a client or server and its connection, also `omnimodbus_client_step()`, `omnimodbus_server_step()` and the calls that open and close | Never, with the three exceptions below |
 
 Closing a serial port discards what is not sent yet, so that it does not wait for it. This is not verified with every Linux driver.
 
@@ -275,6 +275,15 @@ When Zephyr's own network has no free buffer, it waits for one, although the lib
 - **The waits add up:** one step serves all connections of a server, and each can wait. So a step of a server with many clients can need much longer. The same holds for a client that tries several addresses.
 - **What to do:** set the option to 10, as the examples do, and give the network enough buffers (`CONFIG_NET_BUF_TX_COUNT`, `CONFIG_NET_PKT_TX_COUNT`).
 - **If no buffer comes:** a send is tried again until the time limit of the request or reply. A connection that cannot be opened for this reason fails with `OMNIMODBUS_ERROR_SYSTEM` and `ENOBUFS`.
+
+### Exception 3: a serial line on Zephyr with a PL011 or Ambiq UART
+
+The drivers of these UARTs call the library in a loop when it begins to send. If the FIFO of the UART lasts less than two kernel ticks, the step that sends waits until the UART has taken the whole frame. That is the case at 2000 ticks per second with a FIFO of 16 characters above 176000 baud, or with a FIFO that is switched off.
+
+- **Limit:** about the time of the frame on the line. If the UART stops, the wait ends 10 characters or 20 ms, whichever is longer, after the calculated end, and the request or the server ends with an error.
+- **Other threads:** interrupts and threads that are more urgent than the one that sends still run. Less urgent ones do not.
+- **With `local_echo`:** your thread cannot take the echo during the wait. The default buffer holds any echo. If you set `CONFIG_OMNIMODBUS_SERIAL_BUFFER_SIZE` to less than the echo, a part of it is lost, and it counts as damaged.
+- **To avoid it,** set a higher `CONFIG_SYS_CLOCK_TICKS_PER_SEC`.
 
 Your own callbacks also count: while one runs, the server and all its clients wait.
 

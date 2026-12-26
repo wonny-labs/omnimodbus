@@ -7,7 +7,8 @@
  * two forms:
  *   - blocking: omnimodbus_server_run() in a loop;
  *   - steps: omnimodbus_server_step(), which never waits, for a program with its own event loop.
- *     For TCP on Zephyr, tcp.h names an exception to every "never waits" of this file.
+ *     On Zephyr, tcp.h and serial_zephyr.h each name an exception to every "never waits" of this
+ *     file.
  *
  * The data are either arrays, with omnimodbus_table_callbacks below, or come from your own
  * functions; see struct omnimodbus_server_callbacks in pdu.h.

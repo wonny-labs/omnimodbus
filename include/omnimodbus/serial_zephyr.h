@@ -106,7 +106,7 @@ struct omnimodbus_serial {
 	uint16_t clean;
 	uint16_t frame_length;
 	uint16_t filled; /* what the UART has of the frame */
-	uint16_t room;   /* characters that it takes; only if the timer must refill it, else 0 */
+	uint16_t room;   /* characters that it took first, when it was empty */
 	atomic_t enabling; /* a call that enables the transmit interrupt has not returned */
 	const uint8_t *frame;
 	uint64_t last_byte_us;
@@ -137,13 +137,18 @@ struct omnimodbus_serial {
  *
  * The driver tells the library about parity, framing and overrun errors with uart_err_check(). Only the
  * checksum protects a frame if the driver has no such function, or without
- * CONFIG_OMNIMODBUS_SERIAL_ERROR_CHECK, which is off for drivers that lose bytes in it. If a driver
- * never clears an error that it has reported, the next one of its kind goes unnoticed.
+ * CONFIG_OMNIMODBUS_SERIAL_ERROR_CHECK, which is off for drivers that lose bytes in it (Kinetis UART,
+ * Renesas RA SAU). A frame whose only fault is a parity bit is then accepted. Many drivers never clear
+ * an error that they have reported, so one that is reported again without a break counts only once.
+ * With every driver, a repeated error can therefore go unnoticed, and the checksum protects the frame.
  *
  * No call waits for the line, with one exception: the drivers of the PL011 and of Ambiq call the
  * library in a loop when it begins to send. If their FIFO lasts less than two ticks of the kernel, the
- * step that sends waits until the UART has taken the whole frame. A higher
- * CONFIG_SYS_CLOCK_TICKS_PER_SEC avoids this.
+ * step that sends waits until the UART has taken the whole frame, or until the time limit below. More
+ * urgent threads and interrupts still run during this wait. With local_echo, the thread cannot take the
+ * echo meanwhile, so one that is longer than CONFIG_OMNIMODBUS_SERIAL_BUFFER_SIZE is lost in part and
+ * counts as damaged; the default is enough for any echo. A higher CONFIG_SYS_CLOCK_TICKS_PER_SEC
+ * avoids the wait.
  *
  * If the UART does not send, the library releases the line at the latest 20 ms or 10 characters after
  * the calculated end of the frame, and the request or the server ends with OMNIMODBUS_ERROR_SYSTEM

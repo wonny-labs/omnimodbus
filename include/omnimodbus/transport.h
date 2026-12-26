@@ -44,7 +44,7 @@ struct omnimodbus_received {
 };
 
 /* The functions of a transport. Only wait() waits; every other one returns at once.
- * tcp.h names an exception for TCP on Zephyr.
+ * On Zephyr, tcp.h and serial_zephyr.h each name an exception.
  *
  * A channel is one connection. A client and a serial line use channel 0; a TCP server uses the
  * channels from 0 to channel_count - 1, and OMNIMODBUS_LISTENER. All times are microseconds of one

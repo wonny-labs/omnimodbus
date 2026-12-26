@@ -181,7 +181,7 @@ In the settings, 0 means the default. Pass `NULL` for all defaults. There are al
 
 ## `serial_zephyr.h`
 
-[Header](../include/omnimodbus/serial_zephyr.h). It needs `CONFIG_OMNIMODBUS_SERIAL`, which is on when `CONFIG_UART_INTERRUPT_DRIVEN` is.
+[Header](../include/omnimodbus/serial_zephyr.h). It needs `CONFIG_OMNIMODBUS_SERIAL`, which is on when `CONFIG_UART_INTERRUPT_DRIVEN` is. With a few UART drivers, the step that sends can [wait](user-guide.md#exception-3-a-serial-line-on-zephyr-with-a-pl011-or-ambiq-uart).
 
 | Name | Purpose |
 |---|---|

@@ -6,8 +6,8 @@
  * serial_linux.h or serial_zephyr.h. There are two forms of the same calls:
  *   - blocking: one call for each request, which returns its result;
  *   - steps: omnimodbus_client_start(), then omnimodbus_client_step() until the result is there. A
- *     step never waits, so one thread can run many clients in its own event loop. For TCP on
- *     Zephyr, tcp.h names an exception to every "never waits" of this file.
+ *     step never waits, so one thread can run many clients in its own event loop. On Zephyr,
+ *     tcp.h and serial_zephyr.h each name an exception to every "never waits" of this file.
  *
  * One client has one open request at a time, and belongs to one thread at a time. It allocates
  * nothing. The calls may change with each 0.x release.
