@@ -156,7 +156,7 @@ The limit of 30 lines in API-1 and SRV-2 counts the Modbus part, without the com
 | ID | Requirement | Release | Accepted when |
 |---|---|---|---|
 | SEC-1 | No received byte sequence causes a wrong memory access, an endless loop or a wait without a limit | 1.0 | QUA-2 and QUA-8 |
-| SEC-2 | A client that stops inside a message, or does not read its replies, loses its connection after a time limit | 1.0 | Unit test of both cases |
+| SEC-2 | A client that stops inside a message, or whose replies the system can no longer take, loses its connection after a time limit | 1.0 | Unit test of both cases |
 | SEC-3 | When all connections are in use, a new client gets the place of the one that was idle longest, if that one was idle for a settable time. Otherwise the server refuses the new client | 1.0 | Unit test: with an idle connection and without one |
 | SEC-4 | The application can refuse a client by its address before the server reads any data | 1.0 | Unit test |
 | SEC-5 | A server listens only on the address that the caller names; "all addresses" must be written out | 1.0 | Unit test: no address gives an error |
