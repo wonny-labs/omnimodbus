@@ -1,0 +1,59 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# QUA-8: runs each fuzz target with libFuzzer, AddressSanitizer and UndefinedBehaviorSanitizer. Started
+# by hand before a release: "Run workflow" on the Actions page, or gh workflow run fuzz.yml. A run
+# with the default time takes about 8 x 62 minutes of runner time. After a finding, the input that
+# caused it is in the artifact of the job.
+name: Fuzz
+
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds for each of the 8 targets, at most 4800
+        type: number
+        default: 3600
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [reply_check, request, rtu_client, rtu_requests, rtu_server, tcp_client, tcp_decoder,
+                 tcp_server]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check that the matrix has every target
+        run: test "$(ls tests/fuzz/fuzz_*.c | wc -l)" -eq "${{ strategy.job-total }}"
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DOMNIMODBUS_LIBFUZZER=ON -DOMNIMODBUS_SANITIZERS=address,undefined
+          cmake --build build --parallel --target "omnimodbus_fuzz_${{ matrix.target }}"
+
+      # An input that takes longer than 10 s counts as an endless loop (SEC-1).
+      - name: Fuzz
+        env:
+          SECONDS_PER_TARGET: ${{ inputs.seconds }}
+        run: |
+          mkdir findings corpus
+          "build/tests/omnimodbus_fuzz_${{ matrix.target }}" -max_total_time="$SECONDS_PER_TARGET" \
+            -timeout=10 -print_final_stats=1 -artifact_prefix=findings/ corpus
+
+      - name: Keep the input of a finding
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: finding-${{ matrix.target }}
+          path: findings/
+          if-no-files-found: ignore

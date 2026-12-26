@@ -17,10 +17,10 @@ target_compile_options(omnimodbus PRIVATE -Wconversion -Wshadow)
 set(tests client convert random result rtu_client rtu_frame rtu_random rtu_server
   server tables tcp_client tcp_client_calls tcp_frame tcp_server umbrella version)
 if(UNIX)
-  # The two with sockets use the loopback interface only. server_lock has a second thread.
-  # serial_port and serial_server have a pseudo terminal.
+  # The three with sockets use the loopback interface only. server_lock has a second thread, and
+  # threads has eight. serial_port, serial_server and threads have pseudo terminals.
   list(APPEND tests serial_calls serial_port serial_rts serial_server server_lock
-    tcp_server_socket tcp_socket)
+    tcp_server_socket tcp_socket threads)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND tests serial_baud)
@@ -35,9 +35,10 @@ target_compile_definitions(omnimodbus_test_version PRIVATE
 if(UNIX)
   find_package(Threads REQUIRED)
   target_link_libraries(omnimodbus_test_server_lock PRIVATE Threads::Threads)
+  target_link_libraries(omnimodbus_test_threads PRIVATE Threads::Threads)
   # Ends a test that hangs.
   set_tests_properties(omnimodbus.serial_port omnimodbus.serial_server omnimodbus.server_lock
-    omnimodbus.tcp_server_socket omnimodbus.tcp_socket PROPERTIES TIMEOUT 60)
+    omnimodbus.tcp_server_socket omnimodbus.tcp_socket omnimodbus.threads PROPERTIES TIMEOUT 60)
 endif()
 
 # Every combination of the parts that a build can leave out. This builds the library 16 more times.
@@ -145,7 +146,7 @@ if(UNIX)
   endif()
 
   # Client and server of this library against each other, over TCP and over a serial line.
-  foreach(role IN ITEMS client server)
+  foreach(role IN ITEMS client other_codes_client server)
     add_executable(omnimodbus_interop_${role} interop/${role}.c)
     target_link_libraries(omnimodbus_interop_${role} PRIVATE omnimodbus)
   endforeach()
@@ -154,7 +155,13 @@ if(UNIX)
   add_test(NAME omnimodbus.interop_rtu
     COMMAND omnimodbus_pty_pair $<TARGET_FILE:omnimodbus_interop_server> -d {a} 17
       -- $<TARGET_FILE:omnimodbus_interop_client> {b} 17)
-  set_tests_properties(omnimodbus.interop_rtu omnimodbus.interop_tcp PROPERTIES TIMEOUT 60)
+  add_test(NAME omnimodbus.interop_other_codes_tcp
+    COMMAND omnimodbus_interop_server $<TARGET_FILE:omnimodbus_interop_other_codes_client> {port})
+  add_test(NAME omnimodbus.interop_other_codes_rtu
+    COMMAND omnimodbus_pty_pair $<TARGET_FILE:omnimodbus_interop_server> -d {a} 17
+      -- $<TARGET_FILE:omnimodbus_interop_other_codes_client> {b} 17)
+  set_tests_properties(omnimodbus.interop_rtu omnimodbus.interop_tcp
+    omnimodbus.interop_other_codes_rtu omnimodbus.interop_other_codes_tcp PROPERTIES TIMEOUT 60)
 
   # Interop against libmodbus, if it is installed. Only the programs libmodbus_* link it (LGPL).
   find_path(OMNIMODBUS_LIBMODBUS_INCLUDE_DIR modbus.h PATH_SUFFIXES modbus)
@@ -186,5 +193,34 @@ if(UNIX)
       PROPERTIES TIMEOUT 60)
   else()
     message(STATUS "Interop tests: left out, because libmodbus is not installed")
+  endif()
+
+  # Interop against pymodbus for the function codes that libmodbus does not serve (FC-7), if the
+  # Python on the path has it; pymodbus-requirements.txt says which version.
+  find_program(OMNIMODBUS_PYTHON python3)
+  set(pymodbus_missing 1)
+  if(OMNIMODBUS_PYTHON)
+    execute_process(COMMAND ${OMNIMODBUS_PYTHON} -c "import pymodbus.client, serial"
+      RESULT_VARIABLE pymodbus_missing OUTPUT_QUIET ERROR_QUIET)
+  endif()
+  if(pymodbus_missing EQUAL 0)
+    message(STATUS "Interop tests: with pymodbus of ${OMNIMODBUS_PYTHON}")
+    set(peer ${OMNIMODBUS_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/interop/pymodbus_peer.py)
+    add_test(NAME omnimodbus.interop_pymodbus_tcp_client
+      COMMAND ${peer} server $<TARGET_FILE:omnimodbus_interop_other_codes_client> {port})
+    add_test(NAME omnimodbus.interop_pymodbus_tcp_server
+      COMMAND omnimodbus_interop_server ${peer} client {port})
+    add_test(NAME omnimodbus.interop_pymodbus_rtu_master
+      COMMAND omnimodbus_pty_pair ${peer} server -d {a}
+        -- $<TARGET_FILE:omnimodbus_interop_other_codes_client> {b} 17)
+    add_test(NAME omnimodbus.interop_pymodbus_rtu_slave
+      COMMAND omnimodbus_pty_pair $<TARGET_FILE:omnimodbus_interop_server> -d {a} 17
+        -- ${peer} client {b} 17)
+    set_tests_properties(omnimodbus.interop_pymodbus_rtu_master
+      omnimodbus.interop_pymodbus_rtu_slave
+      omnimodbus.interop_pymodbus_tcp_client omnimodbus.interop_pymodbus_tcp_server
+      PROPERTIES TIMEOUT 60)
+  else()
+    message(STATUS "Interop tests: without pymodbus, because python3 does not have it")
   endif()
 endif()

@@ -1,0 +1,56 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# PLT-1: scripts/test-linux.sh on 32-bit Arm with glibc and with musl, and on x86-64 with musl. ci.yml
+# has x86-64 with glibc. The emulator QEMU runs the Arm containers, which is slow, so this runs only
+# for main and by hand.
+name: Platforms
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ALPINE: alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+  DEBIAN: debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+
+jobs:
+  platforms:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user-static
+
+      - name: x86-64 with musl
+        run: |
+          docker run --rm --platform linux/amd64 -v "$PWD:/src:ro" "$ALPINE" sh -ec '
+            apk add --no-cache build-base cmake linux-headers
+            sh /src/scripts/test-linux.sh /tmp/build'
+
+      - name: 32-bit Arm with musl
+        run: |
+          docker run --rm --platform linux/arm/v7 -v "$PWD:/src:ro" "$ALPINE" sh -ec '
+            apk add --no-cache build-base cmake linux-headers
+            sh /src/scripts/test-linux.sh /tmp/build'
+
+      - name: 32-bit Arm with glibc
+        run: |
+          docker run --rm --platform linux/arm/v7 -v "$PWD:/src:ro" "$DEBIAN" sh -ec '
+            apt-get update
+            apt-get install -y --no-install-recommends build-essential cmake
+            sh /src/scripts/test-linux.sh /tmp/build'
