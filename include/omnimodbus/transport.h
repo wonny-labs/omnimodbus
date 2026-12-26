@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * How a client or server reaches its connection or serial line. tcp.h supplies such a transport.
- * Implement this interface only to use another system or medium; every call of client.h then works
- * on it. It may change with each 0.x release.
+ * Implement this interface only to use another system or medium; every call of client.h and server.h
+ * then works on it. It may change with each 0.x release.
  */
 #ifndef OMNIMODBUS_TRANSPORT_H_
 #define OMNIMODBUS_TRANSPORT_H_
@@ -31,6 +31,10 @@ enum omb_framing {
 #define OMB_WANT_RECEIVE 0x01U /* received bytes or the end of the connection */
 #define OMB_WANT_SEND    0x02U /* send() would take bytes */
 
+/* The channel of a TCP server for new clients. Only want() and close() get it: OMB_WANT_RECEIVE
+ * waits for a new client, and close() stops listening. */
+#define OMB_LISTENER SIZE_MAX
+
 struct omb_received {
 	size_t count; /* may be 0 */
 	/* When the last of these bytes came in. If more bytes wait because size was too small, the
@@ -41,19 +45,25 @@ struct omb_received {
 
 /* The functions of a transport. Only wait() waits; every other one returns at once.
  *
- * A channel is one connection. A client and a serial line use channel 0. All times are microseconds
- * of one clock that never goes back.
+ * A channel is one connection. A client and a serial line use channel 0; a TCP server uses the
+ * channels from 0 to channel_count - 1, and OMB_LISTENER. All times are microseconds of one clock
+ * that never goes back.
  *
  * A function that returns OMB_ERROR_SYSTEM stores the reason in omb_transport.system_error. */
 struct omb_transport_ops {
 	uint64_t (*now_us)(void *context);
 	/* Starts to open, or continues: OMB_PENDING while it goes on. After any other error, and
-	 * after close(), the next call starts again. */
+	 * after close(), the next call starts again. For a TCP server, this starts to listen. */
 	enum omb_result (*open)(void *context);
 
 	/* TCP server only; NULL otherwise. accept() takes one new client from the system and tells
-	 * its address, or returns OMB_PENDING when there is none. Then exactly one of the other two
-	 * follows. */
+	 * its address. Then exactly one of the other two follows: assign() makes the client the
+	 * connection of a closed channel, and reject() closes it.
+	 *
+	 * The other results of accept(): OMB_PENDING when there is no new client, also when one gave
+	 * up in the meantime. OMB_ERROR_BUSY when the system has no descriptor or memory for it now;
+	 * the server then asks again after a pause. Any other error when no client can come any
+	 * more. */
 	enum omb_result (*accept)(void *context, struct omb_address *peer);
 	void (*assign)(void *context, size_t channel);
 	void (*reject)(void *context);
@@ -85,6 +95,7 @@ struct omb_transport {
 	const struct omb_transport_ops *ops;
 	void *context; /* for the functions above */
 	enum omb_framing framing;
+	size_t channel_count;  /* TCP server: how many clients can be connected at the same time */
 	bool knows_arrival;    /* last_byte_us is exact, not the time of the call */
 	uint32_t silence_us;   /* RTU: 3.5 characters (MSL 2.5.1.1) */
 	uint32_t piece_gap_us; /* RTU: the longest delay that the system adds inside a frame */

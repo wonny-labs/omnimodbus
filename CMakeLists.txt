@@ -20,6 +20,8 @@ add_library(omnimodbus STATIC
   src/pdu.c
   src/result.c
   src/rtu_frame.c
+  src/server.c
+  src/tables.c
   src/tcp_frame.c
 )
 if(UNIX)

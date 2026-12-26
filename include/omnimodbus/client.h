@@ -86,7 +86,8 @@ struct omb_client {
  * for the connection and reports a failure. The client must be zero-initialised or closed. The
  * transport must stay in place until omb_client_close(), and serves one client.
  *
- * Returns OMB_OK, OMB_ERROR_ARGUMENT, or OMB_ERROR_NOT_SUPPORTED for a serial line. */
+ * Returns OMB_OK, OMB_ERROR_ARGUMENT, also for the transport of a server, or OMB_ERROR_NOT_SUPPORTED
+ * for a serial line. */
 enum omb_result omb_client_open(struct omb_client *client, struct omb_transport *transport,
 				const struct omb_client_settings *settings);
 

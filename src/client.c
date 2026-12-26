@@ -109,6 +109,10 @@ enum omb_result omb_client_open(struct omb_client *client, struct omb_transport 
 	if (transport->framing != OMB_FRAMING_TCP) {
 		return OMB_ERROR_NOT_SUPPORTED;
 	}
+	/* A server's transport listens; it does not connect. */
+	if (transport->ops->accept != NULL) {
+		return OMB_ERROR_ARGUMENT;
+	}
 	*client = (struct omb_client){.transport = transport};
 	if (settings != NULL) {
 		client->settings = *settings;
