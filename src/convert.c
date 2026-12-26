@@ -87,7 +87,7 @@ void omb_set_float(uint16_t *registers, float value, enum omb_order order)
 
 bool omb_get_bit(const uint8_t *bits, size_t index)
 {
-	return ((bits[index / 8U] >> (index % 8U)) & 1U) != 0U;
+	return (((unsigned int)bits[index / 8U] >> (index % 8U)) & 1U) != 0U;
 }
 
 void omb_set_bit(uint8_t *bits, size_t index, bool value)
