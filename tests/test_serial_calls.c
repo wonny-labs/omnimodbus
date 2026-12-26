@@ -380,6 +380,22 @@ static void a_request_has_not_left_while_the_driver_holds_bytes(void)
 
 /* RS-485 */
 
+/* The driver switches RTS before the first bit and after the last one. */
+static void the_line_is_free_only_after_the_delays_of_rts(void)
+{
+	size_t count = 0U;
+	uint64_t start_us;
+
+	begin();
+	CHECK_INT(open_with(&(const struct omb_serial_settings){.baud = 4000000}), OMB_OK);
+	serial.turnaround_us = 5000U;
+	start_us = posix_now_us(NULL);
+	CHECK_INT(serial_send(&serial, 0U, (const uint8_t[]){1U, 2U}, 2U, &count), OMB_OK);
+	/* Two characters of 3 microseconds, rounded up. */
+	CHECK(serial.send_end_us >= start_us + 5000U + 6U);
+	serial_close(&serial, 0U);
+}
+
 #ifdef __linux__
 #define SWITCH_FLAGS (SER_RS485_RTS_ON_SEND | SER_RS485_RTS_AFTER_SEND)
 
@@ -485,6 +501,7 @@ int main(void)
 	RUN(half_a_mark_is_forgotten_when_the_port_closes);
 	RUN(a_port_that_is_gone_is_a_system_error);
 	RUN(a_request_has_not_left_while_the_driver_holds_bytes);
+	RUN(the_line_is_free_only_after_the_delays_of_rts);
 #ifdef __linux__
 	RUN(the_driver_switches_an_rs485_line);
 	RUN(the_driver_keeps_what_the_caller_does_not_set);
