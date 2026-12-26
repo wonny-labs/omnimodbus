@@ -147,7 +147,7 @@ static size_t random_request(uint8_t *request)
 {
 	static const uint8_t functions[] = {1, 2, 3, 4, 5, 6, 15, 16, 17, 22, 23};
 	static const size_t lengths[] = {5, 5, 5, 5, 5, 5, 6, 6, 1, 7, 10};
-	size_t length = random_below(OMB_PDU_MAX + 1U);
+	size_t length = random_below(OMNIMODBUS_PDU_MAX + 1U);
 	uint32_t choice = random_below(sizeof(functions));
 	unsigned int max;
 
@@ -188,14 +188,14 @@ static size_t random_request(uint8_t *request)
 	if (one_in(16U)) {
 		length = random_below((uint32_t)length + 2U);
 	}
-	return length > OMB_PDU_MAX ? OMB_PDU_MAX : length;
+	return length > OMNIMODBUS_PDU_MAX ? OMNIMODBUS_PDU_MAX : length;
 }
 
 static void the_server_answers_random_requests_by_the_rules(void)
 {
 	static const uint8_t id[] = {0x01, 0xFF};
-	const struct omb_access access = {.context = &server, .unit = 1U};
-	uint8_t request[OMB_PDU_MAX] = {0};
+	const struct omnimodbus_access access = {.context = &server, .unit = 1U};
+	uint8_t request[OMNIMODBUS_PDU_MAX] = {0};
 	unsigned long results[5] = {0};
 
 	server.server_id = id;
@@ -203,10 +203,10 @@ static void the_server_answers_random_requests_by_the_rules(void)
 	for (unsigned long i = 0U; i < INPUTS && check_failures == 0; i++) {
 		size_t length = random_request(request);
 		const uint8_t *copy = guarded_copy(&request_block, request, length);
-		uint8_t *reply = guarded_space(&reply_block, OMB_PDU_MAX);
+		uint8_t *reply = guarded_space(&reply_block, OMNIMODBUS_PDU_MAX);
 		unsigned int calls = server.reads + server.writes;
-		size_t reply_length = omb_server_reply(&fake_callbacks, &access, copy, length,
-						       reply, OMB_PDU_MAX);
+		size_t reply_length = omnimodbus_server_reply(&fake_callbacks, &access, copy,
+							      length, reply, OMNIMODBUS_PDU_MAX);
 		const uint8_t *data;
 		unsigned int exception;
 
@@ -224,13 +224,14 @@ static void the_server_answers_random_requests_by_the_rules(void)
 			CHECK_INT(server.reads + server.writes, calls);
 		} else {
 			/* The client must accept every reply of the server. */
-			CHECK(reply_length <= OMB_PDU_MAX);
-			CHECK_INT(omb_reply_check(copy, length, reply, reply_length, &data),
-				  OMB_OK);
+			CHECK(reply_length <= OMNIMODBUS_PDU_MAX);
+			CHECK_INT(omnimodbus_reply_check(copy, length, reply, reply_length, &data),
+				  OMNIMODBUS_OK);
 		}
 		print_failed_input(i, "request", request, length);
 		print_failed_input(i, "reply", reply,
-				   reply_length <= OMB_PDU_MAX ? reply_length : OMB_PDU_MAX);
+				   reply_length <= OMNIMODBUS_PDU_MAX ? reply_length
+								      : OMNIMODBUS_PDU_MAX);
 	}
 	printf("  replies: %lu normal, %lu exception 1, %lu exception 2, %lu exception 3\n",
 	       results[0], results[1], results[2], results[3]);
@@ -241,34 +242,36 @@ static void the_server_answers_random_requests_by_the_rules(void)
 static size_t random_client_request(uint8_t *request)
 {
 	static const uint8_t functions[] = {1, 2, 3, 4, 5, 6, 15, 16, 17, 22, 23};
-	static uint16_t values[OMB_WRITE_REGISTERS_MAX];
+	static uint16_t values[OMNIMODBUS_WRITE_REGISTERS_MAX];
 	uint8_t function = functions[random_below(sizeof(functions))];
 	unsigned int max = max_quantity(function);
 	uint16_t quantity = (uint16_t)(max == 0U ? 1U : 1U + random_below(max));
 	uint16_t address = (uint16_t)random_below(65537U - quantity);
 
 	if (function <= 4U) {
-		return omb_request_read(request, OMB_PDU_MAX, function, address, quantity);
+		return omnimodbus_request_read(request, OMNIMODBUS_PDU_MAX, function, address,
+					       quantity);
 	}
 	values[0] = (uint16_t)random_below(65536U);
 	if (function == 17U) {
-		return omb_request_report_server_id(request, OMB_PDU_MAX);
+		return omnimodbus_request_report_server_id(request, OMNIMODBUS_PDU_MAX);
 	}
 	if (function == 22U) {
-		return omb_request_mask_write_register(request, OMB_PDU_MAX, address, values[0],
-						       (uint16_t)random_below(65536U));
+		return omnimodbus_request_mask_write_register(request, OMNIMODBUS_PDU_MAX, address,
+							      values[0],
+							      (uint16_t)random_below(65536U));
 	}
 	if (function == 23U) {
-		return omb_request_write_read_registers(
-			request, OMB_PDU_MAX, (uint16_t)random_below(65536U - 121U),
+		return omnimodbus_request_write_read_registers(
+			request, OMNIMODBUS_PDU_MAX, (uint16_t)random_below(65536U - 121U),
 			(uint16_t)(1U + random_below(121U)), values, address, quantity);
 	}
 	if (function == 5U || function == 15U) {
-		return omb_request_write_coils(request, OMB_PDU_MAX, function, address,
-					       quantity, (const uint8_t *)values);
+		return omnimodbus_request_write_coils(request, OMNIMODBUS_PDU_MAX, function,
+						      address, quantity, (const uint8_t *)values);
 	}
-	return omb_request_write_registers(request, OMB_PDU_MAX, function, address, quantity,
-					   values);
+	return omnimodbus_request_write_registers(request, OMNIMODBUS_PDU_MAX, function, address,
+						  quantity, values);
 }
 
 /* Whether the good reply to a request starts with a byte count. */
@@ -285,36 +288,39 @@ static unsigned int expected_result(const uint8_t *request, const uint8_t *reply
 	size_t bytes;
 
 	if (length == 0U) {
-		return OMB_ERROR_MALFORMED;
+		return OMNIMODBUS_ERROR_MALFORMED;
 	}
 	if (reply[0] == function + 128U) {
-		return length == 2U && reply[1] >= 1U && reply[1] <= 11U ? reply[1]
-									 : OMB_ERROR_MALFORMED;
+		return length == 2U && reply[1] >= 1U && reply[1] <= 11U
+			       ? reply[1]
+			       : OMNIMODBUS_ERROR_MALFORMED;
 	}
 	if (reply[0] != function) {
-		return OMB_ERROR_FUNCTION_MISMATCH;
+		return OMNIMODBUS_ERROR_FUNCTION_MISMATCH;
 	}
 	if (function == 17U) {
-		return length >= 3U && length == 2U + reply[1] ? OMB_OK : OMB_ERROR_MALFORMED;
+		return length >= 3U && length == 2U + reply[1] ? OMNIMODBUS_OK
+							       : OMNIMODBUS_ERROR_MALFORMED;
 	}
 	if (replies_with_values(function)) {
 		bytes = function <= 2U ? (field(&request[3]) + 7U) / 8U : 2U * field(&request[3]);
-		return length == bytes + 2U && reply[1] == bytes ? OMB_OK : OMB_ERROR_MALFORMED;
+		return length == bytes + 2U && reply[1] == bytes ? OMNIMODBUS_OK
+								 : OMNIMODBUS_ERROR_MALFORMED;
 	}
 	if (length != echoed) {
-		return OMB_ERROR_MALFORMED;
+		return OMNIMODBUS_ERROR_MALFORMED;
 	}
 	for (size_t i = 0U; i < echoed; i++) {
 		if (reply[i] != request[i]) {
-			return OMB_ERROR_MALFORMED;
+			return OMNIMODBUS_ERROR_MALFORMED;
 		}
 	}
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }
 
 static size_t random_reply(uint8_t *reply, const uint8_t *request)
 {
-	size_t length = random_below(OMB_PDU_MAX + 1U);
+	size_t length = random_below(OMNIMODBUS_PDU_MAX + 1U);
 
 	random_bytes(reply, length > 8U ? 8U : length);
 	if (length < 8U || one_in(16U)) {
@@ -349,8 +355,8 @@ static size_t random_reply(uint8_t *reply, const uint8_t *request)
 
 static void random_replies_are_checked_by_the_rules(void)
 {
-	uint8_t request[OMB_PDU_MAX];
-	uint8_t reply[OMB_PDU_MAX + 2U] = {0};
+	uint8_t request[OMNIMODBUS_PDU_MAX];
+	uint8_t reply[OMNIMODBUS_PDU_MAX + 2U] = {0};
 	unsigned long accepted = 0U;
 
 	for (unsigned long i = 0U; i < INPUTS && check_failures == 0; i++) {
@@ -358,15 +364,15 @@ static void random_replies_are_checked_by_the_rules(void)
 		size_t length = random_reply(reply, request);
 		const uint8_t *copy = guarded_copy(&reply_block, reply, length);
 		const uint8_t *data = reply;
-		enum omb_result result =
-			omb_reply_check(guarded_copy(&request_block, request, request_length),
-					request_length, copy, length, &data);
+		enum omnimodbus_result result = omnimodbus_reply_check(
+			guarded_copy(&request_block, request, request_length), request_length, copy,
+			length, &data);
 
 		CHECK(request_length > 0U);
 		CHECK_INT(result, expected_result(request, reply, length));
-		CHECK(data ==
-		      (result == OMB_OK && replies_with_values(request[0]) ? &copy[2] : NULL));
-		accepted += result == OMB_OK ? 1U : 0U;
+		CHECK(data == (result == OMNIMODBUS_OK && replies_with_values(request[0]) ? &copy[2]
+											  : NULL));
+		accepted += result == OMNIMODBUS_OK ? 1U : 0U;
 		print_failed_input(i, "request", request, request_length);
 		print_failed_input(i, "reply", reply, length);
 	}
@@ -384,8 +390,8 @@ static size_t random_stream(uint8_t *stream)
 
 	random_bytes(stream, 8U);
 	for (unsigned int i = 0U; i < frames; i++) {
-		size_t pdu_length =
-			one_in(4U) ? 1U + random_below(OMB_PDU_MAX) : 1U + random_below(12U);
+		size_t pdu_length = one_in(4U) ? 1U + random_below(OMNIMODBUS_PDU_MAX)
+					       : 1U + random_below(12U);
 
 		if (length + 7U + pdu_length > STREAM_MAX) {
 			break;
@@ -411,29 +417,29 @@ static void random_streams_give_the_frames_they_hold(void)
 	unsigned long broken = 0U;
 
 	for (unsigned long i = 0U; i < INPUTS && check_failures == 0; i++) {
-		struct omb_tcp_decoder decoder = {0};
+		struct omnimodbus_tcp_decoder decoder = {0};
 		size_t length = random_stream(stream);
 		size_t received = 0U;
 		/* The start of the frame that the decoder must return next. */
 		size_t start = 0U;
-		enum omb_result result = OMB_OK;
+		enum omnimodbus_result result = OMNIMODBUS_OK;
 
-		while (received < length && result == OMB_OK && check_failures == 0) {
+		while (received < length && result == OMNIMODBUS_OK && check_failures == 0) {
 			size_t part = 1U + random_below((uint32_t)(length - received));
 			const uint8_t *data = guarded_copy(&request_block, &stream[received], part);
 
 			received += part;
-			while (part > 0U && result == OMB_OK && check_failures == 0) {
-				struct omb_tcp_frame frame;
+			while (part > 0U && result == OMNIMODBUS_OK && check_failures == 0) {
+				struct omnimodbus_tcp_frame frame;
 				const uint8_t *header = &stream[start];
 				size_t before = part;
 
-				result = omb_tcp_decode(&decoder, &data, &part, &frame);
-				if (result != OMB_OK) {
+				result = omnimodbus_tcp_decode(&decoder, &data, &part, &frame);
+				if (result != OMNIMODBUS_OK) {
 					CHECK(received - start >= 6U);
 					CHECK_INT(result, field(&header[2]) != 0U
-								  ? OMB_ERROR_PROTOCOL_ID
-								  : OMB_ERROR_LENGTH_FIELD);
+								  ? OMNIMODBUS_ERROR_PROTOCOL_ID
+								  : OMNIMODBUS_ERROR_LENGTH_FIELD);
 					CHECK(field(&header[2]) != 0U || field(&header[4]) < 2U ||
 					      field(&header[4]) > 254U);
 					CHECK(frame.pdu == NULL);
@@ -452,14 +458,14 @@ static void random_streams_give_the_frames_they_hold(void)
 					size_t held = received - start;
 
 					CHECK_INT(part, 0);
-					CHECK_INT(omb_tcp_decoder_missing(&decoder),
+					CHECK_INT(omnimodbus_tcp_decoder_missing(&decoder),
 						  held < 6U ? 6U - held
 							    : 6U + field(&header[4]) - held);
 				}
 			}
 		}
 		/* What is left holds neither a complete frame nor a complete broken header. */
-		if (result == OMB_OK && length - start >= 6U) {
+		if (result == OMNIMODBUS_OK && length - start >= 6U) {
 			CHECK_INT(field(&stream[start + 2U]), 0);
 			CHECK(field(&stream[start + 4U]) >= 2U &&
 			      field(&stream[start + 4U]) <= 254U);

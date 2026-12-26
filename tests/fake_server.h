@@ -12,7 +12,7 @@
 #include <omnimodbus/pdu.h>
 
 struct fake_server {
-	/* One entry for each address, indexed by enum omb_table. */
+	/* One entry for each address, indexed by enum omnimodbus_table. */
 	uint8_t bits[2][65536];
 	uint16_t registers[2][65536];
 	unsigned int reads;
@@ -24,10 +24,10 @@ struct fake_server {
 	size_t server_id_length;
 	/* What the last callback saw of the request. */
 	uint8_t unit;
-	const struct omb_address *peer;
+	const struct omnimodbus_address *peer;
 };
 
-static struct fake_server *fake_server_of(const struct omb_access *access)
+static struct fake_server *fake_server_of(const struct omnimodbus_access *access)
 {
 	struct fake_server *server = access->context;
 
@@ -45,56 +45,58 @@ static uint8_t fake_call_code(struct fake_server *server, unsigned int *count, u
 	return server->reads + server->writes == server->failing_call ? server->failing_code : 0U;
 }
 
-static uint8_t fake_read_bits(const struct omb_access *access, enum omb_table table,
+static uint8_t fake_read_bits(const struct omnimodbus_access *access, enum omnimodbus_table table,
 			      uint16_t address, uint16_t quantity, uint8_t *bits)
 {
 	struct fake_server *server = fake_server_of(access);
 
-	CHECK(table == OMB_COILS || table == OMB_DISCRETE_INPUTS);
+	CHECK(table == OMNIMODBUS_COILS || table == OMNIMODBUS_DISCRETE_INPUTS);
 	/* Sets the unused bits too, which the module must clear. */
-	memset(bits, 0xFF, OMB_BITS_TO_BYTES(quantity));
+	memset(bits, 0xFF, OMNIMODBUS_BITS_TO_BYTES(quantity));
 	for (uint32_t i = 0U; i < quantity; i++) {
 		if (server->bits[table][address + i] == 0U) {
 			bits[i / 8U] &= (uint8_t)~(1U << (i % 8U));
 		}
 	}
-	return fake_call_code(server, &server->reads, address, quantity, OMB_READ_BITS_MAX);
+	return fake_call_code(server, &server->reads, address, quantity, OMNIMODBUS_READ_BITS_MAX);
 }
 
-static uint8_t fake_read_registers(const struct omb_access *access, enum omb_table table,
-				   uint16_t address, uint16_t quantity, uint16_t *registers)
+static uint8_t fake_read_registers(const struct omnimodbus_access *access,
+				   enum omnimodbus_table table, uint16_t address, uint16_t quantity,
+				   uint16_t *registers)
 {
 	struct fake_server *server = fake_server_of(access);
 
-	CHECK(table == OMB_HOLDING_REGISTERS || table == OMB_INPUT_REGISTERS);
-	memcpy(registers, &server->registers[table - OMB_HOLDING_REGISTERS][address],
+	CHECK(table == OMNIMODBUS_HOLDING_REGISTERS || table == OMNIMODBUS_INPUT_REGISTERS);
+	memcpy(registers, &server->registers[table - OMNIMODBUS_HOLDING_REGISTERS][address],
 	       quantity * sizeof(uint16_t));
-	return fake_call_code(server, &server->reads, address, quantity, OMB_READ_REGISTERS_MAX);
+	return fake_call_code(server, &server->reads, address, quantity,
+			      OMNIMODBUS_READ_REGISTERS_MAX);
 }
 
-static uint8_t fake_write_coils(const struct omb_access *access, uint16_t address,
+static uint8_t fake_write_coils(const struct omnimodbus_access *access, uint16_t address,
 				uint16_t quantity, const uint8_t *bits)
 {
 	struct fake_server *server = fake_server_of(access);
-	uint8_t code =
-		fake_call_code(server, &server->writes, address, quantity, OMB_WRITE_BITS_MAX);
+	uint8_t code = fake_call_code(server, &server->writes, address, quantity,
+				      OMNIMODBUS_WRITE_BITS_MAX);
 
 	if (code != 0U) {
 		return code;
 	}
 	for (uint32_t i = 0U; i < quantity; i++) {
-		server->bits[OMB_COILS][address + i] = (bits[i / 8U] >> (i % 8U)) & 1U;
+		server->bits[OMNIMODBUS_COILS][address + i] = (bits[i / 8U] >> (i % 8U)) & 1U;
 	}
 	CHECK(quantity % 8U == 0U || bits[quantity / 8U] >> (quantity % 8U) == 0);
 	return 0U;
 }
 
-static uint8_t fake_write_registers(const struct omb_access *access, uint16_t address,
+static uint8_t fake_write_registers(const struct omnimodbus_access *access, uint16_t address,
 				    uint16_t quantity, const uint16_t *registers)
 {
 	struct fake_server *server = fake_server_of(access);
 	uint8_t code = fake_call_code(server, &server->writes, address, quantity,
-				      OMB_WRITE_REGISTERS_MAX);
+				      OMNIMODBUS_WRITE_REGISTERS_MAX);
 
 	if (code != 0U) {
 		return code;
@@ -103,18 +105,19 @@ static uint8_t fake_write_registers(const struct omb_access *access, uint16_t ad
 	return 0U;
 }
 
-static size_t fake_report_server_id(const struct omb_access *access, uint8_t *data, size_t size)
+static size_t fake_report_server_id(const struct omnimodbus_access *access, uint8_t *data,
+				    size_t size)
 {
 	struct fake_server *server = fake_server_of(access);
 
-	CHECK_INT(size, OMB_PDU_MAX - 2U);
+	CHECK_INT(size, OMNIMODBUS_PDU_MAX - 2U);
 	if (server->server_id_length > 0U && server->server_id_length <= size) {
 		memcpy(data, server->server_id, server->server_id_length);
 	}
 	return server->server_id_length;
 }
 
-static const struct omb_server_callbacks fake_callbacks = {
+static const struct omnimodbus_server_callbacks fake_callbacks = {
 	.read_bits = fake_read_bits,
 	.read_registers = fake_read_registers,
 	.write_coils = fake_write_coils,

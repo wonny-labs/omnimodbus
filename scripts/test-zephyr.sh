@@ -126,7 +126,7 @@ clean parts_with_zephyr_modbus
 build parts $arm tests/zephyr/parts "$@"
 nm "$(find "$work/parts" -name libomnimodbus.a)" >"$work/names" 2>&1
 clean parts
-if ! grep -q " T omb_tcp_client$" "$work/names"; then
+if ! grep -q " T omnimodbus_tcp_client$" "$work/names"; then
 	bad "the library has no names to check" "$work/names"
 elif grep -E " U (k_)?(malloc|calloc|realloc|free|aligned_alloc)$| [BbCDdGgSs] " "$work/names"; then
 	bad "the library uses the heap or has writable data" "$work/names"

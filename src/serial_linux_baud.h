@@ -18,6 +18,6 @@
 
 /* Sets the rate of an open port for both directions and keeps all other settings. Returns 0 or an
  * errno value: ENOTSUP when the system or the driver does not offer this rate. */
-int omb_serial_set_baud(int descriptor, uint32_t baud);
+int omnimodbus_serial_set_baud(int descriptor, uint32_t baud);
 
 #endif /* SERIAL_LINUX_BAUD_H_ */

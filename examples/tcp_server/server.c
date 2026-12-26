@@ -8,25 +8,25 @@
 
 #define COUNT 100U
 
-static uint8_t coils[OMB_BITS_TO_BYTES(COUNT)];
-static uint8_t discrete_inputs[OMB_BITS_TO_BYTES(COUNT)];
+static uint8_t coils[OMNIMODBUS_BITS_TO_BYTES(COUNT)];
+static uint8_t discrete_inputs[OMNIMODBUS_BITS_TO_BYTES(COUNT)];
 static uint16_t holding_registers[COUNT];
 static uint16_t input_registers[COUNT];
 
 /* For each table: the array, the address of its first member, the number of members. */
-static struct omb_tables tables = {
+static struct omnimodbus_tables tables = {
 	.coils = {coils, 0, COUNT},
 	.discrete_inputs = {discrete_inputs, 0, COUNT},
 	.holding_registers = {holding_registers, 0, COUNT},
 	.input_registers = {input_registers, 0, COUNT},
 };
-static struct omb_server_connection connections[CLIENTS];
+static struct omnimodbus_server_connection connections[CLIENTS];
 
-enum omb_result open_server(struct omb_server *server, struct omb_transport *transport,
-			    uint8_t unit)
+enum omnimodbus_result open_server(struct omnimodbus_server *server,
+				   struct omnimodbus_transport *transport, uint8_t unit)
 {
-	const struct omb_server_settings settings = {
-		.callbacks = &omb_table_callbacks,
+	const struct omnimodbus_server_settings settings = {
+		.callbacks = &omnimodbus_table_callbacks,
 		.context = &tables,
 		.connections = connections,
 		.connection_count = CLIENTS,
@@ -37,5 +37,5 @@ enum omb_result open_server(struct omb_server *server, struct omb_transport *tra
 		holding_registers[i] = (uint16_t)(10U * i);
 		input_registers[i] = (uint16_t)(10U * i);
 	}
-	return omb_server_open(server, transport, &settings);
+	return omnimodbus_server_open(server, transport, &settings);
 }

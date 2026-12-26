@@ -19,44 +19,44 @@ static const uint8_t two_frames[] = {0x3A, 0x7C, 0x00, 0x00, 0x00, 0x06, 0xFF, 0
 static struct guarded frame_block;
 static struct guarded part_block;
 
-static struct omb_tcp_frame reply_of(uint16_t transaction, uint8_t unit)
+static struct omnimodbus_tcp_frame reply_of(uint16_t transaction, uint8_t unit)
 {
 	static const uint8_t pdu[] = {0x03, 0x02, 0x00, 0x9C};
 
-	return (struct omb_tcp_frame){transaction, unit, pdu, sizeof(pdu)};
+	return (struct omnimodbus_tcp_frame){transaction, unit, pdu, sizeof(pdu)};
 }
 
 static void a_header_has_the_layout_of_the_guide(void)
 {
 	uint8_t *frame = guarded_copy(&frame_block, request_frame, sizeof(request_frame));
 
-	memset(frame, 0xEE, OMB_TCP_HEADER_LENGTH);
-	CHECK_INT(omb_tcp_frame_finish(frame, sizeof(request_frame), 0x3A7C, 0xFF, 5U),
+	memset(frame, 0xEE, OMNIMODBUS_TCP_HEADER_LENGTH);
+	CHECK_INT(omnimodbus_tcp_frame_finish(frame, sizeof(request_frame), 0x3A7C, 0xFF, 5U),
 		  sizeof(request_frame));
 	CHECK_BYTES(frame, request_frame, sizeof(request_frame));
 }
 
 static void a_frame_holds_a_pdu_of_1_to_253_bytes(void)
 {
-	uint8_t *frame = guarded_space(&frame_block, OMB_TCP_FRAME_MAX);
+	uint8_t *frame = guarded_space(&frame_block, OMNIMODBUS_TCP_FRAME_MAX);
 
-	CHECK_INT(omb_tcp_frame_finish(frame, OMB_TCP_FRAME_MAX, 1U, 1U, 0U), 0);
-	CHECK_INT(omb_tcp_frame_finish(frame, OMB_TCP_FRAME_MAX, 1U, 1U, 1U), 8);
+	CHECK_INT(omnimodbus_tcp_frame_finish(frame, OMNIMODBUS_TCP_FRAME_MAX, 1U, 1U, 0U), 0);
+	CHECK_INT(omnimodbus_tcp_frame_finish(frame, OMNIMODBUS_TCP_FRAME_MAX, 1U, 1U, 1U), 8);
 	CHECK_INT(frame[5], 2);
-	CHECK_INT(omb_tcp_frame_finish(frame, OMB_TCP_FRAME_MAX, 1U, 1U, 253U), 260);
+	CHECK_INT(omnimodbus_tcp_frame_finish(frame, OMNIMODBUS_TCP_FRAME_MAX, 1U, 1U, 253U), 260);
 	CHECK_INT(frame[4], 0);
 	CHECK_INT(frame[5], 254);
-	CHECK_INT(omb_tcp_frame_finish(frame, 1000U, 1U, 1U, 254U), 0);
-	CHECK_INT(omb_tcp_frame_finish(frame, 1000U, 1U, 1U, SIZE_MAX), 0);
+	CHECK_INT(omnimodbus_tcp_frame_finish(frame, 1000U, 1U, 1U, 254U), 0);
+	CHECK_INT(omnimodbus_tcp_frame_finish(frame, 1000U, 1U, 1U, SIZE_MAX), 0);
 }
 
 static void a_frame_must_fit_into_its_buffer(void)
 {
 	uint8_t frame[12];
 
-	CHECK_INT(omb_tcp_frame_finish(frame, 11U, 1U, 1U, 5U), 0);
-	CHECK_INT(omb_tcp_frame_finish(frame, 12U, 1U, 1U, 5U), 12);
-	CHECK_INT(omb_tcp_frame_finish(frame, 0U, 1U, 1U, 5U), 0);
+	CHECK_INT(omnimodbus_tcp_frame_finish(frame, 11U, 1U, 1U, 5U), 0);
+	CHECK_INT(omnimodbus_tcp_frame_finish(frame, 12U, 1U, 1U, 5U), 12);
+	CHECK_INT(omnimodbus_tcp_frame_finish(frame, 0U, 1U, 1U, 5U), 0);
 }
 
 /* The frames of two_frames that the decoder has returned so far. */
@@ -64,7 +64,7 @@ struct received {
 	unsigned int frames;
 };
 
-static void check_frame(struct received *received, const struct omb_tcp_frame *frame)
+static void check_frame(struct received *received, const struct omnimodbus_tcp_frame *frame)
 {
 	if (received->frames == 0U) {
 		CHECK_INT(frame->transaction, 0x3A7C);
@@ -81,16 +81,16 @@ static void check_frame(struct received *received, const struct omb_tcp_frame *f
 }
 
 /* Gives the decoder one received part and handles every frame, as a connection does. */
-static void receive(struct omb_tcp_decoder *decoder, struct received *received,
+static void receive(struct omnimodbus_tcp_decoder *decoder, struct received *received,
 		    const uint8_t *part, size_t length)
 {
 	const uint8_t *data = guarded_copy(&part_block, part, length);
 	const uint8_t *end = data + length;
 
 	while (length > 0U) {
-		struct omb_tcp_frame frame;
+		struct omnimodbus_tcp_frame frame;
 
-		CHECK_INT(omb_tcp_decode(decoder, &data, &length, &frame), OMB_OK);
+		CHECK_INT(omnimodbus_tcp_decode(decoder, &data, &length, &frame), OMNIMODBUS_OK);
 		CHECK(data + length == end);
 		if (frame.pdu != NULL) {
 			check_frame(received, &frame);
@@ -102,7 +102,7 @@ static void receive(struct omb_tcp_decoder *decoder, struct received *received,
 
 static void two_frames_in_one_buffer_are_both_returned(void)
 {
-	struct omb_tcp_decoder decoder = {0};
+	struct omnimodbus_tcp_decoder decoder = {0};
 	struct received received = {0};
 
 	receive(&decoder, &received, two_frames, sizeof(two_frames));
@@ -113,7 +113,7 @@ static void every_split_position_gives_the_same_frames(void)
 {
 	for (size_t first = 0U; first <= sizeof(two_frames); first++) {
 		for (size_t second = first; second <= sizeof(two_frames); second++) {
-			struct omb_tcp_decoder decoder = {0};
+			struct omnimodbus_tcp_decoder decoder = {0};
 			struct received received = {0};
 
 			receive(&decoder, &received, two_frames, first);
@@ -127,7 +127,7 @@ static void every_split_position_gives_the_same_frames(void)
 
 static void single_bytes_give_the_same_frames(void)
 {
-	struct omb_tcp_decoder decoder = {0};
+	struct omnimodbus_tcp_decoder decoder = {0};
 	struct received received = {0};
 
 	for (size_t i = 0U; i < sizeof(two_frames); i++) {
@@ -140,7 +140,7 @@ static void single_bytes_give_the_same_frames(void)
 static void a_truncated_frame_is_never_returned(void)
 {
 	for (size_t length = 0U; length < sizeof(request_frame); length++) {
-		struct omb_tcp_decoder decoder = {0};
+		struct omnimodbus_tcp_decoder decoder = {0};
 		struct received received = {0};
 
 		receive(&decoder, &received, request_frame, length);
@@ -150,21 +150,21 @@ static void a_truncated_frame_is_never_returned(void)
 
 static void no_bytes_change_nothing(void)
 {
-	struct omb_tcp_decoder decoder = {0};
-	struct omb_tcp_frame frame = reply_of(0U, 0U);
+	struct omnimodbus_tcp_decoder decoder = {0};
+	struct omnimodbus_tcp_frame frame = reply_of(0U, 0U);
 	const uint8_t *data = NULL;
 	size_t length = 0U;
 
-	CHECK_INT(omb_tcp_decode(&decoder, &data, &length, &frame), OMB_OK);
+	CHECK_INT(omnimodbus_tcp_decode(&decoder, &data, &length, &frame), OMNIMODBUS_OK);
 	CHECK(frame.pdu == NULL);
 }
 
 /* The result for a header with these fields; the bytes for the longest frame follow it. */
-static enum omb_result decode_header(uint16_t protocol, uint16_t length_field,
-				     size_t *pdu_length)
+static enum omnimodbus_result decode_header(uint16_t protocol, uint16_t length_field,
+					    size_t *pdu_length)
 {
-	struct omb_tcp_decoder decoder = {0};
-	struct omb_tcp_frame frame;
+	struct omnimodbus_tcp_decoder decoder = {0};
+	struct omnimodbus_tcp_frame frame;
 	uint8_t bytes[300] = {0x3A,
 			      0x7C,
 			      (uint8_t)(protocol >> 8),
@@ -174,14 +174,14 @@ static enum omb_result decode_header(uint16_t protocol, uint16_t length_field,
 			      0xFF};
 	const uint8_t *data = bytes;
 	size_t length = sizeof(bytes);
-	enum omb_result result = omb_tcp_decode(&decoder, &data, &length, &frame);
+	enum omnimodbus_result result = omnimodbus_tcp_decode(&decoder, &data, &length, &frame);
 
 	*pdu_length = frame.pdu_length;
-	CHECK((frame.pdu != NULL) == (result == OMB_OK));
-	if (result != OMB_OK) {
+	CHECK((frame.pdu != NULL) == (result == OMNIMODBUS_OK));
+	if (result != OMNIMODBUS_OK) {
 		size_t left = length;
 
-		CHECK_INT(omb_tcp_decode(&decoder, &data, &length, &frame), result);
+		CHECK_INT(omnimodbus_tcp_decode(&decoder, &data, &length, &frame), result);
 		CHECK(frame.pdu == NULL);
 		CHECK_INT(length, left);
 	}
@@ -195,7 +195,7 @@ static void the_length_field_is_2_to_254(void)
 		bool valid = field >= 2U && field <= 254U;
 
 		CHECK_INT(decode_header(0U, (uint16_t)field, &pdu_length),
-			  valid ? OMB_OK : OMB_ERROR_LENGTH_FIELD);
+			  valid ? OMNIMODBUS_OK : OMNIMODBUS_ERROR_LENGTH_FIELD);
 		CHECK_INT(pdu_length, valid ? field - 1U : 0U);
 	}
 }
@@ -204,79 +204,81 @@ static void another_protocol_breaks_the_stream(void)
 {
 	size_t pdu_length;
 
-	CHECK_INT(decode_header(0x0001, 6U, &pdu_length), OMB_ERROR_PROTOCOL_ID);
-	CHECK_INT(decode_header(0x0100, 6U, &pdu_length), OMB_ERROR_PROTOCOL_ID);
-	CHECK_INT(decode_header(0x0100, 0U, &pdu_length), OMB_ERROR_PROTOCOL_ID);
+	CHECK_INT(decode_header(0x0001, 6U, &pdu_length), OMNIMODBUS_ERROR_PROTOCOL_ID);
+	CHECK_INT(decode_header(0x0100, 6U, &pdu_length), OMNIMODBUS_ERROR_PROTOCOL_ID);
+	CHECK_INT(decode_header(0x0100, 0U, &pdu_length), OMNIMODBUS_ERROR_PROTOCOL_ID);
 }
 
 static void a_broken_header_is_found_without_waiting_for_more(void)
 {
 	const uint8_t header[] = {0x3A, 0x7C, 0x00, 0x00, 0x00, 0xFF};
-	struct omb_tcp_decoder decoder = {0};
-	struct omb_tcp_frame frame;
+	struct omnimodbus_tcp_decoder decoder = {0};
+	struct omnimodbus_tcp_frame frame;
 	const uint8_t *data = header;
 	size_t length = sizeof(header);
 
-	CHECK_INT(omb_tcp_decode(&decoder, &data, &length, &frame), OMB_ERROR_LENGTH_FIELD);
+	CHECK_INT(omnimodbus_tcp_decode(&decoder, &data, &length, &frame),
+		  OMNIMODBUS_ERROR_LENGTH_FIELD);
 }
 
 static void a_broken_second_header_keeps_the_first_frame(void)
 {
 	uint8_t bytes[sizeof(two_frames)];
-	struct omb_tcp_decoder decoder = {0};
-	struct omb_tcp_frame frame;
+	struct omnimodbus_tcp_decoder decoder = {0};
+	struct omnimodbus_tcp_frame frame;
 	const uint8_t *data = bytes;
 	size_t length = sizeof(bytes);
 
 	memcpy(bytes, two_frames, sizeof(bytes));
 	bytes[sizeof(request_frame) + 3U] = 1U;
-	CHECK_INT(omb_tcp_decode(&decoder, &data, &length, &frame), OMB_OK);
+	CHECK_INT(omnimodbus_tcp_decode(&decoder, &data, &length, &frame), OMNIMODBUS_OK);
 	CHECK_INT(frame.pdu_length, 5);
-	CHECK_INT(omb_tcp_decode(&decoder, &data, &length, &frame), OMB_ERROR_PROTOCOL_ID);
+	CHECK_INT(omnimodbus_tcp_decode(&decoder, &data, &length, &frame),
+		  OMNIMODBUS_ERROR_PROTOCOL_ID);
 	CHECK(frame.pdu == NULL);
 }
 
 /* Gives the decoder bytes that must not complete a frame. */
-static void decode_part(struct omb_tcp_decoder *decoder, const uint8_t *part, size_t length)
+static void decode_part(struct omnimodbus_tcp_decoder *decoder, const uint8_t *part, size_t length)
 {
-	struct omb_tcp_frame frame;
+	struct omnimodbus_tcp_frame frame;
 
-	CHECK_INT(omb_tcp_decode(decoder, &part, &length, &frame), OMB_OK);
+	CHECK_INT(omnimodbus_tcp_decode(decoder, &part, &length, &frame), OMNIMODBUS_OK);
 	CHECK(frame.pdu == NULL);
 }
 
 static void the_decoder_tells_how_many_bytes_are_missing(void)
 {
-	struct omb_tcp_decoder decoder = {0};
+	struct omnimodbus_tcp_decoder decoder = {0};
 	struct received received = {0};
 
 	/* Up to the length field, then the unit and the PDU. */
-	CHECK_INT(omb_tcp_decoder_missing(&decoder), 6);
+	CHECK_INT(omnimodbus_tcp_decoder_missing(&decoder), 6);
 	decode_part(&decoder, two_frames, 1U);
-	CHECK_INT(omb_tcp_decoder_missing(&decoder), 5);
+	CHECK_INT(omnimodbus_tcp_decoder_missing(&decoder), 5);
 	decode_part(&decoder, &two_frames[1], 4U);
-	CHECK_INT(omb_tcp_decoder_missing(&decoder), 1);
+	CHECK_INT(omnimodbus_tcp_decoder_missing(&decoder), 1);
 	decode_part(&decoder, &two_frames[5], 1U);
-	CHECK_INT(omb_tcp_decoder_missing(&decoder), 6);
+	CHECK_INT(omnimodbus_tcp_decoder_missing(&decoder), 6);
 	decode_part(&decoder, &two_frames[6], 5U);
-	CHECK_INT(omb_tcp_decoder_missing(&decoder), 1);
+	CHECK_INT(omnimodbus_tcp_decoder_missing(&decoder), 1);
 	receive(&decoder, &received, &two_frames[11], 1U);
 	CHECK_INT(received.frames, 1);
 	/* The next frame, although the buffer still holds this one. */
-	CHECK_INT(omb_tcp_decoder_missing(&decoder), 6);
+	CHECK_INT(omnimodbus_tcp_decoder_missing(&decoder), 6);
 	decode_part(&decoder, &two_frames[12], 6U);
-	CHECK_INT(omb_tcp_decoder_missing(&decoder), 2);
+	CHECK_INT(omnimodbus_tcp_decoder_missing(&decoder), 2);
 }
 
 static void missing_bytes_never_reach_into_the_next_frame(void)
 {
-	struct omb_tcp_decoder decoder = {0};
+	struct omnimodbus_tcp_decoder decoder = {0};
 	struct received received = {0};
 	size_t position = 0U;
 	unsigned int calls = 0U;
 
 	while (position < sizeof(two_frames) && calls < 10U) {
-		size_t count = omb_tcp_decoder_missing(&decoder);
+		size_t count = omnimodbus_tcp_decoder_missing(&decoder);
 
 		calls++;
 		CHECK(count >= 1U && count <= sizeof(two_frames) - position);
@@ -295,10 +297,10 @@ static void missing_bytes_never_reach_into_the_next_frame(void)
 static void the_longest_frame_misses_254_bytes_after_its_length(void)
 {
 	const uint8_t header[] = {0x3A, 0x7C, 0x00, 0x00, 0x00, 0xFE};
-	struct omb_tcp_decoder decoder = {0};
+	struct omnimodbus_tcp_decoder decoder = {0};
 
 	decode_part(&decoder, header, sizeof(header));
-	CHECK_INT(omb_tcp_decoder_missing(&decoder), 254);
+	CHECK_INT(omnimodbus_tcp_decoder_missing(&decoder), 254);
 }
 
 static void nothing_is_missing_after_a_broken_header(void)
@@ -311,62 +313,62 @@ static void nothing_is_missing_after_a_broken_header(void)
 	};
 
 	for (size_t i = 0U; i < sizeof(headers) / sizeof(headers[0]); i++) {
-		struct omb_tcp_decoder decoder = {0};
-		struct omb_tcp_frame frame;
+		struct omnimodbus_tcp_decoder decoder = {0};
+		struct omnimodbus_tcp_frame frame;
 		const uint8_t *data = headers[i];
 		size_t length = 5U;
 
-		CHECK_INT(omb_tcp_decode(&decoder, &data, &length, &frame), OMB_OK);
-		CHECK_INT(omb_tcp_decoder_missing(&decoder), 1);
+		CHECK_INT(omnimodbus_tcp_decode(&decoder, &data, &length, &frame), OMNIMODBUS_OK);
+		CHECK_INT(omnimodbus_tcp_decoder_missing(&decoder), 1);
 		length = 1U;
-		CHECK(omb_tcp_decode(&decoder, &data, &length, &frame) != OMB_OK);
-		CHECK_INT(omb_tcp_decoder_missing(&decoder), 0);
+		CHECK(omnimodbus_tcp_decode(&decoder, &data, &length, &frame) != OMNIMODBUS_OK);
+		CHECK_INT(omnimodbus_tcp_decoder_missing(&decoder), 0);
 	}
 }
 
 static void a_reply_must_have_the_transaction_of_the_request(void)
 {
-	struct omb_tcp_frame reply = reply_of(0x3A7C, 7U);
+	struct omnimodbus_tcp_frame reply = reply_of(0x3A7C, 7U);
 
-	CHECK(omb_tcp_reply_matches(&reply, 0x3A7C));
+	CHECK(omnimodbus_tcp_reply_matches(&reply, 0x3A7C));
 	for (unsigned int bit = 0U; bit < 16U; bit++) {
 		reply = reply_of((uint16_t)(0x3A7CU ^ (1U << bit)), 7U);
-		CHECK(!omb_tcp_reply_matches(&reply, 0x3A7C));
+		CHECK(!omnimodbus_tcp_reply_matches(&reply, 0x3A7C));
 	}
 }
 
 static void a_reply_may_have_any_unit(void)
 {
 	for (unsigned int unit = 0U; unit <= 255U; unit++) {
-		struct omb_tcp_frame reply = reply_of(0x3A7C, (uint8_t)unit);
+		struct omnimodbus_tcp_frame reply = reply_of(0x3A7C, (uint8_t)unit);
 
-		CHECK(omb_tcp_reply_matches(&reply, 0x3A7C));
+		CHECK(omnimodbus_tcp_reply_matches(&reply, 0x3A7C));
 	}
 }
 
 /* The decoder returns such a frame, with transaction 0, while it waits for more bytes. */
 static void a_frame_without_a_pdu_matches_no_request(void)
 {
-	struct omb_tcp_decoder decoder = {0};
-	struct omb_tcp_frame frame;
+	struct omnimodbus_tcp_decoder decoder = {0};
+	struct omnimodbus_tcp_frame frame;
 	const uint8_t *data = request_frame;
 	size_t length = sizeof(request_frame) - 1U;
 
-	CHECK_INT(omb_tcp_decode(&decoder, &data, &length, &frame), OMB_OK);
-	CHECK(!omb_tcp_reply_matches(&frame, 0U));
+	CHECK_INT(omnimodbus_tcp_decode(&decoder, &data, &length, &frame), OMNIMODBUS_OK);
+	CHECK(!omnimodbus_tcp_reply_matches(&frame, 0U));
 }
 
 static void the_reply_after_a_late_one_is_still_found(void)
 {
-	struct omb_tcp_decoder decoder = {0};
-	struct omb_tcp_frame frame;
+	struct omnimodbus_tcp_decoder decoder = {0};
+	struct omnimodbus_tcp_frame frame;
 	const uint8_t *data = two_frames;
 	size_t length = sizeof(two_frames);
 
-	CHECK_INT(omb_tcp_decode(&decoder, &data, &length, &frame), OMB_OK);
-	CHECK(!omb_tcp_reply_matches(&frame, 0x3A7D));
-	CHECK_INT(omb_tcp_decode(&decoder, &data, &length, &frame), OMB_OK);
-	CHECK(omb_tcp_reply_matches(&frame, 0x3A7D));
+	CHECK_INT(omnimodbus_tcp_decode(&decoder, &data, &length, &frame), OMNIMODBUS_OK);
+	CHECK(!omnimodbus_tcp_reply_matches(&frame, 0x3A7D));
+	CHECK_INT(omnimodbus_tcp_decode(&decoder, &data, &length, &frame), OMNIMODBUS_OK);
+	CHECK(omnimodbus_tcp_reply_matches(&frame, 0x3A7D));
 }
 
 int main(void)

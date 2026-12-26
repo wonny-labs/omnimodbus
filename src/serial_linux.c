@@ -34,18 +34,18 @@
 #define FIXED_ABOVE_BAUD  19200U
 #define MARK              0xFFU /* begins the mark of a damaged character */
 
-static enum omb_result system_error(struct omb_serial *serial, int error)
+static enum omnimodbus_result system_error(struct omnimodbus_serial *serial, int error)
 {
 	serial->transport.system_error = error;
-	return OMB_ERROR_SYSTEM;
+	return OMNIMODBUS_ERROR_SYSTEM;
 }
 
 /* For a call that sets up the port: whether the driver does not have it, or something else failed. */
-static enum omb_result setup_error(struct omb_serial *serial, int error)
+static enum omnimodbus_result setup_error(struct omnimodbus_serial *serial, int error)
 {
 	if (error == ENOTTY || error == EINVAL || error == ENOSYS || error == ENOTSUP ||
 	    error == EOPNOTSUPP) {
-		return OMB_ERROR_NOT_SUPPORTED;
+		return OMNIMODBUS_ERROR_NOT_SUPPORTED;
 	}
 	return system_error(serial, error);
 }
@@ -75,7 +75,7 @@ static speed_t speed_of(uint32_t baud)
 	return B0;
 }
 
-static enum omb_result set_line(struct omb_serial *serial)
+static enum omnimodbus_result set_line(struct omnimodbus_serial *serial)
 {
 	const tcflag_t checked = CSIZE | PARENB | PARODD | CSTOPB;
 	const speed_t named = speed_of(serial->settings.baud);
@@ -92,10 +92,10 @@ static enum omb_result set_line(struct omb_serial *serial)
 	}
 	/* No flow control, and no modem lines but the one that hangs up. */
 	wanted.c_cflag = (wanted.c_cflag & HUPCL) | CREAD | CLOCAL | CS8;
-	if (serial->settings.parity != OMB_PARITY_NONE) {
+	if (serial->settings.parity != OMNIMODBUS_PARITY_NONE) {
 		wanted.c_cflag |= PARENB;
 	}
-	if (serial->settings.parity == OMB_PARITY_ODD) {
+	if (serial->settings.parity == OMNIMODBUS_PARITY_ODD) {
 		wanted.c_cflag |= PARODD;
 	}
 	if (serial->settings.stop_bits == 2U) {
@@ -117,17 +117,17 @@ static enum omb_result set_line(struct omb_serial *serial)
 	}
 	if ((found.c_cflag & checked) != (wanted.c_cflag & checked) ||
 	    cfgetispeed(&found) != speed || cfgetospeed(&found) != speed) {
-		return OMB_ERROR_NOT_SUPPORTED;
+		return OMNIMODBUS_ERROR_NOT_SUPPORTED;
 	}
-	error = named != B0 ? 0 : omb_serial_set_baud(descriptor, serial->settings.baud);
-	return error != 0 ? setup_error(serial, error) : OMB_OK;
+	error = named != B0 ? 0 : omnimodbus_serial_set_baud(descriptor, serial->settings.baud);
+	return error != 0 ? setup_error(serial, error) : OMNIMODBUS_OK;
 }
 
 #ifdef __linux__
 /* Lets the driver switch the transceiver; see serial-rs485 in the documentation of the kernel. */
-static enum omb_result set_rs485(struct omb_serial *serial)
+static enum omnimodbus_result set_rs485(struct omnimodbus_serial *serial)
 {
-	const struct omb_serial_settings *settings = &serial->settings;
+	const struct omnimodbus_serial_settings *settings = &serial->settings;
 	const uint32_t levels = SER_RS485_RTS_ON_SEND | SER_RS485_RTS_AFTER_SEND;
 	const int descriptor = serial->entry.fd;
 	struct serial_rs485 before;
@@ -140,10 +140,11 @@ static enum omb_result set_rs485(struct omb_serial *serial)
 	}
 	wanted = before;
 	wanted.flags |= SER_RS485_ENABLED;
-	if (settings->rts_on_send != OMB_RTS_UNCHANGED || (wanted.flags & levels) == 0U) {
+	if (settings->rts_on_send != OMNIMODBUS_RTS_UNCHANGED || (wanted.flags & levels) == 0U) {
 		wanted.flags &= ~levels;
-		wanted.flags |= settings->rts_on_send == OMB_RTS_LOW ? SER_RS485_RTS_AFTER_SEND
-								     : SER_RS485_RTS_ON_SEND;
+		wanted.flags |= settings->rts_on_send == OMNIMODBUS_RTS_LOW
+					? SER_RS485_RTS_AFTER_SEND
+					: SER_RS485_RTS_ON_SEND;
 	}
 	wanted.flags &= ~(uint32_t)SER_RS485_RX_DURING_TX;
 	if (settings->local_echo) {
@@ -161,7 +162,7 @@ static enum omb_result set_rs485(struct omb_serial *serial)
 		return setup_error(serial, errno);
 	}
 	if ((found.flags & SER_RS485_ENABLED) == 0U ||
-	    (settings->rts_on_send != OMB_RTS_UNCHANGED &&
+	    (settings->rts_on_send != OMNIMODBUS_RTS_UNCHANGED &&
 	     (found.flags & levels) != (wanted.flags & levels)) ||
 	    (settings->rts_before_ms != 0U &&
 	     found.delay_rts_before_send != settings->rts_before_ms) ||
@@ -169,22 +170,22 @@ static enum omb_result set_rs485(struct omb_serial *serial)
 	     found.delay_rts_after_send != settings->rts_after_ms)) {
 		/* The mode would stay after the port is closed. */
 		(void)ioctl(descriptor, TIOCSRS485, &before);
-		return OMB_ERROR_NOT_SUPPORTED;
+		return OMNIMODBUS_ERROR_NOT_SUPPORTED;
 	}
 	turnaround_us =
 		((uint64_t)found.delay_rts_before_send + found.delay_rts_after_send) * 1000U;
 	serial->turnaround_us = (uint32_t)(turnaround_us < UINT32_MAX ? turnaround_us : UINT32_MAX);
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }
 #else
-static enum omb_result set_rs485(struct omb_serial *serial)
+static enum omnimodbus_result set_rs485(struct omnimodbus_serial *serial)
 {
 	(void)serial;
-	return OMB_ERROR_NOT_SUPPORTED;
+	return OMNIMODBUS_ERROR_NOT_SUPPORTED;
 }
 #endif
 
-static void close_port(struct omb_serial *serial)
+static void close_port(struct omnimodbus_serial *serial)
 {
 	if (serial->entry.fd != NO_PORT) {
 		(void)close(serial->entry.fd);
@@ -195,13 +196,13 @@ static void close_port(struct omb_serial *serial)
 	serial->mark = 0U;
 }
 
-static enum omb_result serial_open(void *context)
+static enum omnimodbus_result serial_open(void *context)
 {
-	struct omb_serial *serial = context;
-	enum omb_result result;
+	struct omnimodbus_serial *serial = context;
+	enum omnimodbus_result result;
 
 	if (serial->entry.fd != NO_PORT) {
-		return OMB_ERROR_ARGUMENT;
+		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
 	/* Without O_NONBLOCK, this could wait for a modem. */
 	serial->entry.fd = open(serial->device, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
@@ -210,13 +211,13 @@ static enum omb_result serial_open(void *context)
 		return system_error(serial, errno);
 	}
 	result = set_line(serial);
-	if (result == OMB_OK && serial->settings.mode == OMB_SERIAL_RS485) {
+	if (result == OMNIMODBUS_OK && serial->settings.mode == OMNIMODBUS_SERIAL_RS485) {
 		result = set_rs485(serial);
 	}
-	if (result == OMB_OK && tcflush(serial->entry.fd, TCIFLUSH) != 0) {
+	if (result == OMNIMODBUS_OK && tcflush(serial->entry.fd, TCIFLUSH) != 0) {
 		result = system_error(serial, errno);
 	}
-	if (result != OMB_OK) {
+	if (result != OMNIMODBUS_OK) {
 		close_port(serial);
 	}
 	return result;
@@ -225,7 +226,8 @@ static enum omb_result serial_open(void *context)
 /* Takes the marks of PARMRK out of the bytes, in place. A mark can begin in one call and end in
  * another. The marks are MARK 0 and the damaged character, which is dropped, and MARK MARK for a good
  * character of this value (POSIX, terminal interface 11.2.2). */
-static size_t take_marks_out(struct omb_serial *serial, uint8_t *data, size_t length, bool *damaged)
+static size_t take_marks_out(struct omnimodbus_serial *serial, uint8_t *data, size_t length,
+			     bool *damaged)
 {
 	size_t kept = 0U;
 
@@ -249,13 +251,13 @@ static size_t take_marks_out(struct omb_serial *serial, uint8_t *data, size_t le
 	return kept;
 }
 
-static enum omb_result serial_receive(void *context, size_t channel, uint8_t *data, size_t size,
-				      struct omb_received *received)
+static enum omnimodbus_result serial_receive(void *context, size_t channel, uint8_t *data,
+					     size_t size, struct omnimodbus_received *received)
 {
-	struct omb_serial *serial = context;
+	struct omnimodbus_serial *serial = context;
 
 	(void)channel;
-	*received = (struct omb_received){0};
+	*received = (struct omnimodbus_received){0};
 	/* Again only when all that came was a part of a mark. */
 	while (received->count == 0U && !received->damaged) {
 		ssize_t count;
@@ -266,7 +268,7 @@ static enum omb_result serial_receive(void *context, size_t channel, uint8_t *da
 		} while (count < 0 && errno == EINTR);
 		received->last_byte_us = system_now_us(NULL);
 		if (count < 0) {
-			return errno == EAGAIN ? OMB_OK : system_error(serial, errno);
+			return errno == EAGAIN ? OMNIMODBUS_OK : system_error(serial, errno);
 		}
 		if (count == 0) {
 			/* The end of the file: the port is gone. */
@@ -275,13 +277,13 @@ static enum omb_result serial_receive(void *context, size_t channel, uint8_t *da
 		received->count =
 			take_marks_out(serial, data, (size_t)count, &received->damaged);
 	}
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }
 
-static enum omb_result serial_send(void *context, size_t channel, const uint8_t *data,
-				   size_t length, size_t *count)
+static enum omnimodbus_result serial_send(void *context, size_t channel, const uint8_t *data,
+					  size_t length, size_t *count)
 {
-	struct omb_serial *serial = context;
+	struct omnimodbus_serial *serial = context;
 	/* Before the call, because it can return long after the first bytes have left. An end that is
 	 * calculated too late would make the client drop the start of the reply. */
 	uint64_t start_us = system_now_us(NULL) + serial->turnaround_us;
@@ -290,21 +292,22 @@ static enum omb_result serial_send(void *context, size_t channel, const uint8_t 
 	(void)channel;
 	*count = 0U;
 	if (written < 0) {
-		return errno == EAGAIN || errno == EINTR ? OMB_OK : system_error(serial, errno);
+		return errno == EAGAIN || errno == EINTR ? OMNIMODBUS_OK
+							 : system_error(serial, errno);
 	}
 	*count = (size_t)written;
 	if (start_us < serial->send_end_us) {
 		start_us = serial->send_end_us;
 	}
 	serial->send_end_us = start_us + *count * (uint64_t)serial->transport.character_us;
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }
 
 /* tcdrain() would wait. The number of unsent bytes is not enough, because it does not count those in
  * the transmitter; and the time is not enough, because the driver can start late. */
 static bool serial_sent(void *context, size_t channel)
 {
-	struct omb_serial *serial = context;
+	struct omnimodbus_serial *serial = context;
 	int unsent = 0;
 
 	(void)channel;
@@ -316,14 +319,15 @@ static bool serial_sent(void *context, size_t channel)
 
 static void serial_want(void *context, size_t channel, unsigned int events)
 {
-	struct omb_serial *serial = context;
+	struct omnimodbus_serial *serial = context;
 
 	(void)channel;
-	serial->entry.events = (short)(((events & OMB_WANT_RECEIVE) != 0U ? POLLIN : 0) |
-				       ((events & OMB_WANT_SEND) != 0U ? POLLOUT : 0));
+	serial->entry.events = (short)(((events & OMNIMODBUS_WANT_RECEIVE) != 0U ? POLLIN : 0) |
+				       ((events & OMNIMODBUS_WANT_SEND) != 0U ? POLLOUT : 0));
 }
 
-size_t omb_serial_poll_entries(const struct omb_serial *serial, struct pollfd *entries, size_t size)
+size_t omnimodbus_serial_poll_entries(const struct omnimodbus_serial *serial,
+				      struct pollfd *entries, size_t size)
 {
 	/* poll() reports a port that is gone also without an event, so then there is no entry. */
 	if (serial->entry.fd == NO_PORT || serial->entry.events == 0) {
@@ -339,14 +343,14 @@ size_t omb_serial_poll_entries(const struct omb_serial *serial, struct pollfd *e
 static void serial_wait(void *context, uint64_t until_us)
 {
 	struct pollfd entry;
-	nfds_t count = (nfds_t)omb_serial_poll_entries(context, &entry, 1U);
+	nfds_t count = (nfds_t)omnimodbus_serial_poll_entries(context, &entry, 1U);
 
 	(void)poll(&entry, count, system_poll_timeout(until_us));
 }
 
 static void serial_close(void *context, size_t channel)
 {
-	struct omb_serial *serial = context;
+	struct omnimodbus_serial *serial = context;
 
 	(void)channel;
 	if (serial->entry.fd != NO_PORT) {
@@ -356,7 +360,7 @@ static void serial_close(void *context, size_t channel)
 	close_port(serial);
 }
 
-static const struct omb_transport_ops serial_ops = {
+static const struct omnimodbus_transport_ops serial_ops = {
 	.now_us = system_now_us,
 	.open = serial_open,
 	.receive = serial_receive,
@@ -377,29 +381,30 @@ static uint32_t larger(uint32_t a, uint32_t b)
 	return a > b ? a : b;
 }
 
-static bool settings_are_valid(const struct omb_serial_settings *settings)
+static bool settings_are_valid(const struct omnimodbus_serial_settings *settings)
 {
-	return settings->stop_bits <= 2U && (unsigned int)settings->parity <= OMB_PARITY_NONE &&
-	       (unsigned int)settings->mode <= OMB_SERIAL_RS485 &&
-	       (unsigned int)settings->rts_on_send <= OMB_RTS_LOW &&
+	return settings->stop_bits <= 2U &&
+	       (unsigned int)settings->parity <= OMNIMODBUS_PARITY_NONE &&
+	       (unsigned int)settings->mode <= OMNIMODBUS_SERIAL_RS485 &&
+	       (unsigned int)settings->rts_on_send <= OMNIMODBUS_RTS_LOW &&
 	       settings->piece_gap_ms <= UINT32_MAX / 1000U;
 }
 
-enum omb_result omb_serial_linux(struct omb_serial *serial, const char *device,
-				 const struct omb_serial_settings *settings)
+enum omnimodbus_result omnimodbus_serial_linux(struct omnimodbus_serial *serial, const char *device,
+					       const struct omnimodbus_serial_settings *settings)
 {
-	struct omb_transport *transport;
+	struct omnimodbus_transport *transport;
 	uint32_t bits;
 	uint32_t gap_ms;
 
 	if (serial == NULL) {
-		return OMB_ERROR_ARGUMENT;
+		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
 	memset(serial, 0, sizeof(*serial));
 	serial->entry.fd = NO_PORT;
 	if (device == NULL || device[0] == '\0' ||
 	    (settings != NULL && !settings_are_valid(settings))) {
-		return OMB_ERROR_ARGUMENT;
+		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
 	serial->device = device;
 	if (settings != NULL) {
@@ -412,7 +417,7 @@ enum omb_result omb_serial_linux(struct omb_serial *serial, const char *device,
 		serial->settings.stop_bits = 1U;
 	}
 	/* A start bit, 8 data bits, the parity bit and the stop bits. */
-	bits = 9U + (serial->settings.parity != OMB_PARITY_NONE ? 1U : 0U) +
+	bits = 9U + (serial->settings.parity != OMNIMODBUS_PARITY_NONE ? 1U : 0U) +
 	       serial->settings.stop_bits;
 	gap_ms = serial->settings.piece_gap_ms != 0U ? serial->settings.piece_gap_ms
 						     : DEFAULT_GAP_MS;
@@ -420,7 +425,7 @@ enum omb_result omb_serial_linux(struct omb_serial *serial, const char *device,
 	transport = &serial->transport;
 	transport->ops = &serial_ops;
 	transport->context = serial;
-	transport->framing = OMB_FRAMING_RTU;
+	transport->framing = OMNIMODBUS_FRAMING_RTU;
 	transport->channel_count = 1U;
 	transport->character_us = divide_up(bits * 1000000U, serial->settings.baud);
 	transport->silence_us =
@@ -430,5 +435,5 @@ enum omb_result omb_serial_linux(struct omb_serial *serial, const char *device,
 			       : divide_up(bits * 3500000U, serial->settings.baud));
 	transport->piece_gap_us = larger(gap_ms * 1000U, transport->silence_us);
 	transport->local_echo = serial->settings.local_echo;
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }

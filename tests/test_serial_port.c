@@ -19,11 +19,12 @@
 
 #define UNIT 9U
 
-static const struct omb_serial_settings fast = {.baud = 115200, .parity = OMB_PARITY_NONE};
+static const struct omnimodbus_serial_settings fast = {.baud = 115200,
+						       .parity = OMNIMODBUS_PARITY_NONE};
 
 static struct pty pty;
-static struct omb_serial serial;
-static struct omb_client client;
+static struct omnimodbus_serial serial;
+static struct omnimodbus_client client;
 static uint16_t value;
 
 static uint64_t now_us(void)
@@ -31,24 +32,24 @@ static uint64_t now_us(void)
 	return serial.transport.ops->now_us(serial.transport.context);
 }
 
-static void begin(const struct omb_client_settings *settings)
+static void begin(const struct omnimodbus_client_settings *settings)
 {
 	pty_open(&pty);
-	client = (struct omb_client){0};
+	client = (struct omnimodbus_client){0};
 	value = 0x7777U;
-	CHECK_INT(omb_serial_linux(&serial, pty.name, &fast), OMB_OK);
-	CHECK_INT(omb_client_open(&client, &serial.transport, settings), OMB_OK);
+	CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, &fast), OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, settings), OMNIMODBUS_OK);
 }
 
 static void end(void)
 {
-	omb_client_close(&client);
+	omnimodbus_client_close(&client);
 	pty_close(&pty);
 }
 
-static enum omb_result read_one(uint16_t address)
+static enum omnimodbus_result read_one(uint16_t address)
 {
-	return omb_read_holding_registers(&client, UNIT, address, 1, &value);
+	return omnimodbus_read_holding_registers(&client, UNIT, address, 1, &value);
 }
 
 /* Reads the line and never answers, in a process of its own, for the calls that wait. Without it, the
@@ -76,15 +77,15 @@ static void stop_listener(pid_t listener)
 
 /* An event loop of the application, with its own poll() (API-4): steps until the result is there, or
  * until the line has something for the slave. */
-static enum omb_result run_until(bool line)
+static enum omnimodbus_result run_until(bool line)
 {
-	enum omb_result result;
+	enum omnimodbus_result result;
 
-	while ((result = omb_client_step(&client)) == OMB_PENDING) {
+	while ((result = omnimodbus_client_step(&client)) == OMNIMODBUS_PENDING) {
 		struct pollfd entries[2] = {{.fd = line ? pty.line : -1, .events = POLLIN}};
-		uint64_t deadline = omb_client_deadline(&client);
+		uint64_t deadline = omnimodbus_client_deadline(&client);
 		uint64_t now = now_us();
-		size_t count = omb_serial_poll_entries(&serial, &entries[1], 1U);
+		size_t count = omnimodbus_serial_poll_entries(&serial, &entries[1], 1U);
 		int timeout = deadline > now ? (int)((deadline - now) / 1000U + 1U) : 0;
 
 		CHECK(count <= 1U);
@@ -97,23 +98,24 @@ static enum omb_result run_until(bool line)
 }
 
 /* Runs one raw request, and answers it with this PDU. */
-static enum omb_result exchange(const uint8_t *request, size_t request_length, const uint8_t *answer,
-				size_t answer_length, uint8_t *reply, size_t *reply_length)
+static enum omnimodbus_result exchange(const uint8_t *request, size_t request_length,
+				       const uint8_t *answer, size_t answer_length, uint8_t *reply,
+				       size_t *reply_length)
 {
-	const struct omb_request raw = {.unit = UNIT,
-					.raw = request,
-					.raw_length = request_length,
-					.reply = reply,
-					.reply_size = OMB_PDU_MAX,
-					.reply_length = reply_length};
-	uint8_t frame[OMB_RTU_FRAME_MAX];
-	uint8_t received[OMB_RTU_FRAME_MAX] = {0};
+	const struct omnimodbus_request raw = {.unit = UNIT,
+					       .raw = request,
+					       .raw_length = request_length,
+					       .reply = reply,
+					       .reply_size = OMNIMODBUS_PDU_MAX,
+					       .reply_length = reply_length};
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
+	uint8_t received[OMNIMODBUS_RTU_FRAME_MAX] = {0};
 
-	CHECK_INT(omb_client_start(&client, &raw), OMB_OK);
-	CHECK_INT(run_until(true), OMB_PENDING);
+	CHECK_INT(omnimodbus_client_start(&client, &raw), OMNIMODBUS_OK);
+	CHECK_INT(run_until(true), OMNIMODBUS_PENDING);
 	pty_receive(&pty, received, request_length + 3U);
 	memcpy(&frame[1], request, request_length);
-	CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), UNIT, 247U, request_length),
+	CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), UNIT, 247U, request_length),
 		  request_length + 3U);
 	CHECK_BYTES(received, frame, request_length + 3U);
 	/* No slave answers before the request has left. */
@@ -121,7 +123,7 @@ static enum omb_result exchange(const uint8_t *request, size_t request_length, c
 	}
 	memcpy(&frame[1], answer, answer_length);
 	pty_send(&pty, frame,
-		 omb_rtu_frame_finish(frame, sizeof(frame), UNIT, 247U, answer_length));
+		 omnimodbus_rtu_frame_finish(frame, sizeof(frame), UNIT, 247U, answer_length));
 	return run_until(false);
 }
 
@@ -129,11 +131,12 @@ static void a_request_and_its_reply_pass_the_port(void)
 {
 	const uint8_t request[] = {0x03, 0x00, 0x64, 0x00, 0x01};
 	const uint8_t answer[] = {0x03, 0x02, 0x12, 0x34};
-	uint8_t reply[OMB_PDU_MAX];
+	uint8_t reply[OMNIMODBUS_PDU_MAX];
 	size_t length = 0U;
 
 	begin(NULL);
-	CHECK_INT(exchange(request, sizeof(request), answer, sizeof(answer), reply, &length), OMB_OK);
+	CHECK_INT(exchange(request, sizeof(request), answer, sizeof(answer), reply, &length),
+		  OMNIMODBUS_OK);
 	CHECK_INT(length, sizeof(answer));
 	CHECK_BYTES(reply, answer, sizeof(answer));
 	end();
@@ -143,8 +146,8 @@ static void a_request_and_its_reply_pass_the_port(void)
  * begins the mark of a damaged character. */
 static void every_byte_passes_unchanged(void)
 {
-	uint8_t message[OMB_PDU_MAX];
-	uint8_t reply[OMB_PDU_MAX];
+	uint8_t message[OMNIMODBUS_PDU_MAX];
+	uint8_t reply[OMNIMODBUS_PDU_MAX];
 
 	begin(NULL);
 	for (unsigned int first = 0U; first < 256U; first += 64U) {
@@ -155,15 +158,16 @@ static void every_byte_passes_unchanged(void)
 		for (size_t i = 1U; i < sizeof(message); i++) {
 			message[i] = (uint8_t)(first + i);
 		}
-		CHECK_INT(exchange(message, sizeof(message), message, sizeof(message), reply, &length),
-			  OMB_OK);
+		CHECK_INT(exchange(message, sizeof(message), message, sizeof(message), reply,
+				   &length),
+			  OMNIMODBUS_OK);
 		CHECK_INT(length, sizeof(message));
 		CHECK_BYTES(reply, message, sizeof(message));
 	}
 	memset(&message[1], 0xFF, sizeof(message) - 1U);
 	CHECK_INT(exchange(message, sizeof(message), message, sizeof(message), reply,
 			   &(size_t){0U}),
-		  OMB_OK);
+		  OMNIMODBUS_OK);
 	CHECK_BYTES(reply, message, sizeof(message));
 	end();
 }
@@ -174,16 +178,16 @@ static void a_silent_line_ends_the_blocking_call(void)
 	uint64_t took;
 	pid_t listener;
 
-	begin(&(const struct omb_client_settings){.reply_ms = 60});
+	begin(&(const struct omnimodbus_client_settings){.reply_ms = 60});
 	listener = start_listener();
 	start = now_us();
-	CHECK_INT(read_one(1), OMB_ERROR_TIMEOUT);
+	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_TIMEOUT);
 	took = now_us() - start;
 	CHECK(took >= 60000U);
 	CHECK(took < 5000000U);
 	/* The port is still good. */
 	start = now_us();
-	CHECK_INT(omb_write_register(&client, 0, 1, 1), OMB_OK);
+	CHECK_INT(omnimodbus_write_register(&client, 0, 1, 1), OMNIMODBUS_OK);
 	CHECK(now_us() - start >= 100000U);
 	stop_listener(listener);
 	end();
@@ -192,26 +196,26 @@ static void a_silent_line_ends_the_blocking_call(void)
 /* Nobody answers, and no call may wait (QUA-1). */
 static void no_step_waits(void)
 {
-	const struct omb_request request = {.unit = UNIT,
-					    .function = OMB_READ_HOLDING_REGISTERS,
-					    .quantity = 1,
-					    .registers = &value};
+	const struct omnimodbus_request request = {.unit = UNIT,
+						   .function = OMNIMODBUS_READ_HOLDING_REGISTERS,
+						   .quantity = 1,
+						   .registers = &value};
 	uint64_t longest = 0U;
 	unsigned int steps = 0U;
-	enum omb_result result;
+	enum omnimodbus_result result;
 
-	begin(&(const struct omb_client_settings){.reply_ms = 500});
-	CHECK_INT(omb_client_start(&client, &request), OMB_OK);
+	begin(&(const struct omnimodbus_client_settings){.reply_ms = 500});
+	CHECK_INT(omnimodbus_client_start(&client, &request), OMNIMODBUS_OK);
 	do {
 		uint64_t start = now_us();
 
-		result = omb_client_step(&client);
+		result = omnimodbus_client_step(&client);
 		if (now_us() - start > longest) {
 			longest = now_us() - start;
 		}
 		steps++;
-	} while (result == OMB_PENDING);
-	CHECK_INT(result, OMB_ERROR_TIMEOUT);
+	} while (result == OMNIMODBUS_PENDING);
+	CHECK_INT(result, OMNIMODBUS_ERROR_TIMEOUT);
 	CHECK(steps > 10U);
 	/* A slow computer can stop the test for a while. */
 	CHECK(longest < 250000U);
@@ -224,19 +228,19 @@ static void the_entries_say_what_to_wait_for(void)
 
 	begin(NULL);
 	/* Without a request, the port has nothing to do. */
-	CHECK_INT(omb_serial_poll_entries(&serial, &entry, 1U), 0);
-	serial.transport.ops->want(&serial, 0U, OMB_WANT_RECEIVE);
-	CHECK_INT(omb_serial_poll_entries(&serial, &entry, 0U), 1);
+	CHECK_INT(omnimodbus_serial_poll_entries(&serial, &entry, 1U), 0);
+	serial.transport.ops->want(&serial, 0U, OMNIMODBUS_WANT_RECEIVE);
+	CHECK_INT(omnimodbus_serial_poll_entries(&serial, &entry, 0U), 1);
 	CHECK_INT(entry.fd, 99);
-	CHECK_INT(omb_serial_poll_entries(&serial, &entry, 1U), 1);
+	CHECK_INT(omnimodbus_serial_poll_entries(&serial, &entry, 1U), 1);
 	CHECK(entry.fd >= 0 && entry.fd != 99);
 	CHECK_INT(entry.events, POLLIN);
-	serial.transport.ops->want(&serial, 0U, OMB_WANT_SEND);
-	CHECK_INT(omb_serial_poll_entries(&serial, &entry, 1U), 1);
+	serial.transport.ops->want(&serial, 0U, OMNIMODBUS_WANT_SEND);
+	CHECK_INT(omnimodbus_serial_poll_entries(&serial, &entry, 1U), 1);
 	CHECK_INT(entry.events, POLLOUT);
-	omb_client_close(&client);
-	serial.transport.ops->want(&serial, 0U, OMB_WANT_RECEIVE);
-	CHECK_INT(omb_serial_poll_entries(&serial, &entry, 1U), 0);
+	omnimodbus_client_close(&client);
+	serial.transport.ops->want(&serial, 0U, OMNIMODBUS_WANT_RECEIVE);
+	CHECK_INT(omnimodbus_serial_poll_entries(&serial, &entry, 1U), 0);
 	end();
 }
 
@@ -246,7 +250,7 @@ static void a_wait_ends_with_a_byte_or_at_its_time(void)
 
 	begin(NULL);
 	start = now_us();
-	serial.transport.ops->want(&serial, 0U, OMB_WANT_RECEIVE);
+	serial.transport.ops->want(&serial, 0U, OMNIMODBUS_WANT_RECEIVE);
 	serial.transport.ops->wait(&serial, start + 30500U);
 	CHECK(now_us() >= start + 30500U);
 	pty_send(&pty, (const uint8_t[]){1U}, 1U);
@@ -259,7 +263,7 @@ static void a_wait_ends_with_a_byte_or_at_its_time(void)
 /* Bytes that came before the port was opened. */
 static void old_bytes_are_gone_after_opening(void)
 {
-	struct omb_received received;
+	struct omnimodbus_received received;
 	uint8_t data[8];
 
 	pty_open(&pty);
@@ -267,16 +271,18 @@ static void old_bytes_are_gone_after_opening(void)
 	/* Until the system has passed them on. */
 	pty_require(poll(&(struct pollfd){.fd = pty.device, .events = POLLIN}, 1, PTY_LIMIT_MS) == 1,
 		    "poll");
-	CHECK_INT(omb_serial_linux(&serial, pty.name, &fast), OMB_OK);
-	CHECK_INT(serial.transport.ops->open(&serial), OMB_OK);
-	CHECK_INT(serial.transport.ops->receive(&serial, 0U, data, sizeof(data), &received), OMB_OK);
+	CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, &fast), OMNIMODBUS_OK);
+	CHECK_INT(serial.transport.ops->open(&serial), OMNIMODBUS_OK);
+	CHECK_INT(serial.transport.ops->receive(&serial, 0U, data, sizeof(data), &received),
+		  OMNIMODBUS_OK);
 	CHECK_INT(received.count, 0);
 	/* It is open already, and this changes nothing. */
-	CHECK_INT(serial.transport.ops->open(&serial), OMB_ERROR_ARGUMENT);
+	CHECK_INT(serial.transport.ops->open(&serial), OMNIMODBUS_ERROR_ARGUMENT);
 	pty_send(&pty, (const uint8_t[]){4U}, 1U);
-	serial.transport.ops->want(&serial, 0U, OMB_WANT_RECEIVE);
+	serial.transport.ops->want(&serial, 0U, OMNIMODBUS_WANT_RECEIVE);
 	serial.transport.ops->wait(&serial, now_us() + 5000000U);
-	CHECK_INT(serial.transport.ops->receive(&serial, 0U, data, sizeof(data), &received), OMB_OK);
+	CHECK_INT(serial.transport.ops->receive(&serial, 0U, data, sizeof(data), &received),
+		  OMNIMODBUS_OK);
 	CHECK_INT(received.count, 1);
 	CHECK_INT(data[0], 4);
 	serial.transport.ops->close(&serial, 0U);
@@ -292,10 +298,11 @@ static void closing_does_not_wait_for_unsent_bytes(void)
 	size_t count = 1U;
 
 	pty_open(&pty);
-	CHECK_INT(omb_serial_linux(&serial, pty.name, &fast), OMB_OK);
-	CHECK_INT(serial.transport.ops->open(&serial), OMB_OK);
+	CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, &fast), OMNIMODBUS_OK);
+	CHECK_INT(serial.transport.ops->open(&serial), OMNIMODBUS_OK);
 	for (unsigned int i = 0U; count > 0U && i < 1000U; i++) {
-		CHECK_INT(serial.transport.ops->send(&serial, 0U, data, sizeof(data), &count), OMB_OK);
+		CHECK_INT(serial.transport.ops->send(&serial, 0U, data, sizeof(data), &count),
+			  OMNIMODBUS_OK);
 	}
 	CHECK_INT(count, 0);
 	/* 87 microseconds for each character at this rate, even if the pseudo terminal has none. */
@@ -314,13 +321,14 @@ static void sent_is_true_after_the_time_of_the_bytes(void)
 	uint64_t start;
 
 	pty_open(&pty);
-	CHECK_INT(omb_serial_linux(&serial, pty.name,
-				   &(const struct omb_serial_settings){.baud = 9600,
-								       .parity = OMB_PARITY_NONE}),
-		  OMB_OK);
-	CHECK_INT(serial.transport.ops->open(&serial), OMB_OK);
+	CHECK_INT(omnimodbus_serial_linux(&serial, pty.name,
+					  &(const struct omnimodbus_serial_settings){
+						  .baud = 9600, .parity = OMNIMODBUS_PARITY_NONE}),
+		  OMNIMODBUS_OK);
+	CHECK_INT(serial.transport.ops->open(&serial), OMNIMODBUS_OK);
 	start = now_us();
-	CHECK_INT(serial.transport.ops->send(&serial, 0U, data, sizeof(data), &count), OMB_OK);
+	CHECK_INT(serial.transport.ops->send(&serial, 0U, data, sizeof(data), &count),
+		  OMNIMODBUS_OK);
 	CHECK_INT(count, sizeof(data));
 	pty_receive(&pty, received, sizeof(received));
 	while (!serial.transport.ops->sent(&serial, 0U) && now_us() - start < 5000000U) {
@@ -340,34 +348,34 @@ static void the_first_request_reports_why_the_port_does_not_open(void)
 	} wrong[] = {{"/dev/omnimodbus-none", ENOENT}, {"/dev/null", ENOTTY}};
 
 	for (size_t i = 0U; i < 2U; i++) {
-		client = (struct omb_client){0};
-		CHECK_INT(omb_serial_linux(&serial, wrong[i].device, NULL), OMB_OK);
-		CHECK_INT(omb_client_open(&client, &serial.transport, NULL), OMB_OK);
-		CHECK_INT(read_one(1), OMB_ERROR_SYSTEM);
+		client = (struct omnimodbus_client){0};
+		CHECK_INT(omnimodbus_serial_linux(&serial, wrong[i].device, NULL), OMNIMODBUS_OK);
+		CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+		CHECK_INT(read_one(1), OMNIMODBUS_ERROR_SYSTEM);
 		/* macOS says ENODEV or another for /dev/null. */
 		CHECK(serial.transport.system_error == wrong[i].error || i == 1U);
 		CHECK(serial.transport.system_error != 0);
-		CHECK_INT(read_one(1), OMB_ERROR_CLOSED);
-		omb_client_close(&client);
+		CHECK_INT(read_one(1), OMNIMODBUS_ERROR_CLOSED);
+		omnimodbus_client_close(&client);
 	}
 }
 
 static void what_the_driver_cannot_do_is_not_supported(void)
 {
-	static const struct omb_serial_settings rs485 = {.parity = OMB_PARITY_NONE,
-							 .mode = OMB_SERIAL_RS485};
+	static const struct omnimodbus_serial_settings rs485 = {.parity = OMNIMODBUS_PARITY_NONE,
+								.mode = OMNIMODBUS_SERIAL_RS485};
 
 	pty_open(&pty);
-	client = (struct omb_client){0};
-	CHECK_INT(omb_serial_linux(&serial, pty.name, &rs485), OMB_OK);
-	CHECK_INT(omb_client_open(&client, &serial.transport, NULL), OMB_OK);
-	CHECK_INT(read_one(1), OMB_ERROR_NOT_SUPPORTED);
-	omb_client_close(&client);
+	client = (struct omnimodbus_client){0};
+	CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, &rs485), OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	omnimodbus_client_close(&client);
 #ifdef __linux__
-	CHECK_INT(omb_serial_linux(&serial, pty.name, NULL), OMB_OK);
-	CHECK_INT(omb_client_open(&client, &serial.transport, NULL), OMB_OK);
-	CHECK_INT(read_one(1), OMB_ERROR_NOT_SUPPORTED);
-	omb_client_close(&client);
+	CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, NULL), OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	omnimodbus_client_close(&client);
 #endif
 	pty_close(&pty);
 }
@@ -382,23 +390,23 @@ static void a_port_that_is_gone_is_opened_again(void)
 	pty_require(file >= 0 && close(file) == 0 && unlink(link) == 0, "mkstemp");
 	pty_open(&pty);
 	pty_require(symlink(pty.name, link) == 0, "symlink");
-	client = (struct omb_client){0};
-	CHECK_INT(omb_serial_linux(&serial, link, &fast), OMB_OK);
-	CHECK_INT(omb_client_open(&client, &serial.transport,
-				  &(const struct omb_client_settings){.reconnect = true,
-								      .reply_ms = 50}),
-		  OMB_OK);
+	client = (struct omnimodbus_client){0};
+	CHECK_INT(omnimodbus_serial_linux(&serial, link, &fast), OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport,
+					 &(const struct omnimodbus_client_settings){
+						 .reconnect = true, .reply_ms = 50}),
+		  OMNIMODBUS_OK);
 	listener = start_listener();
-	CHECK_INT(read_one(1), OMB_ERROR_TIMEOUT);
+	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_TIMEOUT);
 	stop_listener(listener);
 	pty_close(&pty);
 	(void)unlink(link);
-	CHECK_INT(read_one(1), OMB_ERROR_SYSTEM);
+	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_SYSTEM);
 	CHECK_INT(serial.transport.system_error, ENOENT);
 	pty_open(&pty);
 	pty_require(symlink(pty.name, link) == 0, "symlink");
 	listener = start_listener();
-	CHECK_INT(omb_write_register(&client, 0, 1, 1), OMB_OK);
+	CHECK_INT(omnimodbus_write_register(&client, 0, 1, 1), OMNIMODBUS_OK);
 	stop_listener(listener);
 	(void)unlink(link);
 	end();
@@ -409,18 +417,24 @@ static void a_port_that_is_gone_is_opened_again(void)
 static void the_times_follow_from_the_settings(void)
 {
 	static const struct {
-		struct omb_serial_settings settings;
+		struct omnimodbus_serial_settings settings;
 		uint32_t character_us;
 		uint32_t silence_us;
 		uint32_t piece_gap_us;
 	} times[] = {
 		/* The default: 19200 baud, 11 bits; 572.9 and 2005.2 are rounded up. */
 		{{0}, 573U, 2006U, 20000U},
-		{{.baud = 9600, .parity = OMB_PARITY_NONE}, 1042U, 3646U, 20000U},
-		{{.baud = 9600, .parity = OMB_PARITY_ODD, .stop_bits = 2U}, 1250U, 4375U, 20000U},
+		{{.baud = 9600, .parity = OMNIMODBUS_PARITY_NONE}, 1042U, 3646U, 20000U},
+		{{.baud = 9600, .parity = OMNIMODBUS_PARITY_ODD, .stop_bits = 2U},
+		 1250U,
+		 4375U,
+		 20000U},
 		/* Above 19200 baud, the silence is fixed. */
 		{{.baud = 19201}, 573U, 1750U, 20000U},
-		{{.baud = 115200, .parity = OMB_PARITY_NONE, .stop_bits = 1U}, 87U, 1750U, 20000U},
+		{{.baud = 115200, .parity = OMNIMODBUS_PARITY_NONE, .stop_bits = 1U},
+		 87U,
+		 1750U,
+		 20000U},
 		{{.baud = 4000000}, 3U, 1750U, 20000U},
 		/* The gap is at least the silence. */
 		{{.baud = 1200}, 9167U, 32084U, 32084U},
@@ -432,43 +446,47 @@ static void the_times_follow_from_the_settings(void)
 	};
 
 	for (size_t i = 0U; i < sizeof(times) / sizeof(times[0]); i++) {
-		CHECK_INT(omb_serial_linux(&serial, "/dev/none", &times[i].settings), OMB_OK);
-		CHECK_INT(serial.transport.framing, OMB_FRAMING_RTU);
+		CHECK_INT(omnimodbus_serial_linux(&serial, "/dev/none", &times[i].settings),
+			  OMNIMODBUS_OK);
+		CHECK_INT(serial.transport.framing, OMNIMODBUS_FRAMING_RTU);
 		CHECK_INT(serial.transport.character_us, times[i].character_us);
 		CHECK_INT(serial.transport.silence_us, times[i].silence_us);
 		CHECK_INT(serial.transport.piece_gap_us, times[i].piece_gap_us);
 		CHECK(!serial.transport.local_echo);
 	}
-	CHECK_INT(omb_serial_linux(&serial, "/dev/none",
-				   &(const struct omb_serial_settings){.local_echo = true}),
-		  OMB_OK);
+	CHECK_INT(omnimodbus_serial_linux(&serial, "/dev/none",
+					  &(const struct omnimodbus_serial_settings){.local_echo =
+											     true}),
+		  OMNIMODBUS_OK);
 	CHECK(serial.transport.local_echo);
 }
 
 static void wrong_arguments_are_refused(void)
 {
-	static const struct omb_serial_settings wrong[] = {
+	static const struct omnimodbus_serial_settings wrong[] = {
 		{.stop_bits = 3U},
-		{.parity = (enum omb_parity)3},
-		{.mode = (enum omb_serial_mode)2},
-		{.rts_on_send = (enum omb_rts_level)3},
+		{.parity = (enum omnimodbus_parity)3},
+		{.mode = (enum omnimodbus_serial_mode)2},
+		{.rts_on_send = (enum omnimodbus_rts_level)3},
 		{.piece_gap_ms = UINT32_MAX / 1000U + 1U},
 	};
 
-	CHECK_INT(omb_serial_linux(NULL, "/dev/none", NULL), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_serial_linux(&serial, NULL, NULL), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_serial_linux(&serial, "", NULL), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_serial_linux(NULL, "/dev/none", NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_serial_linux(&serial, NULL, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_serial_linux(&serial, "", NULL), OMNIMODBUS_ERROR_ARGUMENT);
 	for (size_t i = 0U; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
-		CHECK_INT(omb_serial_linux(&serial, "/dev/none", &wrong[i]), OMB_ERROR_ARGUMENT);
+		CHECK_INT(omnimodbus_serial_linux(&serial, "/dev/none", &wrong[i]),
+			  OMNIMODBUS_ERROR_ARGUMENT);
 	}
-	client = (struct omb_client){0};
-	CHECK_INT(omb_client_open(&client, &serial.transport, NULL), OMB_ERROR_ARGUMENT);
+	client = (struct omnimodbus_client){0};
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
+		  OMNIMODBUS_ERROR_ARGUMENT);
 }
 
 /* QUA-6: at most 1 KiB for each serial line, with the client. */
 static void a_serial_line_fits_into_one_kibibyte(void)
 {
-	CHECK(sizeof(struct omb_client) + sizeof(struct omb_serial) <= 1024U);
+	CHECK(sizeof(struct omnimodbus_client) + sizeof(struct omnimodbus_serial) <= 1024U);
 }
 
 int main(void)

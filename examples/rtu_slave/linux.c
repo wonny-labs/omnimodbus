@@ -39,27 +39,29 @@ static bool get_number(const char *text, unsigned long min, unsigned long max, u
 	return errno == 0 && *end == '\0' && *number >= min && *number <= max;
 }
 
-static bool get_parity(const char *text, enum omb_parity *parity)
+static bool get_parity(const char *text, enum omnimodbus_parity *parity)
 {
-	static const char *const names[] = {
-		[OMB_PARITY_EVEN] = "even", [OMB_PARITY_ODD] = "odd", [OMB_PARITY_NONE] = "none"};
+	static const char *const names[] = {[OMNIMODBUS_PARITY_EVEN] = "even",
+					    [OMNIMODBUS_PARITY_ODD] = "odd",
+					    [OMNIMODBUS_PARITY_NONE] = "none"};
 
 	for (unsigned int i = 0U; i < sizeof(names) / sizeof(names[0]); i++) {
 		if (strcmp(text, names[i]) == 0) {
-			*parity = (enum omb_parity)i;
+			*parity = (enum omnimodbus_parity)i;
 			return true;
 		}
 	}
 	return false;
 }
 
-static bool get_arguments(int argc, char **argv, struct omb_serial_settings *line, uint8_t *unit)
+static bool get_arguments(int argc, char **argv, struct omnimodbus_serial_settings *line,
+			  uint8_t *unit)
 {
 	unsigned long number = 0UL;
 	bool good = true;
 	int option;
 
-	*line = (struct omb_serial_settings){0};
+	*line = (struct omnimodbus_serial_settings){0};
 	*unit = 1U;
 	while (good && (option = getopt(argc, argv, "b:P:s:reu:")) != -1) {
 		if (option == 'b') {
@@ -71,11 +73,11 @@ static bool get_arguments(int argc, char **argv, struct omb_serial_settings *lin
 			good = get_number(optarg, 1, 2, &number);
 			line->stop_bits = (uint8_t)number;
 		} else if (option == 'r') {
-			line->mode = OMB_SERIAL_RS485;
+			line->mode = OMNIMODBUS_SERIAL_RS485;
 		} else if (option == 'e') {
 			line->local_echo = true;
 		} else if (option == 'u') {
-			good = get_number(optarg, 1, OMB_RTU_UNIT_MAX, &number);
+			good = get_number(optarg, 1, OMNIMODBUS_RTU_UNIT_MAX, &number);
 			*unit = (uint8_t)number;
 		} else {
 			good = false;
@@ -86,10 +88,10 @@ static bool get_arguments(int argc, char **argv, struct omb_serial_settings *lin
 
 int main(int argc, char **argv)
 {
-	struct omb_serial_settings line;
-	struct omb_serial serial;
-	struct omb_server server = {0};
-	enum omb_result result;
+	struct omnimodbus_serial_settings line;
+	struct omnimodbus_serial serial;
+	struct omnimodbus_server server = {0};
+	enum omnimodbus_result result;
 	const char *device;
 	uint8_t unit;
 
@@ -98,19 +100,20 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	device = argv[optind];
-	result = omb_serial_linux(&serial, device, &line);
-	if (result == OMB_OK) {
+	result = omnimodbus_serial_linux(&serial, device, &line);
+	if (result == OMNIMODBUS_OK) {
 		result = open_server(&server, &serial.transport, unit);
 	}
-	if (result == OMB_OK) {
+	if (result == OMNIMODBUS_OK) {
 		printf("unit %u on %s; Ctrl-C ends it\n", (unsigned int)unit, device);
 		(void)fflush(stdout);
 	}
-	while (result == OMB_OK) {
-		result = omb_server_run(&server, 1000);
+	while (result == OMNIMODBUS_OK) {
+		result = omnimodbus_server_run(&server, 1000);
 	}
-	fprintf(stderr, "%s: %s\n", omb_result_text(result),
-		result == OMB_ERROR_SYSTEM ? strerror(serial.transport.system_error) : device);
-	omb_server_close(&server);
+	fprintf(stderr, "%s: %s\n", omnimodbus_result_text(result),
+		result == OMNIMODBUS_ERROR_SYSTEM ? strerror(serial.transport.system_error)
+						  : device);
+	omnimodbus_server_close(&server);
 	return 1;
 }

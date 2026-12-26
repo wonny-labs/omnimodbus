@@ -13,20 +13,21 @@
 #define UNIT 0x2AU
 
 static struct sim sim;
-static struct omb_client client;
+static struct omnimodbus_client client;
 
 /* The PDU that the peer answers with. It takes the header from the request. */
-static uint8_t reply_pdu[OMB_PDU_MAX];
+static uint8_t reply_pdu[OMNIMODBUS_PDU_MAX];
 static size_t reply_pdu_length;
 
 static void answer(struct sim *peer, const uint8_t *frame, size_t length)
 {
-	uint8_t reply[OMB_TCP_FRAME_MAX];
+	uint8_t reply[OMNIMODBUS_TCP_FRAME_MAX];
 
-	CHECK(length > OMB_TCP_HEADER_LENGTH);
-	memcpy(&reply[OMB_TCP_HEADER_LENGTH], reply_pdu, reply_pdu_length);
-	length = omb_tcp_frame_finish(reply, sizeof(reply), (uint16_t)(frame[0] << 8 | frame[1]),
-				      frame[6], reply_pdu_length);
+	CHECK(length > OMNIMODBUS_TCP_HEADER_LENGTH);
+	memcpy(&reply[OMNIMODBUS_TCP_HEADER_LENGTH], reply_pdu, reply_pdu_length);
+	length = omnimodbus_tcp_frame_finish(reply, sizeof(reply),
+					     (uint16_t)(frame[0] << 8 | frame[1]), frame[6],
+					     reply_pdu_length);
 	sim_peer_sends(peer, reply, length, 3000U, 0U);
 }
 
@@ -36,8 +37,8 @@ static void open_with_reply(const uint8_t *pdu, size_t length)
 	memcpy(reply_pdu, pdu, length);
 	reply_pdu_length = length;
 	sim.on_request = answer;
-	client = (struct omb_client){0};
-	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_OK);
+	client = (struct omnimodbus_client){0};
+	CHECK_INT(omnimodbus_client_open(&client, &sim.transport, NULL), OMNIMODBUS_OK);
 }
 #define OPEN_WITH_REPLY(...)                                                                       \
 	open_with_reply((const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}))
@@ -47,12 +48,12 @@ static void check_request(const uint8_t *pdu, size_t length)
 	const uint8_t *frame = sim.sent;
 
 	CHECK_INT(sim.frames, 1);
-	CHECK_INT(sim.sent_count, OMB_TCP_HEADER_LENGTH + length);
+	CHECK_INT(sim.sent_count, OMNIMODBUS_TCP_HEADER_LENGTH + length);
 	CHECK_INT(frame[2] << 8 | frame[3], 0);
 	CHECK_INT(frame[4] << 8 | frame[5], length + 1U);
 	CHECK_INT(frame[6], UNIT);
-	CHECK_BYTES(&frame[OMB_TCP_HEADER_LENGTH], pdu, length);
-	omb_client_close(&client);
+	CHECK_BYTES(&frame[OMNIMODBUS_TCP_HEADER_LENGTH], pdu, length);
+	omnimodbus_client_close(&client);
 }
 #define CHECK_REQUEST(...)                                                                         \
 	check_request((const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}))
@@ -64,12 +65,12 @@ static void reads_bits(void)
 
 	/* The peer sets the unused bits, which the client clears. */
 	OPEN_WITH_REPLY(0x01, 0x02, 0x5C, 0xFB);
-	CHECK_INT(omb_read_coils(&client, UNIT, 0x0123, 10, bits), OMB_OK);
+	CHECK_INT(omnimodbus_read_coils(&client, UNIT, 0x0123, 10, bits), OMNIMODBUS_OK);
 	CHECK_BYTES(bits, ((const uint8_t[]){0x5C, 0x03, 0xFF}), 3);
 	CHECK_REQUEST(0x01, 0x01, 0x23, 0x00, 0x0A);
 
 	OPEN_WITH_REPLY(0x02, 0x01, 0x91);
-	CHECK_INT(omb_read_discrete_inputs(&client, UNIT, 0xFFF8, 8, bits), OMB_OK);
+	CHECK_INT(omnimodbus_read_discrete_inputs(&client, UNIT, 0xFFF8, 8, bits), OMNIMODBUS_OK);
 	CHECK_INT(bits[0], 0x91);
 	CHECK_REQUEST(0x02, 0xFF, 0xF8, 0x00, 0x08);
 }
@@ -80,14 +81,16 @@ static void reads_registers(void)
 	uint16_t registers[3] = {0, 0, 0x7777};
 
 	OPEN_WITH_REPLY(0x03, 0x04, 0x12, 0x34, 0xAB, 0xCD);
-	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0x0405, 2, registers), OMB_OK);
+	CHECK_INT(omnimodbus_read_holding_registers(&client, UNIT, 0x0405, 2, registers),
+		  OMNIMODBUS_OK);
 	CHECK_INT(registers[0], 0x1234);
 	CHECK_INT(registers[1], 0xABCD);
 	CHECK_INT(registers[2], 0x7777);
 	CHECK_REQUEST(0x03, 0x04, 0x05, 0x00, 0x02);
 
 	OPEN_WITH_REPLY(0x04, 0x02, 0x80, 0x01);
-	CHECK_INT(omb_read_input_registers(&client, UNIT, 0x0007, 1, registers), OMB_OK);
+	CHECK_INT(omnimodbus_read_input_registers(&client, UNIT, 0x0007, 1, registers),
+		  OMNIMODBUS_OK);
 	CHECK_INT(registers[0], 0x8001);
 	CHECK_REQUEST(0x04, 0x00, 0x07, 0x00, 0x01);
 }
@@ -96,15 +99,15 @@ static void reads_registers(void)
 static void writes_one(void)
 {
 	OPEN_WITH_REPLY(0x05, 0x00, 0x31, 0xFF, 0x00);
-	CHECK_INT(omb_write_coil(&client, UNIT, 0x0031, true), OMB_OK);
+	CHECK_INT(omnimodbus_write_coil(&client, UNIT, 0x0031, true), OMNIMODBUS_OK);
 	CHECK_REQUEST(0x05, 0x00, 0x31, 0xFF, 0x00);
 
 	OPEN_WITH_REPLY(0x05, 0x00, 0x31, 0x00, 0x00);
-	CHECK_INT(omb_write_coil(&client, UNIT, 0x0031, false), OMB_OK);
+	CHECK_INT(omnimodbus_write_coil(&client, UNIT, 0x0031, false), OMNIMODBUS_OK);
 	CHECK_REQUEST(0x05, 0x00, 0x31, 0x00, 0x00);
 
 	OPEN_WITH_REPLY(0x06, 0x02, 0x10, 0xBE, 0x0F);
-	CHECK_INT(omb_write_register(&client, UNIT, 0x0210, 0xBE0F), OMB_OK);
+	CHECK_INT(omnimodbus_write_register(&client, UNIT, 0x0210, 0xBE0F), OMNIMODBUS_OK);
 	CHECK_REQUEST(0x06, 0x02, 0x10, 0xBE, 0x0F);
 }
 
@@ -115,22 +118,23 @@ static void writes_several(void)
 	static const uint16_t registers[] = {0x0102, 0xF0E0};
 
 	OPEN_WITH_REPLY(0x0F, 0x00, 0x09, 0x00, 0x0B);
-	CHECK_INT(omb_write_coils(&client, UNIT, 9, 11, bits), OMB_OK);
+	CHECK_INT(omnimodbus_write_coils(&client, UNIT, 9, 11, bits), OMNIMODBUS_OK);
 	CHECK_REQUEST(0x0F, 0x00, 0x09, 0x00, 0x0B, 0x02, 0xA5, 0x06);
 
 	OPEN_WITH_REPLY(0x10, 0x01, 0x00, 0x00, 0x02);
-	CHECK_INT(omb_write_registers(&client, UNIT, 0x0100, 2, registers), OMB_OK);
+	CHECK_INT(omnimodbus_write_registers(&client, UNIT, 0x0100, 2, registers), OMNIMODBUS_OK);
 	CHECK_REQUEST(0x10, 0x01, 0x00, 0x00, 0x02, 0x04, 0x01, 0x02, 0xF0, 0xE0);
 }
 
 /* APS 6.13 */
 static void reports_the_server_id(void)
 {
-	uint8_t data[OMB_PDU_MAX];
+	uint8_t data[OMNIMODBUS_PDU_MAX];
 	size_t length = 0U;
 
 	OPEN_WITH_REPLY(0x11, 0x03, 0x42, 0xFF, 0x31);
-	CHECK_INT(omb_report_server_id(&client, UNIT, data, sizeof(data), &length), OMB_OK);
+	CHECK_INT(omnimodbus_report_server_id(&client, UNIT, data, sizeof(data), &length),
+		  OMNIMODBUS_OK);
 	CHECK_INT(length, 3);
 	CHECK_BYTES(data, ((const uint8_t[]){0x42, 0xFF, 0x31}), 3);
 	CHECK_REQUEST(0x11);
@@ -143,12 +147,13 @@ static void writes_with_a_mask_and_writes_with_a_read(void)
 	uint16_t registers[2] = {0};
 
 	OPEN_WITH_REPLY(0x16, 0x00, 0x04, 0xF0, 0xFF, 0x0A, 0x00);
-	CHECK_INT(omb_mask_write_register(&client, UNIT, 4, 0xF0FF, 0x0A00), OMB_OK);
+	CHECK_INT(omnimodbus_mask_write_register(&client, UNIT, 4, 0xF0FF, 0x0A00), OMNIMODBUS_OK);
 	CHECK_REQUEST(0x16, 0x00, 0x04, 0xF0, 0xFF, 0x0A, 0x00);
 
 	OPEN_WITH_REPLY(0x17, 0x04, 0x55, 0x66, 0x77, 0x88);
-	CHECK_INT(omb_write_read_registers(&client, UNIT, 0x0020, 1, written, 0x0030, 2, registers),
-		  OMB_OK);
+	CHECK_INT(omnimodbus_write_read_registers(&client, UNIT, 0x0020, 1, written, 0x0030, 2,
+						  registers),
+		  OMNIMODBUS_OK);
 	CHECK_INT(registers[0], 0x5566);
 	CHECK_INT(registers[1], 0x7788);
 	CHECK_REQUEST(0x17, 0x00, 0x30, 0x00, 0x02, 0x00, 0x20, 0x00, 0x01, 0x02, 0x11, 0x22);
@@ -156,13 +161,13 @@ static void writes_with_a_mask_and_writes_with_a_read(void)
 
 static void sends_a_raw_request(void)
 {
-	uint8_t reply[OMB_PDU_MAX];
+	uint8_t reply[OMNIMODBUS_PDU_MAX];
 	size_t length = 0U;
 
 	OPEN_WITH_REPLY(0x41, 0x09, 0x08, 0x07);
-	CHECK_INT(omb_raw_request(&client, UNIT, (const uint8_t[]){0x41, 0xEE}, 2, reply,
-				  sizeof(reply), &length),
-		  OMB_OK);
+	CHECK_INT(omnimodbus_raw_request(&client, UNIT, (const uint8_t[]){0x41, 0xEE}, 2, reply,
+					 sizeof(reply), &length),
+		  OMNIMODBUS_OK);
 	CHECK_INT(length, 4);
 	CHECK_BYTES(reply, ((const uint8_t[]){0x41, 0x09, 0x08, 0x07}), 4);
 	CHECK_REQUEST(0x41, 0xEE);
@@ -170,16 +175,16 @@ static void sends_a_raw_request(void)
 
 static void the_largest_messages_fit(void)
 {
-	uint8_t request[OMB_PDU_MAX] = {0x64};
-	uint8_t reply[OMB_PDU_MAX] = {0};
+	uint8_t request[OMNIMODBUS_PDU_MAX] = {0x64};
+	uint8_t reply[OMNIMODBUS_PDU_MAX] = {0};
 	size_t length = 0U;
 
 	memset(&request[1], 0x5A, sizeof(request) - 1U);
 	open_with_reply(request, sizeof(request));
-	CHECK_INT(omb_raw_request(&client, UNIT, request, sizeof(request), reply, sizeof(reply),
-				  &length),
-		  OMB_OK);
-	CHECK_INT(length, OMB_PDU_MAX);
+	CHECK_INT(omnimodbus_raw_request(&client, UNIT, request, sizeof(request), reply,
+					 sizeof(reply), &length),
+		  OMNIMODBUS_OK);
+	CHECK_INT(length, OMNIMODBUS_PDU_MAX);
 	CHECK_BYTES(reply, request, sizeof(request));
 	check_request(request, sizeof(request));
 }
@@ -188,48 +193,49 @@ static void the_largest_messages_fit(void)
 static void an_exception_is_the_result(void)
 {
 	uint16_t value = 0x7777;
-	uint8_t reply[OMB_PDU_MAX];
+	uint8_t reply[OMNIMODBUS_PDU_MAX];
 	size_t length;
 
 	for (uint8_t code = 1U; code <= 0x0BU; code++) {
 		OPEN_WITH_REPLY(0x83, code);
-		CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 1, &value), code);
+		CHECK_INT(omnimodbus_read_holding_registers(&client, UNIT, 0, 1, &value), code);
 		CHECK_INT(value, 0x7777);
-		omb_client_close(&client);
+		omnimodbus_client_close(&client);
 
 		OPEN_WITH_REPLY(0xC1, code);
-		CHECK_INT(omb_raw_request(&client, UNIT, (const uint8_t[]){0x41}, 1, reply,
-					  sizeof(reply), &length),
+		CHECK_INT(omnimodbus_raw_request(&client, UNIT, (const uint8_t[]){0x41}, 1, reply,
+						 sizeof(reply), &length),
 			  code);
-		omb_client_close(&client);
+		omnimodbus_client_close(&client);
 	}
 }
 
-static enum omb_result read_one_with_reply(const uint8_t *pdu, size_t length)
+static enum omnimodbus_result read_one_with_reply(const uint8_t *pdu, size_t length)
 {
 	uint16_t value = 0x7777;
-	enum omb_result result;
+	enum omnimodbus_result result;
 
 	open_with_reply(pdu, length);
-	result = omb_read_holding_registers(&client, UNIT, 0, 1, &value);
+	result = omnimodbus_read_holding_registers(&client, UNIT, 0, 1, &value);
 	CHECK_INT(value, 0x7777);
 	CHECK_INT(sim.closes, 0);
-	omb_client_close(&client);
+	omnimodbus_client_close(&client);
 	return result;
 }
 
-static enum omb_result raw_with_reply(const uint8_t *pdu, size_t length)
+static enum omnimodbus_result raw_with_reply(const uint8_t *pdu, size_t length)
 {
 	static const uint8_t request[] = {0x41};
-	uint8_t reply[OMB_PDU_MAX];
+	uint8_t reply[OMNIMODBUS_PDU_MAX];
 	size_t reply_length = 0x7777U;
-	enum omb_result result;
+	enum omnimodbus_result result;
 
 	open_with_reply(pdu, length);
-	result = omb_raw_request(&client, UNIT, request, 1, reply, sizeof(reply), &reply_length);
+	result = omnimodbus_raw_request(&client, UNIT, request, 1, reply, sizeof(reply),
+					&reply_length);
 	CHECK_INT(reply_length, 0x7777);
 	CHECK_INT(sim.closes, 0);
-	omb_client_close(&client);
+	omnimodbus_client_close(&client);
 	return result;
 }
 
@@ -237,15 +243,16 @@ static void a_wrong_reply_is_an_error_and_the_connection_stays(void)
 {
 	/* Two registers, not one. */
 	CHECK_INT(read_one_with_reply((const uint8_t[]){0x03, 0x04, 0, 1, 0, 2}, 6),
-		  OMB_ERROR_MALFORMED);
+		  OMNIMODBUS_ERROR_MALFORMED);
 	CHECK_INT(read_one_with_reply((const uint8_t[]){0x04, 0x02, 0, 1}, 4),
-		  OMB_ERROR_FUNCTION_MISMATCH);
-	CHECK_INT(raw_with_reply((const uint8_t[]){0x42}, 1), OMB_ERROR_FUNCTION_MISMATCH);
-	/* An exception with code 0 would pass for OMB_OK. */
-	CHECK_INT(raw_with_reply((const uint8_t[]){0xC1, 0x00}, 2), OMB_ERROR_MALFORMED);
-	CHECK_INT(raw_with_reply((const uint8_t[]){0xC1, 0x0C}, 2), OMB_ERROR_MALFORMED);
-	CHECK_INT(raw_with_reply((const uint8_t[]){0xC1, 0x02, 0x00}, 3), OMB_ERROR_MALFORMED);
-	CHECK_INT(raw_with_reply((const uint8_t[]){0xC1}, 1), OMB_ERROR_MALFORMED);
+		  OMNIMODBUS_ERROR_FUNCTION_MISMATCH);
+	CHECK_INT(raw_with_reply((const uint8_t[]){0x42}, 1), OMNIMODBUS_ERROR_FUNCTION_MISMATCH);
+	/* An exception with code 0 would pass for OMNIMODBUS_OK. */
+	CHECK_INT(raw_with_reply((const uint8_t[]){0xC1, 0x00}, 2), OMNIMODBUS_ERROR_MALFORMED);
+	CHECK_INT(raw_with_reply((const uint8_t[]){0xC1, 0x0C}, 2), OMNIMODBUS_ERROR_MALFORMED);
+	CHECK_INT(raw_with_reply((const uint8_t[]){0xC1, 0x02, 0x00}, 3),
+		  OMNIMODBUS_ERROR_MALFORMED);
+	CHECK_INT(raw_with_reply((const uint8_t[]){0xC1}, 1), OMNIMODBUS_ERROR_MALFORMED);
 }
 
 /* MTG 4.4.1.3: the connection already names the device, so its unit is not compared. */
@@ -253,99 +260,109 @@ static void a_reply_with_another_unit_is_taken(void)
 {
 	uint16_t value = 0;
 	uint8_t frame[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x01, 0x03, 0x02, 0x00, 0x63};
-	const struct omb_request request = {
+	const struct omnimodbus_request request = {
 		.unit = UNIT, .function = 3, .quantity = 1, .registers = &value};
 
 	OPEN_WITH_REPLY(0x03);
 	sim.on_request = NULL;
-	CHECK_INT(omb_client_start(&client, &request), OMB_OK);
-	CHECK_INT(omb_client_step(&client), OMB_PENDING);
+	CHECK_INT(omnimodbus_client_start(&client, &request), OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
 	frame[0] = sim.sent[0];
 	frame[1] = sim.sent[1];
 	sim_peer_sends(&sim, frame, sizeof(frame), 0U, 0U);
-	CHECK_INT(omb_client_step(&client), OMB_OK);
+	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_OK);
 	CHECK_INT(value, 0x63);
-	omb_client_close(&client);
+	omnimodbus_client_close(&client);
 }
 
 static void wrong_arguments_send_nothing(void)
 {
-	uint8_t bytes[OMB_PDU_MAX] = {0x41};
+	uint8_t bytes[OMNIMODBUS_PDU_MAX] = {0x41};
 	uint16_t registers[2] = {0};
 	size_t length;
 	const uint8_t zero = 0x00;
 	const uint8_t exception = 0x81;
 
 	OPEN_WITH_REPLY(0x03);
-	CHECK_INT(omb_read_coils(&client, UNIT, 0, 0, bytes), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_read_coils(&client, UNIT, 0, 1, NULL), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_read_discrete_inputs(&client, UNIT, 0xFFFF, 2, bytes), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 126, registers),
-		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 1, NULL), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_read_input_registers(&client, UNIT, 0, 1, NULL), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_write_coils(&client, UNIT, 0, 1, NULL), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_write_registers(&client, UNIT, 0, 0, registers), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_write_registers(&client, UNIT, 0, 1, NULL), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_write_read_registers(&client, UNIT, 0, 1, NULL, 0, 1, registers),
-		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_write_read_registers(&client, UNIT, 0, 1, registers, 0, 1, NULL),
-		  OMB_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_read_coils(&client, UNIT, 0, 0, bytes), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_read_coils(&client, UNIT, 0, 1, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_read_discrete_inputs(&client, UNIT, 0xFFFF, 2, bytes),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_read_holding_registers(&client, UNIT, 0, 126, registers),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_read_holding_registers(&client, UNIT, 0, 1, NULL),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_read_input_registers(&client, UNIT, 0, 1, NULL),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_write_coils(&client, UNIT, 0, 1, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_write_registers(&client, UNIT, 0, 0, registers),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_write_registers(&client, UNIT, 0, 1, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_write_read_registers(&client, UNIT, 0, 1, NULL, 0, 1, registers),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_write_read_registers(&client, UNIT, 0, 1, registers, 0, 1, NULL),
+		  OMNIMODBUS_ERROR_ARGUMENT);
 	/* A buffer that a reply may not fit into is refused before the request has an effect. */
-	CHECK_INT(omb_report_server_id(&client, UNIT, bytes, OMB_PDU_MAX - 1U, &length),
-		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_report_server_id(&client, UNIT, bytes, sizeof(bytes), NULL),
-		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_raw_request(&client, UNIT, bytes, 1, bytes, OMB_PDU_MAX - 1U, &length),
-		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_raw_request(&client, UNIT, bytes, 1, NULL, OMB_PDU_MAX, &length),
-		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_raw_request(&client, UNIT, bytes, 0, bytes, sizeof(bytes), &length),
-		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_raw_request(&client, UNIT, NULL, 1, bytes, sizeof(bytes), &length),
-		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_raw_request(&client, UNIT, bytes, OMB_PDU_MAX + 1U, bytes, sizeof(bytes),
-				  &length),
-		  OMB_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_report_server_id(&client, UNIT, bytes, OMNIMODBUS_PDU_MAX - 1U,
+					      &length),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_report_server_id(&client, UNIT, bytes, sizeof(bytes), NULL),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_raw_request(&client, UNIT, bytes, 1, bytes, OMNIMODBUS_PDU_MAX - 1U,
+					 &length),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_raw_request(&client, UNIT, bytes, 1, NULL, OMNIMODBUS_PDU_MAX,
+					 &length),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_raw_request(&client, UNIT, bytes, 0, bytes, sizeof(bytes), &length),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_raw_request(&client, UNIT, NULL, 1, bytes, sizeof(bytes), &length),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_raw_request(&client, UNIT, bytes, OMNIMODBUS_PDU_MAX + 1U, bytes,
+					 sizeof(bytes), &length),
+		  OMNIMODBUS_ERROR_ARGUMENT);
 	/* Function codes are 1 to 0x7F (APS 4.1). */
-	CHECK_INT(omb_raw_request(&client, UNIT, &zero, 1, bytes, sizeof(bytes), &length),
-		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_raw_request(&client, UNIT, &exception, 1, bytes, sizeof(bytes), &length),
-		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_client_start(&client, &(const struct omb_request){.function = 8}),
-		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_client_start(&client, NULL), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_raw_request(&client, UNIT, &zero, 1, bytes, sizeof(bytes), &length),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_raw_request(&client, UNIT, &exception, 1, bytes, sizeof(bytes),
+					 &length),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_client_start(&client,
+					  &(const struct omnimodbus_request){.function = 8}),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_client_start(&client, NULL), OMNIMODBUS_ERROR_ARGUMENT);
 	CHECK_INT(sim.sent_count, 0);
-	omb_client_close(&client);
+	omnimodbus_client_close(&client);
 }
 
-static enum omb_result no_client(void *context, struct omb_address *peer)
+static enum omnimodbus_result no_client(void *context, struct omnimodbus_address *peer)
 {
 	(void)context;
 	(void)peer;
-	return OMB_PENDING;
+	return OMNIMODBUS_PENDING;
 }
 
 static void a_client_that_is_not_open_refuses_calls(void)
 {
-	struct omb_transport_ops server_ops = sim_ops;
+	struct omnimodbus_transport_ops server_ops = sim_ops;
 	uint16_t value;
 
 	server_ops.accept = no_client;
 	sim_init(&sim);
-	client = (struct omb_client){0};
-	omb_client_close(&client);
-	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 1, &value), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_client_step(&client), OMB_ERROR_ARGUMENT);
-	CHECK(omb_client_deadline(&client) == OMB_NEVER);
+	client = (struct omnimodbus_client){0};
+	omnimodbus_client_close(&client);
+	CHECK_INT(omnimodbus_read_holding_registers(&client, UNIT, 0, 1, &value),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK(omnimodbus_client_deadline(&client) == OMNIMODBUS_NEVER);
 
-	CHECK_INT(omb_client_open(&client, NULL, NULL), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_client_open(NULL, &sim.transport, NULL), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_client_open(&client, NULL, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_client_open(NULL, &sim.transport, NULL), OMNIMODBUS_ERROR_ARGUMENT);
 	/* The transport of a server. */
 	sim.transport.ops = &server_ops;
-	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_client_open(&client, &sim.transport, NULL), OMNIMODBUS_ERROR_ARGUMENT);
 	sim.transport.ops = NULL;
-	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_client_open(&client, &sim.transport, NULL), OMNIMODBUS_ERROR_ARGUMENT);
 	CHECK_INT(sim.opens, 0);
 }
 
@@ -354,15 +371,16 @@ static void a_closed_client_can_be_opened_again(void)
 	uint16_t value = 0;
 
 	OPEN_WITH_REPLY(0x03, 0x02, 0x00, 0x01);
-	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 1, &value), OMB_OK);
-	omb_client_close(&client);
-	omb_client_close(&client);
+	CHECK_INT(omnimodbus_read_holding_registers(&client, UNIT, 0, 1, &value), OMNIMODBUS_OK);
+	omnimodbus_client_close(&client);
+	omnimodbus_client_close(&client);
 	CHECK_INT(sim.closes, 1);
-	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 1, &value), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_OK);
-	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 1, &value), OMB_OK);
+	CHECK_INT(omnimodbus_read_holding_registers(&client, UNIT, 0, 1, &value),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_client_open(&client, &sim.transport, NULL), OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_read_holding_registers(&client, UNIT, 0, 1, &value), OMNIMODBUS_OK);
 	CHECK_INT(sim.opens, 2);
-	omb_client_close(&client);
+	omnimodbus_client_close(&client);
 }
 
 int main(void)

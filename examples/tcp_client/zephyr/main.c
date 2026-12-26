@@ -12,18 +12,20 @@
 
 int main(void)
 {
-	static struct omb_tcp tcp;
+	static struct omnimodbus_tcp tcp;
 	static uint16_t registers[CONFIG_EXAMPLE_QUANTITY];
 	const uint16_t value = (uint16_t)MAX(CONFIG_EXAMPLE_VALUE, 0);
-	enum omb_result result = omb_tcp_client(&tcp, CONFIG_EXAMPLE_ADDRESS, CONFIG_EXAMPLE_PORT);
+	enum omnimodbus_result result =
+		omnimodbus_tcp_client(&tcp, CONFIG_EXAMPLE_ADDRESS, CONFIG_EXAMPLE_PORT);
 
-	if (result == OMB_OK) {
+	if (result == OMNIMODBUS_OK) {
 		result = write_and_read(&tcp.transport, CONFIG_EXAMPLE_UNIT, CONFIG_EXAMPLE_REGISTER,
 					&value, CONFIG_EXAMPLE_VALUE >= 0 ? 1U : 0U, registers,
 					CONFIG_EXAMPLE_QUANTITY);
 	}
-	if (result != OMB_OK) {
-		printk("%s (errno %d)\n", omb_result_text(result), tcp.transport.system_error);
+	if (result != OMNIMODBUS_OK) {
+		printk("%s (errno %d)\n", omnimodbus_result_text(result),
+		       tcp.transport.system_error);
 		return 0;
 	}
 	for (unsigned int i = 0U; i < CONFIG_EXAMPLE_QUANTITY; i++) {

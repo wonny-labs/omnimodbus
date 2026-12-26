@@ -22,22 +22,22 @@ static void a_port_gets_a_rate_that_has_no_name(void)
 {
 	static const uint32_t rates[] = {14400U, 187500U, 460800U, 3000000U};
 	int line = posix_openpt(O_RDWR | O_NOCTTY);
-	struct omb_serial serial;
+	struct omnimodbus_serial serial;
 	const char *name;
 
 	CHECK(line >= 0 && grantpt(line) == 0 && unlockpt(line) == 0);
 	name = ptsname(line);
 	CHECK(name != NULL);
 	for (size_t i = 0U; name != NULL && i < sizeof(rates) / sizeof(rates[0]); i++) {
-		const struct omb_serial_settings settings = {.baud = rates[i],
-							     .parity = OMB_PARITY_NONE};
+		const struct omnimodbus_serial_settings settings = {
+			.baud = rates[i], .parity = OMNIMODBUS_PARITY_NONE};
 		struct termios2 found = {0};
-		enum omb_result result;
+		enum omnimodbus_result result;
 
-		CHECK_INT(omb_serial_linux(&serial, name, &settings), OMB_OK);
+		CHECK_INT(omnimodbus_serial_linux(&serial, name, &settings), OMNIMODBUS_OK);
 		result = serial.transport.ops->open(&serial);
-		CHECK_INT(result, OMB_OK);
-		if (result != OMB_OK) {
+		CHECK_INT(result, OMNIMODBUS_OK);
+		if (result != OMNIMODBUS_OK) {
 			break;
 		}
 		CHECK_INT(ioctl(serial.entry.fd, IOCTL_REQUEST(TCGETS2), &found), 0);
@@ -57,9 +57,9 @@ static void a_file_that_is_no_port_has_no_rate(void)
 	int file = open("/dev/null", O_RDWR);
 
 	CHECK(file >= 0);
-	CHECK_INT(omb_serial_set_baud(file, 187500U), ENOTTY);
+	CHECK_INT(omnimodbus_serial_set_baud(file, 187500U), ENOTTY);
 	(void)close(file);
-	CHECK_INT(omb_serial_set_baud(-1, 187500U), EBADF);
+	CHECK_INT(omnimodbus_serial_set_baud(-1, 187500U), EBADF);
 }
 
 int main(void)

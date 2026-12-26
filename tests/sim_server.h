@@ -22,7 +22,7 @@
 #define SIM_WAITS_MAX  100000U
 
 enum sim_state {
-	SIM_COMING, /* until the server takes it, or for ever if arrives_us is OMB_NEVER */
+	SIM_COMING, /* until the server takes it, or for ever if arrives_us is OMNIMODBUS_NEVER */
 	SIM_TAKEN,  /* accept() returned it */
 	SIM_CONNECTED,
 	SIM_REJECTED,
@@ -30,7 +30,7 @@ enum sim_state {
 };
 
 struct sim_peer {
-	struct omb_address address;
+	struct omnimodbus_address address;
 	uint64_t arrives_us;
 	enum sim_state state;
 	size_t channel;
@@ -41,8 +41,8 @@ struct sim_peer {
 	uint64_t times[SIM_PEER_BYTES];
 	size_t count;
 	size_t taken;
-	uint64_t closed_us;            /* the peer closes; OMB_NEVER if it does not */
-	enum omb_result receive_error; /* if not OMB_OK */
+	uint64_t closed_us;                   /* the peer closes; OMNIMODBUS_NEVER if it does not */
+	enum omnimodbus_result receive_error; /* if not OMNIMODBUS_OK */
 	size_t receive_max;            /* bytes for each call */
 
 	/* What the peer received. */
@@ -51,20 +51,20 @@ struct sim_peer {
 	uint64_t received_us;  /* the last byte */
 	size_t send_max;       /* bytes for each call */
 	uint64_t send_free_us; /* takes nothing before this time */
-	enum omb_result send_error;
+	enum omnimodbus_result send_error;
 };
 
 struct sim_server {
-	struct omb_transport transport;
+	struct omnimodbus_transport transport;
 	uint64_t now_us;
 	struct sim_peer peers[SIM_PEERS];
 	int on_channel[SIM_CHANNELS]; /* the index of the peer, or -1 */
 	unsigned int events[SIM_CHANNELS];
 	unsigned int listener_events;
-	enum omb_result open_result;
+	enum omnimodbus_result open_result;
 	bool listening;
 	int taken; /* the peer between accept() and assign() or reject(), or -1 */
-	enum omb_result accept_error; /* if not OMB_OK */
+	enum omnimodbus_result accept_error; /* if not OMNIMODBUS_OK */
 	unsigned int accepts;         /* calls */
 	unsigned int waits;
 };
@@ -80,14 +80,14 @@ static uint64_t sim_server_now(void *context)
 	return ((struct sim_server *)context)->now_us;
 }
 
-static enum omb_result sim_server_open(void *context)
+static enum omnimodbus_result sim_server_open(void *context)
 {
 	struct sim_server *sim = context;
 
 	if (sim->listening) {
 		sim_server_fail("open() while it listens");
 	}
-	sim->listening = sim->open_result == OMB_OK;
+	sim->listening = sim->open_result == OMNIMODBUS_OK;
 	return sim->open_result;
 }
 
@@ -97,7 +97,8 @@ static int sim_server_next(const struct sim_server *sim)
 	int next = -1;
 
 	for (int i = 0; i < (int)SIM_PEERS; i++) {
-		if (sim->peers[i].state == SIM_COMING && sim->peers[i].arrives_us != OMB_NEVER &&
+		if (sim->peers[i].state == SIM_COMING &&
+		    sim->peers[i].arrives_us != OMNIMODBUS_NEVER &&
 		    (next < 0 || sim->peers[i].arrives_us < sim->peers[next].arrives_us)) {
 			next = i;
 		}
@@ -105,7 +106,7 @@ static int sim_server_next(const struct sim_server *sim)
 	return next;
 }
 
-static enum omb_result sim_server_accept(void *context, struct omb_address *peer)
+static enum omnimodbus_result sim_server_accept(void *context, struct omnimodbus_address *peer)
 {
 	struct sim_server *sim = context;
 	int next = sim_server_next(sim);
@@ -115,15 +116,15 @@ static enum omb_result sim_server_accept(void *context, struct omb_address *peer
 	}
 	sim->accepts++;
 	if (next < 0 || sim->peers[next].arrives_us > sim->now_us) {
-		return OMB_PENDING;
+		return OMNIMODBUS_PENDING;
 	}
-	if (sim->accept_error != OMB_OK) {
+	if (sim->accept_error != OMNIMODBUS_OK) {
 		return sim->accept_error;
 	}
 	sim->taken = next;
 	sim->peers[next].state = SIM_TAKEN;
 	*peer = sim->peers[next].address;
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }
 
 static void sim_server_assign(void *context, size_t channel)
@@ -161,8 +162,8 @@ static struct sim_peer *sim_server_peer(struct sim_server *sim, size_t channel)
 	return &sim->peers[sim->on_channel[channel]];
 }
 
-static enum omb_result sim_server_receive(void *context, size_t channel, uint8_t *data, size_t size,
-					  struct omb_received *received)
+static enum omnimodbus_result sim_server_receive(void *context, size_t channel, uint8_t *data,
+						 size_t size, struct omnimodbus_received *received)
 {
 	struct sim_server *sim = context;
 	struct sim_peer *peer = sim_server_peer(sim, channel);
@@ -170,8 +171,8 @@ static enum omb_result sim_server_receive(void *context, size_t channel, uint8_t
 	if (size == 0U) {
 		sim_server_fail("receive() without space");
 	}
-	*received = (struct omb_received){.last_byte_us = sim->now_us};
-	if (peer->receive_error != OMB_OK) {
+	*received = (struct omnimodbus_received){.last_byte_us = sim->now_us};
+	if (peer->receive_error != OMNIMODBUS_OK) {
 		return peer->receive_error;
 	}
 	while (received->count < size && received->count < peer->receive_max &&
@@ -179,13 +180,13 @@ static enum omb_result sim_server_receive(void *context, size_t channel, uint8_t
 		data[received->count++] = peer->bytes[peer->taken++];
 	}
 	if (received->count == 0U && peer->closed_us <= sim->now_us) {
-		return OMB_ERROR_CLOSED;
+		return OMNIMODBUS_ERROR_CLOSED;
 	}
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }
 
-static enum omb_result sim_server_send(void *context, size_t channel, const uint8_t *data,
-				       size_t length, size_t *count)
+static enum omnimodbus_result sim_server_send(void *context, size_t channel, const uint8_t *data,
+					      size_t length, size_t *count)
 {
 	struct sim_server *sim = context;
 	struct sim_peer *peer = sim_server_peer(sim, channel);
@@ -194,17 +195,17 @@ static enum omb_result sim_server_send(void *context, size_t channel, const uint
 		sim_server_fail("wrong call of send()");
 	}
 	*count = 0U;
-	if (peer->send_error != OMB_OK) {
+	if (peer->send_error != OMNIMODBUS_OK) {
 		return peer->send_error;
 	}
 	if (sim->now_us < peer->send_free_us) {
-		return OMB_OK;
+		return OMNIMODBUS_OK;
 	}
 	*count = length < peer->send_max ? length : peer->send_max;
 	memcpy(&peer->received[peer->received_count], data, *count);
 	peer->received_count += *count;
 	peer->received_us = sim->now_us;
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }
 
 static bool sim_server_sent(void *context, size_t channel)
@@ -218,7 +219,7 @@ static void sim_server_want(void *context, size_t channel, unsigned int events)
 {
 	struct sim_server *sim = context;
 
-	if (channel == OMB_LISTENER) {
+	if (channel == OMNIMODBUS_LISTENER) {
 		sim->listener_events = events;
 	} else if (channel < sim->transport.channel_count) {
 		sim->events[channel] = events;
@@ -236,7 +237,7 @@ static uint64_t sim_earlier(uint64_t a, uint64_t b)
 static uint64_t sim_server_next_event(const struct sim_server *sim)
 {
 	int next = sim_server_next(sim);
-	uint64_t time_us = OMB_NEVER;
+	uint64_t time_us = OMNIMODBUS_NEVER;
 
 	if (sim->listening && sim->listener_events != 0U && next >= 0) {
 		time_us = sim->peers[next].arrives_us;
@@ -248,13 +249,13 @@ static uint64_t sim_server_next_event(const struct sim_server *sim)
 			continue;
 		}
 		peer = &sim->peers[sim->on_channel[i]];
-		if ((sim->events[i] & OMB_WANT_RECEIVE) != 0U) {
+		if ((sim->events[i] & OMNIMODBUS_WANT_RECEIVE) != 0U) {
 			if (peer->taken < peer->count) {
 				time_us = sim_earlier(time_us, peer->times[peer->taken]);
 			}
 			time_us = sim_earlier(time_us, peer->closed_us);
 		}
-		if ((sim->events[i] & OMB_WANT_SEND) != 0U) {
+		if ((sim->events[i] & OMNIMODBUS_WANT_SEND) != 0U) {
 			time_us = sim_earlier(time_us, peer->send_free_us);
 		}
 	}
@@ -266,7 +267,7 @@ static void sim_server_wait(void *context, uint64_t until_us)
 	struct sim_server *sim = context;
 	uint64_t next = sim_earlier(until_us, sim_server_next_event(sim));
 
-	if (next == OMB_NEVER || ++sim->waits > SIM_WAITS_MAX) {
+	if (next == OMNIMODBUS_NEVER || ++sim->waits > SIM_WAITS_MAX) {
 		sim_server_fail("this wait would never end");
 	}
 	if (next > sim->now_us) {
@@ -278,7 +279,7 @@ static void sim_server_close(void *context, size_t channel)
 {
 	struct sim_server *sim = context;
 
-	if (channel == OMB_LISTENER) {
+	if (channel == OMNIMODBUS_LISTENER) {
 		sim->listening = false;
 		sim->listener_events = 0U;
 		return;
@@ -296,7 +297,7 @@ static void sim_server_close(void *context, size_t channel)
 	}
 }
 
-static const struct omb_transport_ops sim_server_ops = {
+static const struct omnimodbus_transport_ops sim_server_ops = {
 	.now_us = sim_server_now,
 	.open = sim_server_open,
 	.accept = sim_server_accept,
@@ -315,7 +316,7 @@ static void sim_server_init(struct sim_server *sim, size_t channel_count)
 	memset(sim, 0, sizeof(*sim));
 	sim->transport.ops = &sim_server_ops;
 	sim->transport.context = sim;
-	sim->transport.framing = OMB_FRAMING_TCP;
+	sim->transport.framing = OMNIMODBUS_FRAMING_TCP;
 	sim->transport.channel_count = channel_count;
 	sim->now_us = 1000000U;
 	sim->taken = -1;
@@ -325,10 +326,10 @@ static void sim_server_init(struct sim_server *sim, size_t channel_count)
 	for (size_t i = 0U; i < SIM_PEERS; i++) {
 		struct sim_peer *peer = &sim->peers[i];
 
-		peer->address = (struct omb_address){
+		peer->address = (struct omnimodbus_address){
 			4U, {192, 0, 2, (uint8_t)(i + 1U)}, (uint16_t)(50000U + i), 0U};
-		peer->arrives_us = OMB_NEVER;
-		peer->closed_us = OMB_NEVER;
+		peer->arrives_us = OMNIMODBUS_NEVER;
+		peer->closed_us = OMNIMODBUS_NEVER;
 		peer->receive_max = SIM_PEER_BYTES;
 		peer->send_max = SIM_PEER_BYTES;
 	}
