@@ -44,6 +44,8 @@ jobs:
 
       - name: 32-bit Arm with musl
         run: |
+          # Docker keeps one platform for each digest.
+          docker image rm "$ALPINE"
           docker run --rm --platform linux/arm/v7 -v "$PWD:/src:ro" "$ALPINE" sh -ec '
             apk add --no-cache build-base cmake linux-headers
             sh /src/scripts/test-linux.sh /tmp/build'
