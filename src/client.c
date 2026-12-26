@@ -240,11 +240,13 @@ static size_t build_pdu(uint8_t *pdu, const struct omnimodbus_request *request)
 static bool finish_frame(struct omnimodbus_client *client)
 {
 	const uint8_t unit = request_pdu(client)[-1];
+	const uint8_t unit_max = client->settings.unit_max != 0U ? client->settings.unit_max
+								 : OMNIMODBUS_RTU_UNIT_MAX;
 
 	client->frame_length =
 		is_serial(client)
 			? omnimodbus_rtu_frame_finish(client->frame, sizeof(client->frame), unit,
-						      OMNIMODBUS_RTU_UNIT_MAX, client->pdu_length)
+						      unit_max, client->pdu_length)
 			: omnimodbus_tcp_frame_finish(client->frame, sizeof(client->frame),
 						      client->transaction, unit,
 						      client->pdu_length);

@@ -222,6 +222,24 @@ static void a_wrong_unit_sends_nothing(void)
 	omnimodbus_client_close(&client);
 }
 
+/* API-9: some devices use the reserved units all the same. */
+static void the_reserved_units_need_a_setting(void)
+{
+	begin(&(const struct omnimodbus_client_settings){.unit_max = 255U});
+	CHECK_INT(omnimodbus_read_holding_registers(&client, 248, 3, 1, &value), OMNIMODBUS_OK);
+	CHECK_INT(value, 0x1003);
+	CHECK_INT(omnimodbus_write_register(&client, 255, 4, 9), OMNIMODBUS_OK);
+	CHECK_INT(server.registers[0][4], 9);
+	CHECK_INT(sim.sent[REQUEST], 255);
+	omnimodbus_client_close(&client);
+
+	begin(&(const struct omnimodbus_client_settings){.unit_max = 248U});
+	CHECK_INT(omnimodbus_read_holding_registers(&client, 248, 3, 1, &value), OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_read_holding_registers(&client, 249, 3, 1, &value),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	omnimodbus_client_close(&client);
+}
+
 static void send_unknown_code(struct sim *peer, const uint8_t *frame, size_t length)
 {
 	const uint8_t pdu[] = {0x41, 0x0A, 0x0B, 0x0C};
@@ -1164,6 +1182,7 @@ int main(void)
 	RUN(every_call_works);
 	RUN(an_exception_is_the_result);
 	RUN(a_wrong_unit_sends_nothing);
+	RUN(the_reserved_units_need_a_setting);
 	RUN(a_raw_reply_of_unknown_length_ends_at_a_pause);
 	RUN(the_line_is_silent_before_each_request);
 	RUN(bytes_before_a_request_are_dropped);

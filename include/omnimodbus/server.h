@@ -78,9 +78,13 @@ struct omnimodbus_server_settings {
 	struct omnimodbus_server_connection *connections;
 	size_t connection_count;
 
-	/* Serial line, and needed there: the unit of this slave, 1 to OMNIMODBUS_RTU_UNIT_MAX. A
-	 * TCP server answers every unit; the callbacks see which. */
+	/* Serial line, and needed there: the unit of this slave, 1 to unit_max. A TCP server answers
+	 * every unit; the callbacks see which. */
 	uint8_t unit;
+	/* Serial line: the highest unit that this slave may have: 247, OMNIMODBUS_RTU_UNIT_MAX. A
+	 * higher one, up to 255, is only for a line on which units from 248 to 255 are in use against
+	 * the specification, which reserves them (MSL 2.2). */
+	uint8_t unit_max;
 	/* Serial line: how old a request may be when its reply begins, from its last byte on: 500. An
 	 * older one is dropped, because a late reply would disturb the traffic of all units. If the
 	 * callbacks took too long, the request is carried out and gets no reply.

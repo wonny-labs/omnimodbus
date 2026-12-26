@@ -58,6 +58,10 @@ struct omnimodbus_client_settings {
 	/* Connect again, or open the port again, when a request finds the connection closed. A request
 	 * tries this once. */
 	bool reconnect;
+	/* Serial line: the highest unit of a request: 247, OMNIMODBUS_RTU_UNIT_MAX. A higher one, up to
+	 * 255, is only for devices that use the units 248 to 255 against the specification, which
+	 * reserves them (MSL 2.2). */
+	uint8_t unit_max;
 	/* Gets each frame that is sent, received or dropped, in the thread that calls the client. It
 	 * must not call the same client. */
 	void (*trace)(void *context, const struct omnimodbus_trace_event *event);
@@ -123,9 +127,9 @@ void omnimodbus_client_close(struct omnimodbus_client *client);
 /* The blocking calls. Each sends one request to a unit, OMNIMODBUS_UNIT_TCP for a device that is
  * connected directly by TCP, and waits for the reply within the time limits of the settings.
  *
- * On a serial line, the units are 1 to 247. Unit 0, OMNIMODBUS_RTU_BROADCAST, sends a write (codes
- * 5, 6, 15 and 16) to all slaves. Then OMNIMODBUS_OK says only that it was sent, because no slave
- * replies.
+ * On a serial line, the units are 1 to 247; the setting unit_max allows more. Unit 0,
+ * OMNIMODBUS_RTU_BROADCAST, sends a write (codes 5, 6, 15 and 16) to all slaves. Then OMNIMODBUS_OK
+ * says only that it was sent, because no slave replies.
  *
  * Results:
  *
