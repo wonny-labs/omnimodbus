@@ -114,7 +114,15 @@ sh scripts/test-linux.sh
 
 With `-s`, it also looks for memory errors and undefined behaviour, and builds in `build-linux-sanitizers/`. Without the script, use `-DOMNIMODBUS_SANITIZERS=address,undefined` for CMake. If AddressSanitizer does not work on your computer, use `undefined` alone.
 
-On GitHub, every push and pull request runs this script on Ubuntu 24.04 with GCC and with Clang, each without and with `-s`, and with libmodbus installed; Zephyr is not tested there.
+**On GitHub.** Three workflows test the library on Linux; none tests Zephyr:
+
+| Workflow | Runs | What |
+|---|---|---|
+| `ci.yml` | For every push and pull request | This script on Ubuntu 24.04 with GCC and with Clang, each without and with `-s`, with libmodbus and pymodbus installed; the tests with threads under ThreadSanitizer |
+| `platforms.yml` | For every push to `main`, and by hand | This script on 32-bit Arm with glibc and with musl, in an emulator, and on x86-64 with musl |
+| `fuzz.yml` | By hand, before a release | Each fuzz target for one hour. If one finds something, the job keeps the input as an artifact |
+
+**Threads.** With `-DOMNIMODBUS_SANITIZERS=thread` for CMake, the test `omnimodbus.threads` finds data that several clients or servers share by mistake.
 
 **Against libmodbus.** The tests can also run each role against libmodbus, another Modbus library. On Ubuntu or Debian, install it and configure again. For a copy in an unusual place, add `-DCMAKE_PREFIX_PATH=<its folder>` to the second command:
 
@@ -127,7 +135,18 @@ ctest --test-dir build --output-on-failure -R libmodbus
 
 Only these test programs link libmodbus, which is under the LGPL. The OmniModbus library itself does not.
 
-**Fuzzing.** The normal test run gives each fuzz target a fixed row of random inputs. For real fuzzing, build with libFuzzer, which needs Clang on Linux, and start a target. All their names start with `omnimodbus_fuzz_`. These three commands were not tried with this version:
+**Against pymodbus.** These tests cover function codes for which libmodbus has no call: 8 (return the data) and 43/14 (device identification), with your own function on the server and a raw request on the client. Install the pinned version in a virtual environment and configure in a new folder, while the environment is active:
+
+```sh
+python3 -m venv build-venv
+. build-venv/bin/activate
+pip install --require-hashes --only-binary :all: -r tests/interop/pymodbus-requirements.txt
+cmake -S . -B build-pymodbus
+cmake --build build-pymodbus
+ctest --test-dir build-pymodbus --output-on-failure -R pymodbus
+```
+
+**Fuzzing.** The normal test run gives each fuzz target a fixed row of random inputs. For real fuzzing, build with libFuzzer, which needs Clang on Linux, and start a target. All their names start with `omnimodbus_fuzz_`:
 
 ```sh
 cmake -S . -B build-fuzz -DCMAKE_C_COMPILER=clang -DOMNIMODBUS_LIBFUZZER=ON \
@@ -135,6 +154,8 @@ cmake -S . -B build-fuzz -DCMAKE_C_COMPILER=clang -DOMNIMODBUS_LIBFUZZER=ON \
 cmake --build build-fuzz
 build-fuzz/tests/omnimodbus_fuzz_tcp_client -max_total_time=60
 ```
+
+To repeat a finding, give the target the saved file as its only argument. A normal build can do this too.
 
 **Zephyr.** On Linux, in a Zephyr environment:
 
