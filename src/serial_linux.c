@@ -587,6 +587,7 @@ enum omnimodbus_result omnimodbus_serial_linux(struct omnimodbus_serial *serial,
 	struct omnimodbus_transport *transport;
 	struct serial_line line;
 	uint32_t gap_ms;
+	size_t length;
 
 	if (serial == NULL) {
 		return OMNIMODBUS_ERROR_ARGUMENT;
@@ -597,7 +598,11 @@ enum omnimodbus_result omnimodbus_serial_linux(struct omnimodbus_serial *serial,
 	    (settings != NULL && !settings_are_valid(settings))) {
 		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
-	serial->device = device;
+	length = strnlen(device, sizeof(serial->device));
+	if (length == sizeof(serial->device)) {
+		return OMNIMODBUS_ERROR_ARGUMENT;
+	}
+	memcpy(serial->device, device, length);
 	if (settings != NULL) {
 		serial->settings = *settings;
 	}

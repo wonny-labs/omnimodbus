@@ -563,10 +563,34 @@ static void wrong_arguments_are_refused(void)
 		  OMNIMODBUS_ERROR_ARGUMENT);
 }
 
-/* QUA-6 allows 2 KiB for each serial line. On Linux, 1 KiB is enough, with the client. */
-static void a_serial_line_fits_into_one_kibibyte(void)
+/* The program can build the name in memory that it uses again. */
+static void the_name_of_the_device_is_copied(void)
 {
-	CHECK(sizeof(struct omnimodbus_client) + sizeof(struct omnimodbus_serial) <= 1024U);
+	char name[OMNIMODBUS_SERIAL_DEVICE_SIZE + 1U];
+
+	pty_open(&pty);
+	client = (struct omnimodbus_client){0};
+	pty_require(strlen(pty.name) < sizeof(name), "name");
+	strcpy(name, pty.name);
+	CHECK_INT(omnimodbus_serial_linux(&serial, name, &fast), OMNIMODBUS_OK);
+	memset(name, 'x', sizeof(name));
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+	end();
+
+	/* The longest name, and one that is longer. */
+	name[OMNIMODBUS_SERIAL_DEVICE_SIZE - 1U] = '\0';
+	CHECK_INT(omnimodbus_serial_linux(&serial, name, NULL), OMNIMODBUS_OK);
+	CHECK_INT(strlen(serial.device), OMNIMODBUS_SERIAL_DEVICE_SIZE - 1U);
+	name[OMNIMODBUS_SERIAL_DEVICE_SIZE - 1U] = 'x';
+	name[OMNIMODBUS_SERIAL_DEVICE_SIZE] = '\0';
+	CHECK_INT(omnimodbus_serial_linux(&serial, name, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK(serial.transport.ops == NULL);
+}
+
+/* QUA-6 */
+static void a_serial_line_fits_into_two_kibibytes(void)
+{
+	CHECK(sizeof(struct omnimodbus_client) + sizeof(struct omnimodbus_serial) <= 2048U);
 }
 
 int main(void)
@@ -587,6 +611,7 @@ int main(void)
 	RUN(a_port_that_is_gone_is_opened_again);
 	RUN(the_times_follow_from_the_settings);
 	RUN(wrong_arguments_are_refused);
-	RUN(a_serial_line_fits_into_one_kibibyte);
+	RUN(the_name_of_the_device_is_copied);
+	RUN(a_serial_line_fits_into_two_kibibytes);
 	return check_result();
 }

@@ -167,7 +167,7 @@ size_t omnimodbus_serial_poll_entries(const struct omnimodbus_serial *serial, st
 
 `serial_linux.h` names `struct pollfd` itself, because C99 does not allow the type name `omnimodbus_pollfd` in two headers.
 
-`struct omnimodbus_tcp` and `struct omnimodbus_serial` start with a `struct omnimodbus_transport`. `omnimodbus_tcp_server()` needs memory for one entry of `poll()` for each connection, and one more for listening. It takes its address only in numbers, because a name could mean another interface than the caller thinks (SEC-5, *project-specific*). With port 0 the system chooses the port (common practice, but *not verified*: the POSIX pages in section 12 do not define it), and `omnimodbus_tcp_port()` tells it; the tests need this (*project-specific*).
+`struct omnimodbus_tcp` and `struct omnimodbus_serial` start with a `struct omnimodbus_transport`. `omnimodbus_serial_linux()` copies the name of the device, up to 255 bytes, because a name that the program built in a local array would be gone when the port opens again (*project-specific*). `omnimodbus_tcp_server()` needs memory for one entry of `poll()` for each connection, and one more for listening. It takes its address only in numbers, because a name could mean another interface than the caller thinks (SEC-5, *project-specific*). With port 0 the system chooses the port (common practice, but *not verified*: the POSIX pages in section 12 do not define it), and `omnimodbus_tcp_port()` tells it; the tests need this (*project-specific*).
 
 ### Client (TCP client, RTU master)
 
@@ -568,7 +568,7 @@ After exception 0x0B for a write, the device may still have carried it out. The 
 | Part, on a 32-bit CPU | Size | Source |
 |---|---|---|
 | TCP connection of a server: `struct omnimodbus_server_connection` | 0.6 KiB | *measured*, 32-bit Arm with GCC |
-| Serial line on Linux: received 264, own frame 256, state 130 bytes | 0.6 KiB | *estimated* |
+| Serial line on Linux: `struct omnimodbus_server_connection` or `struct omnimodbus_client`, and `struct omnimodbus_serial` with 256 bytes for the name of the device | 1.1 or 1.2 KiB | *measured*, 64-bit |
 | Serial line on Zephyr, slave: `struct omnimodbus_server_connection` and `struct omnimodbus_serial` (456 bytes, or 480 with the event descriptor) | 1104 or 1128 bytes | *measured*, Cortex-M3 with GCC |
 | Serial line on Zephyr, master: `struct omnimodbus_client` and `struct omnimodbus_serial` | 1144 or 1168 bytes | *measured*, the same |
 | Client on TCP: `struct omnimodbus_client` and `struct omnimodbus_tcp` | 0.8 KiB | *measured*, 32-bit Arm with GCC |

@@ -21,6 +21,9 @@
 extern "C" {
 #endif
 
+/* The longest name of a device, with the zero at its end. */
+#define OMNIMODBUS_SERIAL_DEVICE_SIZE 256U
+
 /* Who switches an RS-485 transceiver between sending and receiving. */
 enum omnimodbus_serial_mode {
 	/* Nobody: RS-232, or an adapter that switches by itself, as most USB adapters do. */
@@ -96,7 +99,7 @@ struct omnimodbus_serial_settings {
  * private. */
 struct omnimodbus_serial {
 	struct omnimodbus_transport transport;
-	const char *device;
+	char device[OMNIMODBUS_SERIAL_DEVICE_SIZE];
 	struct omnimodbus_serial_settings settings;
 	struct pollfd entry;    /* fd is -1 when the port is closed; events are what wait() waits for */
 	uint64_t send_end_us;   /* when the last sent bit has left, by calculation */
@@ -126,11 +129,11 @@ struct omnimodbus_serial {
  * of this library, which answers after the silence. tests/pty_pair.c joins two pseudo terminals to
  * a line with the time of a real one.
  *
- * device and serial must stay in place as long as a client or server uses them; the settings are
- * copied, and may be NULL for the defaults. The library does not notice another program on the same
- * port, which would take bytes away.
+ * device and settings are copied; settings may be NULL for the defaults. The library does not notice
+ * another program on the same port, which would take bytes away.
  *
- * Returns OMNIMODBUS_OK or OMNIMODBUS_ERROR_ARGUMENT; after that, omnimodbus_client_open() and
+ * Returns OMNIMODBUS_OK or OMNIMODBUS_ERROR_ARGUMENT, also for a name that is longer than
+ * OMNIMODBUS_SERIAL_DEVICE_SIZE allows; after that, omnimodbus_client_open() and
  * omnimodbus_server_open() refuse the object. Nothing has to be freed: the only resource is the
  * open port, which omnimodbus_client_close() or omnimodbus_server_close() closes. Do not call this
  * function for an object that a client or server uses. */

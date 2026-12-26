@@ -161,10 +161,11 @@ In the settings, 0 means the default. `callbacks`, `connections` and `connection
 
 | Name | Purpose |
 |---|---|
-| `omnimodbus_serial_linux()` | Stores the port and its settings |
+| `omnimodbus_serial_linux()` | Copies the name of the port and its settings |
 | `omnimodbus_serial_poll_entries()` | What to wait for, for your own `poll()` |
 | `struct omnimodbus_serial` | The port; give its member `transport` to the open call |
 | `struct omnimodbus_serial_settings` | Settings, see below |
+| `OMNIMODBUS_SERIAL_DEVICE_SIZE` | 256: the longest name of a device, with the zero at its end |
 
 In the settings, 0 means the default. Pass `NULL` for all defaults. There are always 8 data bits.
 
