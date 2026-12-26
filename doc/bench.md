@@ -221,7 +221,7 @@ No board is chosen or tried. You need a Zephyr 4.5 environment with `ZEPHYR_BASE
 - **Line:** `CONFIG_EXAMPLE_BAUD` (19200), `CONFIG_EXAMPLE_PARITY_EVEN`, `_ODD` or `_NONE` (even), `CONFIG_EXAMPLE_STOP_BITS` (1), `CONFIG_EXAMPLE_UNIT` (1). Above 19200 baud, `CONFIG_SYS_CLOCK_TICKS_PER_SEC` of 2000 or more.
 - **If frames are lost:** for a UART that hands over bytes in groups, set `CONFIG_EXAMPLE_PIECE_GAP_MS`, and record the value.
 
-The console must be on another UART. See the [user guide](user-guide.md#serial-line-on-zephyr).
+The console must be on another UART. See [Use OmniModbus on Zephyr](zephyr.md#serial-line).
 
 ### T10 Zephyr slave, Linux master
 
