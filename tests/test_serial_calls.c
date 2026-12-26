@@ -40,6 +40,7 @@ static struct {
 	uint32_t other_baud;    /* from omb_serial_set_baud() */
 	int baud_error;
 
+	int write_ms; /* write() takes the bytes at once, but returns so much later */
 	int unsent;
 	int unsent_error;
 	int flushed; /* the last queue of tcflush() */
@@ -74,6 +75,14 @@ static ssize_t fake_read(int descriptor, void *data, size_t size)
 		driver.input_length -= count;
 	}
 	return (ssize_t)count;
+}
+
+static ssize_t fake_write(int descriptor, const void *data, size_t size)
+{
+	(void)descriptor;
+	(void)data;
+	(void)poll(NULL, 0, driver.write_ms);
+	return (ssize_t)size;
 }
 
 static int fake_tcgetattr(int descriptor, struct termios *settings)
@@ -146,6 +155,7 @@ static int fake_ioctl(int descriptor, unsigned long request, ...)
 }
 
 #define read(...)      fake_read(__VA_ARGS__)
+#define write(...)     fake_write(__VA_ARGS__)
 #define tcgetattr(...) fake_tcgetattr(__VA_ARGS__)
 #define tcsetattr(...) fake_tcsetattr(__VA_ARGS__)
 #define tcflush(...)   fake_tcflush(__VA_ARGS__)
@@ -386,7 +396,6 @@ static void a_request_has_not_left_while_the_driver_holds_bytes(void)
 
 	begin();
 	CHECK_INT(open_with(&(const struct omb_serial_settings){.baud = 4000000}), OMB_OK);
-	/* /dev/null takes it at once, so only the time and the driver count. */
 	CHECK_INT(serial_send(&serial, 0U, (const uint8_t[]){1U, 2U}, 2U, &count), OMB_OK);
 	CHECK_INT(count, 2);
 	driver.unsent = 1;
@@ -400,6 +409,25 @@ static void a_request_has_not_left_while_the_driver_holds_bytes(void)
 	CHECK(serial_sent(&serial, 0U));
 	serial.send_end_us = UINT64_MAX;
 	CHECK(!serial_sent(&serial, 0U));
+	serial_close(&serial, 0U);
+}
+
+/* The program can lose the processor inside write(). The slave may have begun its reply by then, and
+ * the client drops what comes before the end of the request. */
+static void a_write_that_returns_late_does_not_move_the_end_of_the_request(void)
+{
+	size_t count = 0U;
+
+	begin();
+	CHECK_INT(open_with(&(const struct omb_serial_settings){.baud = 4000000}), OMB_OK);
+	driver.write_ms = 50;
+	CHECK_INT(serial_send(&serial, 0U, (const uint8_t[]){1U, 2U}, 2U, &count), OMB_OK);
+	CHECK_INT(count, 2);
+	CHECK(serial_sent(&serial, 0U));
+	/* What is still being sent counts all the same. */
+	serial.send_end_us = UINT64_MAX / 2U;
+	CHECK_INT(serial_send(&serial, 0U, (const uint8_t[]){1U, 2U}, 2U, &count), OMB_OK);
+	CHECK(serial.send_end_us == UINT64_MAX / 2U + 6U);
 	serial_close(&serial, 0U);
 }
 
@@ -531,6 +559,7 @@ int main(void)
 	RUN(a_signal_does_not_hide_received_bytes);
 	RUN(a_port_that_is_gone_is_a_system_error);
 	RUN(a_request_has_not_left_while_the_driver_holds_bytes);
+	RUN(a_write_that_returns_late_does_not_move_the_end_of_the_request);
 	RUN(the_line_is_free_only_after_the_delays_of_rts);
 #ifdef __linux__
 	RUN(the_driver_switches_an_rs485_line);

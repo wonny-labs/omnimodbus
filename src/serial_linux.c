@@ -282,8 +282,10 @@ static enum omb_result serial_send(void *context, size_t channel, const uint8_t 
 				   size_t length, size_t *count)
 {
 	struct omb_serial *serial = context;
+	/* Before the call, because it can return long after the first bytes have left. An end that is
+	 * calculated too late would make the client drop the start of the reply. */
+	uint64_t start_us = posix_now_us(NULL) + serial->turnaround_us;
 	ssize_t written = write(serial->entry.fd, data, length);
-	uint64_t start_us;
 
 	(void)channel;
 	*count = 0U;
@@ -291,7 +293,6 @@ static enum omb_result serial_send(void *context, size_t channel, const uint8_t 
 		return errno == EAGAIN || errno == EINTR ? OMB_OK : system_error(serial, errno);
 	}
 	*count = (size_t)written;
-	start_us = posix_now_us(NULL) + serial->turnaround_us;
 	if (start_us < serial->send_end_us) {
 		start_us = serial->send_end_us;
 	}

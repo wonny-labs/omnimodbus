@@ -406,6 +406,29 @@ static void one_step_drops_all_bytes_that_came_too_early(void)
 	omb_client_close(&client);
 }
 
+/* A step does a limited amount of work (QUA-1), however much waits. */
+static void one_step_drops_a_limited_number_of_bytes(void)
+{
+	static const uint8_t noise[4000] = {0};
+	size_t taken;
+
+	begin(NULL);
+	sim.on_request = NULL;
+	CHECK_INT(start_read(55), OMB_OK);
+	while (sim.frames == 0U) {
+		CHECK_INT(omb_client_step(&client), OMB_PENDING);
+		sim_wait(&sim, omb_client_deadline(&client));
+	}
+	taken = sim.taken;
+	sim.now_us = sim.frame_us + 1U;
+	sim_peer_sends(&sim, noise, sizeof(noise), 0U, 0U);
+	CHECK_INT(omb_client_step(&client), OMB_PENDING);
+	/* The longest frame, but not all. */
+	CHECK(sim.taken - taken >= OMB_RTU_FRAME_MAX);
+	CHECK(sim.taken - taken <= 2U * OMB_RTU_FRAME_MAX);
+	omb_client_close(&client);
+}
+
 static void a_port_that_fails_while_the_request_leaves_is_closed(void)
 {
 	begin(NULL);
@@ -1087,6 +1110,7 @@ int main(void)
 	RUN(a_time_for_the_reply_shorter_than_the_silence_works);
 	RUN(bytes_that_come_while_sending_are_no_reply);
 	RUN(one_step_drops_all_bytes_that_came_too_early);
+	RUN(one_step_drops_a_limited_number_of_bytes);
 	RUN(a_port_that_fails_while_the_request_leaves_is_closed);
 	RUN(the_time_for_the_reply_starts_after_the_last_stop_bit);
 	RUN(a_driver_that_needs_longer_to_send_is_asked_again);

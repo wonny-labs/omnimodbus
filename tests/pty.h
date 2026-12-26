@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * A pseudo terminal in place of a serial line: the test holds one end, and the other one has the
- * name of a device. It has no parity, and no timing: pty_line_time() makes up for that. A program that the test starts gets neither
- * descriptor. A failure of the test's own calls ends the program. The including file defines
- * _XOPEN_SOURCE as 700 first.
+ * name of a device. It has no parity, and no timing: pty_line_time() makes up for that. A program
+ * that the test starts gets neither descriptor. A failure of the test's own calls ends the program.
+ * The including file defines _XOPEN_SOURCE as 700 first.
  */
 #ifndef PTY_H_
 #define PTY_H_

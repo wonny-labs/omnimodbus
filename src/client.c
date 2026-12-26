@@ -21,6 +21,8 @@
 #define BROADCAST_MS   100U
 /* How often to ask a serial line whether a request has left, when it should have by its length. */
 #define SENT_AGAIN_US  1000U
+/* How often one step receives bytes that came too early; together more than the longest frame. */
+#define EARLY_ROUNDS   64U
 
 #define FUNCTION_MAX           0x7FU
 #define EXCEPTION_REPLY_LENGTH 2U
@@ -561,11 +563,13 @@ static enum omb_result step_sending(struct omb_client *client, uint64_t now_us)
 
 /* Whether the request has left. On a serial line without an echo, what came before that is no reply,
  * so it is dropped. The order matters: bytes that were read before sent() was false came too early,
- * but when it is true, they can be the start of the reply, and stay. */
+ * but when it is true, they can be the start of the reply, and stay. After many bytes, the next step
+ * goes on, and it comes at once, because received bytes end the wait. */
 static enum omb_result has_left(struct omb_client *client, bool *left)
 {
 	const struct omb_transport *transport = client->transport;
 	struct omb_received received = {0};
+	unsigned int rounds = 0U;
 
 	do {
 		if (is_serial(client) && !transport->local_echo) {
@@ -584,7 +588,8 @@ static enum omb_result has_left(struct omb_client *client, bool *left)
 			client->decoder.length = received.count;
 			client->in_message = true;
 		}
-	} while (!*left && (received.count > 0U || received.damaged));
+		rounds++;
+	} while (!*left && (received.count > 0U || received.damaged) && rounds < EARLY_ROUNDS);
 	return OMB_OK;
 }
 
