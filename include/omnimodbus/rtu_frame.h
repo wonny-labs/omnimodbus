@@ -63,6 +63,18 @@ size_t omb_rtu_frame_finish(uint8_t *frame, size_t size, uint8_t unit, uint8_t u
 enum omb_result omb_rtu_reply_check(const uint8_t *frame, size_t length, uint8_t unit,
 				    const uint8_t **pdu, size_t *pdu_length);
 
+/* From omb_rtu_reply_missing(): only a pause on the line ends this reply. */
+#define OMB_RTU_LENGTH_UNKNOWN SIZE_MAX
+
+/* Master: how many bytes the reply still needs, at least, after the length bytes that have come; 5
+ * at the start. A master that never receives more than this takes no byte of what follows. 0: the
+ * reply is whole, or its length is not possible; omb_rtu_reply_check() tells which.
+ *
+ * The length follows from the function code and from the byte count in the reply (APS 6 and 7). It is
+ * OMB_RTU_LENGTH_UNKNOWN for a code that is not public, for 43/13 and for code 8, sub-function 0. If
+ * the line pauses earlier than the reply ends, the reply is damaged. */
+size_t omb_rtu_reply_missing(const uint8_t *frame, size_t length);
+
 /* How long the line has been silent after the last received byte. */
 enum omb_rtu_line {
 	OMB_RTU_ACTIVE, /* shorter than the others, or not known */

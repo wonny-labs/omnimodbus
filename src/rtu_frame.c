@@ -211,6 +211,28 @@ static size_t reply_length(const uint8_t *pdu, size_t length)
 	}
 }
 
+size_t omb_rtu_reply_missing(const uint8_t *frame, size_t length)
+{
+	/* The shortest reply with a known length has a PDU of two bytes. */
+	const size_t shortest = FRAME_MIN + 1U;
+	size_t pdu_length;
+	size_t whole;
+
+	if (length <= OMB_RTU_HEADER_LENGTH) {
+		return shortest - length;
+	}
+	pdu_length = reply_length(&frame[OMB_RTU_HEADER_LENGTH], length - OMB_RTU_HEADER_LENGTH);
+	if (pdu_length == LENGTH_UNKNOWN) {
+		return OMB_RTU_LENGTH_UNKNOWN;
+	}
+	if (pdu_length == LENGTH_NEEDS_MORE) {
+		/* All bytes so far belong to the PDU, which has at least one more. */
+		return 1U + OMB_RTU_CRC_LENGTH;
+	}
+	whole = OMB_RTU_HEADER_LENGTH + pdu_length + OMB_RTU_CRC_LENGTH;
+	return whole <= length || whole > OMB_RTU_FRAME_MAX ? 0U : whole - length;
+}
+
 enum omb_result omb_rtu_reply_check(const uint8_t *frame, size_t length, uint8_t unit,
 				    const uint8_t **pdu, size_t *pdu_length)
 {

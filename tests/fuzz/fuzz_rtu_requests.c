@@ -39,6 +39,10 @@ static void check_master(const uint8_t *bytes, size_t size, uint8_t unit)
 	} else {
 		REQUIRE(pdu == NULL && length == 0U);
 	}
+	/* A master that receives what is missing never needs more than the longest frame. */
+	length = omb_rtu_reply_missing(bytes, size);
+	REQUIRE(length == 0U || length == OMB_RTU_LENGTH_UNKNOWN ||
+		size + length <= OMB_RTU_FRAME_MAX);
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)

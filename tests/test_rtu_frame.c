@@ -426,6 +426,56 @@ static void the_end_of_every_public_message_is_found(void)
 	}
 }
 
+/* Whether the message is a reply: marked as no request, or equal to its request. */
+static bool is_reply(size_t message)
+{
+	static const uint8_t equal[] = {0x05, 0x06, 0x08, 0x15, 0x16};
+
+	return !public_messages[message].request ||
+	       memchr(equal, public_messages[message].pdu[0], sizeof(equal)) != NULL;
+}
+
+/* A master that receives only what is missing gets the whole reply, and no byte of what follows. */
+static void a_master_knows_how_many_bytes_are_missing(void)
+{
+	for (size_t i = 0U; i < PUBLIC_MESSAGES; i++) {
+		uint8_t frame[64];
+		size_t length =
+			make_frame(frame, 9U, public_messages[i].pdu, public_messages[i].length);
+		size_t have = 0U;
+		size_t missing;
+
+		if (!is_reply(i)) {
+			continue;
+		}
+		while ((missing = omb_rtu_reply_missing(guarded_copy(&frame_block, frame, have),
+							have)) > 0U) {
+			CHECK(missing <= length - have);
+			if (missing > length - have) {
+				break;
+			}
+			have += missing;
+		}
+		CHECK_INT(have, length);
+		/* In single bytes: never 0 before the end, and never too many. */
+		for (size_t part = 0U; part < length; part++) {
+			missing = omb_rtu_reply_missing(guarded_copy(&frame_block, frame, part),
+							part);
+			CHECK(missing >= 1U && missing <= length - part);
+		}
+	}
+}
+
+static void a_reply_that_cannot_be_whole_misses_nothing(void)
+{
+	/* 252 bytes of data do not fit into a frame. */
+	const uint8_t too_many[] = {9, 0x03, 0xFC, 0x10, 0x00};
+	const uint8_t longest[] = {9, 0x11, 0xFB};
+
+	CHECK_INT(omb_rtu_reply_missing(too_many, sizeof(too_many)), 0);
+	CHECK_INT(omb_rtu_reply_missing(longest, sizeof(longest)), 253);
+}
+
 /* 0xFF as the next byte count would make the message longer than a frame can be. */
 static void bytes_behind_the_received_ones_have_no_effect(void)
 {
@@ -559,6 +609,18 @@ static const struct {
 	{6, {0x08, 0, 0, 3, 4, 5}},
 	{6, {0x2B, 0x0D, 2, 3, 4, 5}},
 };
+
+static void only_a_pause_ends_a_reply_of_unknown_length(void)
+{
+	for (size_t i = 0U; i < sizeof(unknown_messages) / sizeof(unknown_messages[0]); i++) {
+		uint8_t frame[9];
+		size_t length =
+			make_frame(frame, 9U, unknown_messages[i].pdu, unknown_messages[i].length);
+
+		CHECK_INT(omb_rtu_reply_missing(frame, 1U), 4);
+		CHECK(omb_rtu_reply_missing(frame, length) == OMB_RTU_LENGTH_UNKNOWN);
+	}
+}
 
 static void a_message_of_unknown_length_ends_at_a_pause(void)
 {
@@ -839,6 +901,9 @@ int main(void)
 	RUN(a_request_counts_only_at_a_pause);
 	RUN(a_request_that_can_go_on_waits_longer);
 	RUN(the_end_of_every_public_message_is_found);
+	RUN(a_master_knows_how_many_bytes_are_missing);
+	RUN(a_reply_that_cannot_be_whole_misses_nothing);
+	RUN(only_a_pause_ends_a_reply_of_unknown_length);
 	RUN(bytes_behind_the_received_ones_have_no_effect);
 	RUN(no_bytes_need_no_buffer);
 	RUN(the_end_of_every_exception_is_found);
