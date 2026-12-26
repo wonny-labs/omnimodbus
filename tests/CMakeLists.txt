@@ -122,8 +122,15 @@ if(UNIX)
     add_test(NAME omnimodbus.example_tcp_server
       COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_example_tcp_server.sh
         $<TARGET_FILE:omnimodbus_tcp_server> $<TARGET_FILE:omnimodbus_tcp_client>)
+    add_test(NAME omnimodbus.example_requests
+      COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_example_requests.sh
+        $<TARGET_FILE:omnimodbus_tcp_server> $<TARGET_FILE:omnimodbus_requests>)
+    add_test(NAME omnimodbus.example_machine
+      COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_example_machine.sh
+        $<TARGET_FILE:omnimodbus_machine> $<TARGET_FILE:omnimodbus_monitor>
+        $<TARGET_FILE:omnimodbus_tcp_client>)
     set_tests_properties(omnimodbus.example_tcp_client omnimodbus.example_tcp_server
-      PROPERTIES TIMEOUT 60)
+      omnimodbus.example_requests omnimodbus.example_machine PROPERTIES TIMEOUT 60)
   endif()
   add_executable(omnimodbus_rtu_peer rtu_peer.c)
   target_link_libraries(omnimodbus_rtu_peer PRIVATE omnimodbus)
