@@ -14,8 +14,8 @@ endif()
 target_compile_options(omnimodbus PRIVATE -Wconversion -Wshadow)
 
 # Target names are global in CMake, so these must not clash with the targets of a parent project.
-set(tests client convert random result rtu_client rtu_frame rtu_random server tables
-  tcp_client tcp_client_calls tcp_frame tcp_server)
+set(tests client convert random result rtu_client rtu_frame rtu_random rtu_server
+  server tables tcp_client tcp_client_calls tcp_frame tcp_server)
 if(UNIX)
   # The two with sockets use the loopback interface only. server_lock has a second thread.
   # serial_port has a pseudo terminal.
@@ -80,7 +80,8 @@ if(OMNIMODBUS_LIBFUZZER)
   target_link_options(omnimodbus_fuzzed PUBLIC
     $<TARGET_PROPERTY:omnimodbus,INTERFACE_LINK_OPTIONS>)
 endif()
-foreach(name IN ITEMS reply_check request rtu_client rtu_requests tcp_client tcp_decoder tcp_server)
+foreach(name IN ITEMS reply_check request rtu_client rtu_requests rtu_server tcp_client tcp_decoder
+    tcp_server)
   set(target omnimodbus_fuzz_${name})
   add_executable(${target} fuzz/fuzz_${name}.c)
   target_link_libraries(${target} PRIVATE ${fuzzed_library})

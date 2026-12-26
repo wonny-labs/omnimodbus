@@ -79,7 +79,7 @@ struct omb_transport_ops {
 	enum omb_result (*send)(void *context, size_t channel, const uint8_t *data, size_t length,
 				size_t *count);
 	/* TCP: always true. Serial line: the last stop bit has left and the line is released. This
-	 * may depend on the time only: a client asks again, and needs no event for it. */
+	 * may depend on the time only: the caller asks again, and needs no event for it. */
 	bool (*sent)(void *context, size_t channel);
 
 	/* What wait() waits for, until the next call: OMB_WANT_RECEIVE, OMB_WANT_SEND, both or 0.
@@ -114,9 +114,16 @@ struct omb_trace_event {
 	bool sent; /* else received */
 	/* OMB_OK, or why received bytes were dropped. OMB_ERROR_TIMEOUT on a whole TCP frame, or on
 	 * bytes that a serial line held before a request: they belong to no open request, such as a
-	 * late reply. */
+	 * late reply.
+	 *
+	 * For the slave of a serial line: OMB_ERROR_UNIT_MISMATCH on frames that it does not answer,
+	 * because they are for or from another unit, or because more bytes followed at once.
+	 * OMB_ERROR_TIMEOUT on a request that is too old. OMB_ERROR_CHECKSUM also on bytes that do not
+	 * begin at the start of a frame. */
 	enum omb_result result;
-	const uint8_t *data; /* the whole frame, or the part that came; valid only during the call */
+	/* The whole frame, or the part that came; for a slave also several frames that it drops
+	 * together. Valid only during the call. */
+	const uint8_t *data;
 	size_t length;
 };
 

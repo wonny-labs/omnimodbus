@@ -2,9 +2,9 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * A transport without a network and without real time, for one TCP connection or serial line of a
- * client. It uses the public headers only, as the transport of a user would. A test sets what
- * happens and when; the clock moves only in wait().
+ * A transport without a network and without real time, for one TCP connection of a client or for one
+ * serial line of a master or slave. The peer is the other side. It uses the public headers only, as
+ * the transport of a user would. A test sets what happens and when; the clock moves only in wait().
  */
 #ifndef SIM_TRANSPORT_H_
 #define SIM_TRANSPORT_H_
@@ -41,6 +41,7 @@ struct sim {
 	uint8_t bytes[SIM_BYTES];
 	uint64_t times[SIM_BYTES];
 	bool damaged[SIM_BYTES]; /* a character with a parity error: it is reported, not given out */
+	bool own[SIM_BYTES];     /* the echo of a sent byte */
 	size_t count;
 	size_t taken;
 	uint64_t received_us;          /* when the client last got a byte */
@@ -68,7 +69,8 @@ struct sim {
 	unsigned int waits;
 };
 
-/* The peer sends these bytes, the first after delay_us and each later one after gap_us more. */
+/* The peer sends these bytes, the first after delay_us and each later one after gap_us more. But no
+ * byte comes before one that is still ahead of it. */
 static void sim_peer_sends(struct sim *sim, const uint8_t *data, size_t length, uint64_t delay_us,
 			   uint64_t gap_us)
 {
@@ -79,6 +81,9 @@ static void sim_peer_sends(struct sim *sim, const uint8_t *data, size_t length, 
 	for (size_t i = 0U; i < length; i++) {
 		sim->bytes[sim->count] = data[i];
 		sim->times[sim->count] = sim->now_us + delay_us + i * gap_us;
+		if (sim->count > sim->taken && sim->times[sim->count] < sim->times[sim->count - 1U]) {
+			sim->times[sim->count] = sim->times[sim->count - 1U];
+		}
 		sim->count++;
 	}
 }
@@ -121,9 +126,6 @@ static enum omb_result sim_receive(void *context, size_t channel, uint8_t *data,
 		exit(2);
 	}
 	*received = (struct omb_received){.last_byte_us = sim->now_us};
-	if (sim->transport.knows_arrival && sim->taken < sim->count) {
-		received->last_byte_us = sim->times[sim->taken];
-	}
 	if (sim->receive_error != OMB_OK) {
 		return sim->receive_error;
 	}
@@ -138,6 +140,9 @@ static enum omb_result sim_receive(void *context, size_t channel, uint8_t *data,
 	}
 	if (received->count > 0U || received->damaged) {
 		sim->received_us = sim->now_us;
+		if (sim->transport.knows_arrival) {
+			received->last_byte_us = sim->times[sim->taken - 1U];
+		}
 	}
 	if (received->count == 0U && !received->damaged && sim->closed_us <= sim->now_us) {
 		return OMB_ERROR_CLOSED;
@@ -173,6 +178,7 @@ static enum omb_result sim_send(void *context, size_t channel, const uint8_t *da
 		}
 		if (sim->echoes) {
 			sim_peer_sends(sim, &data[i], 1U, sim->line_free_us - sim->now_us, 0U);
+			sim->own[sim->count - 1U] = true;
 		}
 	}
 	if (sim->small_buffer) {
@@ -205,9 +211,9 @@ static void sim_want(void *context, size_t channel, unsigned int events)
 	((struct sim *)context)->events = events;
 }
 
-static void sim_wait(void *context, uint64_t until_us)
+/* When the next wanted event comes, or until_us if that is earlier. */
+static uint64_t sim_next_event(const struct sim *sim, uint64_t until_us)
 {
-	struct sim *sim = context;
 	uint64_t next = until_us;
 
 	if (sim->opening && sim->events != 0U && sim->open_done_us < next) {
@@ -224,6 +230,14 @@ static void sim_wait(void *context, uint64_t until_us)
 	if (sim->connected && (sim->events & OMB_WANT_SEND) != 0U && sim->send_free_us < next) {
 		next = sim->send_free_us;
 	}
+	return next;
+}
+
+static void sim_wait(void *context, uint64_t until_us)
+{
+	struct sim *sim = context;
+	uint64_t next = sim_next_event(sim, until_us);
+
 	if (next == OMB_NEVER || ++sim->waits > SIM_WAITS_MAX) {
 		printf("  sim: this wait would never end\n");
 		exit(2);
@@ -278,6 +292,7 @@ static inline void sim_init_line(struct sim *sim)
 {
 	sim_init(sim);
 	sim->transport.framing = OMB_FRAMING_RTU;
+	sim->transport.channel_count = 1U;
 	sim->transport.character_us = 1146U;
 	sim->transport.silence_us = 4011U;
 	sim->transport.piece_gap_us = 20000U;

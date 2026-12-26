@@ -878,8 +878,9 @@ static void wrong_arguments_are_refused(void)
 	sim.transport.ops = NULL;
 	CHECK_INT(omb_server_open(&server, &sim.transport, &good), OMB_ERROR_ARGUMENT);
 	sim.transport.ops = &sim_server_ops;
+	/* A serial line needs a unit. */
 	sim.transport.framing = OMB_FRAMING_RTU;
-	CHECK_INT(omb_server_open(&server, &sim.transport, &good), OMB_ERROR_NOT_SUPPORTED);
+	CHECK_INT(omb_server_open(&server, &sim.transport, &good), OMB_ERROR_ARGUMENT);
 	CHECK(!sim.listening);
 	CHECK_INT(omb_server_step(&server), OMB_ERROR_ARGUMENT);
 }

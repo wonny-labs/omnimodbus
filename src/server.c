@@ -2,27 +2,43 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * The server; the header states the contract.
+ * The server, on TCP or as the slave of a serial line; the header states the contract.
  *
  * Each connection receives one request, answers it and sends the whole reply before it receives
  * again. So a connection needs one buffer for each direction, and the requests behind the first
- * wait in the system. The index of a connection is its channel.
+ * wait in the system. The index of a connection is its channel. A serial line is one connection, and
+ * the functions with "line" in their name serve it.
  */
 #include <omnimodbus/server.h>
+
+#include <string.h>
 
 #define WHOLE_MESSAGE_MS 5000U
 #define REPLY_MS         5000U
 #define REPLACE_IDLE_MS  60000U
+#define REQUEST_AGE_MS   500U
+
+/* The channel and the index of the connection of a serial line. */
+#define LINE 0U
+/* How often to ask a serial line whether a reply has left, when it should have by its length. */
+#define SENT_AGAIN_US 1000U
+/* How often one step receives from a serial line; together more than the longest frame. */
+#define LINE_ROUNDS   300U
 
 /* How long to leave new clients waiting when the system has no descriptor or memory for them. */
 #define PAUSE_MIN_MS 100U
 #define PAUSE_MAX_MS 1000U
 
 enum phase {
-	FREE, /* no client */
+	FREE, /* no client, or the serial port is closed */
 	RECEIVING,
 	REPLYING,
+	LEAVING, /* serial line: the driver has the whole reply and still sends it */
+	ECHOING, /* serial line: the line returns the reply */
 };
+
+/* The deadline of something that is left to do: step at once. */
+#define AT_ONCE 0U
 
 static uint64_t now_us(const struct omb_server *server)
 {
@@ -32,6 +48,21 @@ static uint64_t now_us(const struct omb_server *server)
 static uint64_t after(uint64_t start_us, uint32_t ms, uint32_t default_ms)
 {
 	return start_us + (uint64_t)(ms != 0U ? ms : default_ms) * 1000U;
+}
+
+static uint64_t earlier(uint64_t a_us, uint64_t b_us)
+{
+	return a_us < b_us ? a_us : b_us;
+}
+
+static uint64_t later(uint64_t a_us, uint64_t b_us)
+{
+	return a_us > b_us ? a_us : b_us;
+}
+
+static bool is_serial(const struct omb_transport *transport)
+{
+	return transport->framing == OMB_FRAMING_RTU;
 }
 
 static void want(const struct omb_server *server, size_t channel, unsigned int events)
@@ -77,8 +108,8 @@ static void end_connection(const struct omb_server *server, size_t channel, enum
 	struct omb_server_connection *connection = &server->settings.connections[channel];
 
 	if (connection->in_message) {
-		trace(server, channel, false, reason, connection->decoder.buffer,
-		      connection->decoder.length);
+		trace(server, channel, false, reason, connection->input.decoder.buffer,
+		      connection->input.decoder.length);
 	}
 	transport->ops->close(transport->context, channel);
 	connection->phase = FREE;
@@ -102,7 +133,7 @@ static enum omb_result receive_frame(const struct omb_server *server, size_t cha
 
 		/* Never asks for a byte of the next frame, so that it stays in the system. */
 		result = transport->ops->receive(transport->context, channel, bytes,
-						 omb_tcp_decoder_missing(&connection->decoder),
+						 omb_tcp_decoder_missing(&connection->input.decoder),
 						 &received);
 		if (result != OMB_OK || received.count == 0U) {
 			return result;
@@ -113,9 +144,27 @@ static enum omb_result receive_frame(const struct omb_server *server, size_t cha
 		}
 		connection->last_byte_us = time_us;
 		length = received.count;
-		result = omb_tcp_decode(&connection->decoder, &data, &length, frame);
+		result = omb_tcp_decode(&connection->input.decoder, &data, &length, frame);
 	} while (result == OMB_OK && frame->pdu == NULL);
 	return result;
+}
+
+/* Carries out a request under the lock of the application. Returns the length of the reply PDU, for
+ * which there are OMB_PDU_MAX bytes. */
+static size_t carry_out(const struct omb_server_settings *settings, const struct omb_access *access,
+			const uint8_t *request, size_t request_length, uint8_t *reply)
+{
+	size_t length;
+
+	if (settings->begin != NULL) {
+		settings->begin(settings->context);
+	}
+	length = omb_server_reply(settings->callbacks, access, request, request_length, reply,
+				  OMB_PDU_MAX);
+	if (settings->end != NULL) {
+		settings->end(settings->context);
+	}
+	return length;
 }
 
 /* Carries out a request and begins to reply. */
@@ -133,16 +182,10 @@ static void answer(const struct omb_server *server, size_t channel,
 
 	connection->in_message = false;
 	/* The decoder keeps the whole frame together. */
-	trace(server, channel, false, OMB_OK, connection->decoder.buffer,
-	      connection->decoder.length);
-	if (settings->begin != NULL) {
-		settings->begin(settings->context);
-	}
-	length = omb_server_reply(settings->callbacks, &access, request->pdu, request->pdu_length,
-				  &connection->reply[OMB_TCP_HEADER_LENGTH], OMB_PDU_MAX);
-	if (settings->end != NULL) {
-		settings->end(settings->context);
-	}
+	trace(server, channel, false, OMB_OK, connection->input.decoder.buffer,
+	      connection->input.decoder.length);
+	length = carry_out(settings, &access, request->pdu, request->pdu_length,
+			   &connection->reply[OMB_TCP_HEADER_LENGTH]);
 	connection->reply_length = omb_tcp_frame_finish(connection->reply,
 							sizeof(connection->reply),
 							request->transaction, request->unit, length);
@@ -277,12 +320,374 @@ static void place_client(const struct omb_server *server, const struct omb_addre
 	transport->ops->assign(transport->context, channel);
 	connection = &settings->connections[channel];
 	connection->peer = *peer;
-	connection->decoder = (struct omb_tcp_decoder){0};
+	connection->input.decoder = (struct omb_tcp_decoder){0};
 	begin_idle(server, connection);
 	want(server, channel, OMB_WANT_RECEIVE);
 }
 
-/* Starts or goes on to listen. */
+/* The serial line */
+
+/* The line is quiet, or its bytes belong to nobody. */
+static void begin_receiving_line(struct omb_server_connection *connection)
+{
+	connection->phase = RECEIVING;
+	connection->line_length = 0U;
+}
+
+/* The port has opened. The slave can be inside a frame, so it waits for a pause. */
+static void begin_line(const struct omb_server *server)
+{
+	struct omb_server_connection *connection = &server->settings.connections[LINE];
+	const uint64_t time_us = now_us(server);
+
+	begin_receiving_line(connection);
+	connection->out_of_step = true;
+	connection->last_byte_us = time_us;
+	connection->looked_us = time_us;
+	connection->arrived_after_us = time_us;
+	connection->deadline_us = AT_ONCE;
+}
+
+static void trace_line(const struct omb_server *server, enum omb_result result, size_t length)
+{
+	if (length > 0U) {
+		trace(server, LINE, false, result, server->settings.connections[LINE].input.line,
+		      length);
+	}
+}
+
+/* Closes the port, because of a fault or because the server ends. */
+static enum omb_result end_line(const struct omb_server *server, enum omb_result reason)
+{
+	const struct omb_transport *transport = server->transport;
+	struct omb_server_connection *connection = &server->settings.connections[LINE];
+
+	if (connection->phase == RECEIVING) {
+		trace_line(server, reason, connection->line_length);
+	}
+	transport->ops->close(transport->context, LINE);
+	connection->phase = FREE;
+	return reason;
+}
+
+/* Drops the received bytes, and everything up to the next pause, because nobody knows where the next
+ * frame starts. */
+static void lose_step(const struct omb_server *server, enum omb_result reason, size_t length)
+{
+	struct omb_server_connection *connection = &server->settings.connections[LINE];
+
+	trace_line(server, reason, length);
+	connection->line_length = 0U;
+	connection->out_of_step = true;
+}
+
+/* Whether the last byte of the request can have come in too long ago. */
+static bool is_too_old(const struct omb_server *server)
+{
+	const struct omb_server_settings *settings = &server->settings;
+
+	return now_us(server) > after(settings->connections[LINE].arrived_after_us,
+				      settings->request_age_ms, REQUEST_AGE_MS);
+}
+
+/* Carries out a request from the line and begins to reply. */
+static void answer_line(const struct omb_server *server, const struct omb_rtu_request *request)
+{
+	const struct omb_server_settings *settings = &server->settings;
+	struct omb_server_connection *connection = &settings->connections[LINE];
+	const struct omb_access access = {.context = settings->context, .unit = request->unit};
+	const bool old = is_too_old(server);
+	size_t length;
+
+	trace(server, LINE, false, old ? OMB_ERROR_TIMEOUT : OMB_OK,
+	      request->pdu - OMB_RTU_HEADER_LENGTH,
+	      OMB_RTU_HEADER_LENGTH + request->pdu_length + OMB_RTU_CRC_LENGTH);
+	if (old) {
+		return;
+	}
+	length = carry_out(settings, &access, request->pdu, request->pdu_length,
+			   &connection->reply[OMB_RTU_HEADER_LENGTH]);
+	/* No slave replies to a broadcast (MSL 2.1). */
+	if (request->unit == OMB_RTU_BROADCAST) {
+		return;
+	}
+	connection->reply_length =
+		omb_rtu_frame_finish(connection->reply, sizeof(connection->reply), settings->unit,
+				     OMB_RTU_UNIT_MAX, length);
+	connection->sent = 0U;
+	connection->left_us = 0U;
+	connection->limit_us =
+		after(now_us(server), settings->reply_ms, REPLY_MS) +
+		(uint64_t)connection->reply_length * server->transport->character_us;
+	connection->phase = REPLYING;
+}
+
+/* Takes the frames out of the received bytes, and answers the request for this unit. */
+static void take_frames(const struct omb_server *server, enum omb_rtu_line line)
+{
+	struct omb_server_connection *connection = &server->settings.connections[LINE];
+	uint8_t *bytes = connection->input.line;
+	struct omb_rtu_request request;
+	size_t used;
+	enum omb_result result =
+		omb_rtu_next_request(bytes, connection->line_length, line, server->settings.unit,
+				     &used, &request);
+
+	if (result == OMB_OK) {
+		trace_line(server, OMB_ERROR_UNIT_MISMATCH,
+			   (size_t)(request.pdu - bytes) - OMB_RTU_HEADER_LENGTH);
+		answer_line(server, &request);
+	} else if (result == OMB_PENDING) {
+		trace_line(server, OMB_ERROR_UNIT_MISMATCH, used);
+	} else if (line == OMB_RTU_PAUSED) {
+		/* The next byte starts a new frame. */
+		trace_line(server, result, used);
+	} else {
+		lose_step(server, result, used);
+		return;
+	}
+	connection->line_length -= used;
+	memmove(bytes, &bytes[used], connection->line_length);
+}
+
+/* The line has been silent for so long after the last byte. */
+static enum omb_rtu_line state_of_line(const struct omb_transport *transport, uint64_t silent_us)
+{
+	if (silent_us >= transport->piece_gap_us) {
+		return OMB_RTU_PAUSED;
+	}
+	return silent_us >= transport->silence_us ? OMB_RTU_SILENT : OMB_RTU_ACTIVE;
+}
+
+/* When to look at the line again, after nothing was there. */
+static uint64_t next_look(const struct omb_server *server, enum omb_rtu_line line)
+{
+	const struct omb_transport *transport = server->transport;
+	const struct omb_server_settings *settings = &server->settings;
+	const struct omb_server_connection *connection = &settings->connections[LINE];
+	uint64_t look_us = OMB_NEVER;
+
+	if (!transport->knows_arrival) {
+		/* Only this look bounds the age of the next bytes. */
+		look_us = connection->looked_us +
+			  (after(0U, settings->request_age_ms, REQUEST_AGE_MS) + 1U) / 2U;
+	}
+	if (connection->out_of_step || (connection->line_length > 0U && line == OMB_RTU_SILENT)) {
+		look_us = earlier(look_us, connection->last_byte_us + transport->piece_gap_us);
+	} else if (connection->line_length > 0U) {
+		look_us = earlier(look_us, connection->last_byte_us + transport->silence_us);
+	}
+	return look_us;
+}
+
+/* Receives once. *time_us is the time before the call: what the call does not return came later. */
+static enum omb_result look_at_line(const struct omb_server *server, uint8_t *bytes, size_t size,
+				    struct omb_received *received, uint64_t *time_us)
+{
+	const struct omb_transport *transport = server->transport;
+	struct omb_server_connection *connection = &server->settings.connections[LINE];
+	enum omb_result result;
+
+	*time_us = now_us(server);
+	*received = (struct omb_received){0};
+	result = transport->ops->receive(transport->context, LINE, bytes, size, received);
+	if (result != OMB_OK) {
+		return result;
+	}
+	if (received->count > 0U || received->damaged) {
+		connection->last_byte_us = received->last_byte_us;
+		connection->arrived_after_us = transport->knows_arrival ? received->last_byte_us
+									: connection->looked_us;
+	} else {
+		connection->looked_us = *time_us;
+	}
+	return OMB_OK;
+}
+
+static enum omb_result step_receiving_line(const struct omb_server *server)
+{
+	struct omb_server_connection *connection = &server->settings.connections[LINE];
+	uint8_t *bytes = connection->input.line;
+	enum omb_rtu_line line;
+	uint64_t time_us;
+
+	for (unsigned int rounds = 0U;; rounds++) {
+		struct omb_received received;
+		enum omb_result result =
+			look_at_line(server, &bytes[connection->line_length],
+				     sizeof(connection->input.line) - connection->line_length,
+				     &received, &time_us);
+
+		if (result != OMB_OK) {
+			return end_line(server, result);
+		}
+		if (received.count == 0U && !received.damaged) {
+			break;
+		}
+		connection->line_length += received.count;
+		if (connection->out_of_step) {
+			lose_step(server, OMB_ERROR_CHECKSUM, connection->line_length);
+		} else if (received.damaged) {
+			lose_step(server, OMB_ERROR_LINE, connection->line_length);
+		} else {
+			take_frames(server, OMB_RTU_ACTIVE);
+		}
+		if (rounds + 1U == LINE_ROUNDS) {
+			connection->deadline_us = AT_ONCE;
+			return OMB_OK;
+		}
+	}
+	/* Nothing more had come at time_us. */
+	line = state_of_line(server->transport, time_us > connection->last_byte_us
+							? time_us - connection->last_byte_us
+							: 0U);
+	if (connection->out_of_step) {
+		connection->out_of_step = line != OMB_RTU_PAUSED;
+	} else if (connection->line_length > 0U && line != OMB_RTU_ACTIVE) {
+		take_frames(server, line);
+	}
+	connection->deadline_us = next_look(server, line);
+	return OMB_OK;
+}
+
+static enum omb_result step_replying_line(const struct omb_server *server)
+{
+	const struct omb_transport *transport = server->transport;
+	struct omb_server_connection *connection = &server->settings.connections[LINE];
+	const uint64_t time_us = now_us(server);
+	enum omb_result result;
+	size_t count = 0U;
+
+	if (connection->sent == 0U && is_too_old(server)) {
+		/* The request was carried out, but a reply now could meet other traffic. */
+		begin_receiving_line(connection);
+		connection->deadline_us = AT_ONCE;
+		return OMB_OK;
+	}
+	result = transport->ops->send(transport->context, LINE, &connection->reply[connection->sent],
+				      connection->reply_length - connection->sent, &count);
+	if (result != OMB_OK) {
+		return end_line(server, result);
+	}
+	if (count > 0U) {
+		connection->sent += count;
+		connection->left_us = later(connection->left_us, time_us) +
+				      (uint64_t)count * transport->character_us;
+	}
+	connection->deadline_us =
+		connection->sent == 0U
+			? earlier(connection->limit_us,
+				  after(connection->arrived_after_us,
+					server->settings.request_age_ms, REQUEST_AGE_MS) +
+					  1U)
+			: connection->limit_us;
+	if (connection->sent == connection->reply_length) {
+		trace(server, LINE, true, OMB_OK, connection->reply, connection->reply_length);
+		connection->phase = LEAVING;
+	} else if (time_us >= connection->limit_us) {
+		/* A part of the reply is in the driver; closing discards it. */
+		return end_line(server, OMB_ERROR_TIMEOUT);
+	}
+	return OMB_OK;
+}
+
+static enum omb_result step_leaving_line(const struct omb_server *server)
+{
+	const struct omb_transport *transport = server->transport;
+	struct omb_server_connection *connection = &server->settings.connections[LINE];
+	const uint64_t time_us = now_us(server);
+
+	if (!transport->ops->sent(transport->context, LINE)) {
+		connection->deadline_us =
+			time_us < connection->left_us ? connection->left_us : time_us + SENT_AGAIN_US;
+		return time_us < connection->limit_us ? OMB_OK
+						      : end_line(server, OMB_ERROR_TIMEOUT);
+	}
+	/* No master sends before the reply has left, so what comes next came after that. */
+	connection->looked_us =
+		later(connection->looked_us, earlier(connection->left_us, time_us));
+	connection->last_byte_us = time_us;
+	begin_receiving_line(connection);
+	connection->deadline_us = AT_ONCE;
+	if (transport->local_echo) {
+		connection->phase = ECHOING;
+	}
+	return OMB_OK;
+}
+
+/* Drops the echo of the reply, and no byte of what follows. */
+static enum omb_result step_echoing_line(const struct omb_server *server)
+{
+	struct omb_server_connection *connection = &server->settings.connections[LINE];
+	uint8_t *bytes = connection->input.line;
+
+	while (connection->line_length < connection->reply_length) {
+		struct omb_received received;
+		uint64_t time_us;
+		enum omb_result result =
+			look_at_line(server, &bytes[connection->line_length],
+				     connection->reply_length - connection->line_length, &received,
+				     &time_us);
+
+		if (result != OMB_OK) {
+			return end_line(server, result);
+		}
+		if (received.count == 0U && !received.damaged) {
+			const uint64_t end_us =
+				connection->last_byte_us + server->transport->piece_gap_us;
+
+			if (time_us < end_us) {
+				connection->deadline_us = end_us;
+				return OMB_OK;
+			}
+			/* The line does not echo, or a part was lost. After this pause, the next byte
+			 * starts a new frame. */
+			trace_line(server, OMB_ERROR_LINE, connection->line_length);
+			break;
+		}
+		connection->line_length += received.count;
+		if (received.damaged ||
+		    memcmp(bytes, connection->reply, connection->line_length) != 0) {
+			lose_step(server, OMB_ERROR_LINE, connection->line_length);
+			break;
+		}
+	}
+	begin_receiving_line(connection);
+	connection->deadline_us = AT_ONCE;
+	return OMB_OK;
+}
+
+/* At most one request: after RECEIVING, the phases only go forward to the next RECEIVING. */
+static enum omb_result step_line(const struct omb_server *server)
+{
+	const struct omb_server_connection *connection = &server->settings.connections[LINE];
+	enum omb_result result = OMB_OK;
+
+	if (connection->phase == FREE) {
+		return OMB_ERROR_CLOSED;
+	}
+	if (connection->phase == RECEIVING) {
+		result = step_receiving_line(server);
+	}
+	if (connection->phase == REPLYING) {
+		result = step_replying_line(server);
+	}
+	if (connection->phase == LEAVING) {
+		result = step_leaving_line(server);
+	}
+	if (connection->phase == ECHOING) {
+		result = step_echoing_line(server);
+	}
+	if (connection->phase == REPLYING) {
+		want(server, LINE, OMB_WANT_SEND);
+	} else if (connection->phase != FREE) {
+		/* While a reply leaves, received bytes stay in the system. */
+		want(server, LINE, connection->phase == LEAVING ? 0U : OMB_WANT_RECEIVE);
+	}
+	return result;
+}
+
+/* Starts or goes on to listen, or to open the serial port. */
 static enum omb_result step_opening(struct omb_server *server)
 {
 	const struct omb_transport *transport = server->transport;
@@ -292,7 +697,10 @@ static enum omb_result step_opening(struct omb_server *server)
 	if (result != OMB_OK && result != OMB_PENDING) {
 		return result;
 	}
-	want(server, OMB_LISTENER, OMB_WANT_RECEIVE);
+	want(server, is_serial(transport) ? LINE : OMB_LISTENER, OMB_WANT_RECEIVE);
+	if (is_serial(transport) && server->listening) {
+		begin_line(server);
+	}
 	return OMB_OK;
 }
 
@@ -337,24 +745,33 @@ enum omb_result omb_server_open(struct omb_server *server, struct omb_transport 
 	    settings->connection_count == 0U) {
 		return OMB_ERROR_ARGUMENT;
 	}
-	if (transport->framing != OMB_FRAMING_TCP) {
-		return OMB_ERROR_NOT_SUPPORTED;
+	/* An open server would lose its sockets or its port. */
+	if (server->transport != NULL) {
+		return OMB_ERROR_ARGUMENT;
 	}
-	/* An open server would lose its sockets. */
-	if (transport->ops->accept == NULL || server->transport != NULL ||
-	    settings->connection_count > transport->channel_count) {
+	if (is_serial(transport)
+		    ? settings->unit == OMB_RTU_BROADCAST || settings->unit > OMB_RTU_UNIT_MAX
+		    : transport->ops->accept == NULL ||
+			      settings->connection_count > transport->channel_count) {
 		return OMB_ERROR_ARGUMENT;
 	}
 	*server = (struct omb_server){.transport = transport, .settings = *settings};
+	if (is_serial(transport)) {
+		server->settings.connection_count = 1U;
+	}
 	result = step_opening(server);
 	if (result != OMB_OK) {
 		*server = (struct omb_server){0};
 		return result;
 	}
-	/* Not before: if the transport is open already, they may be in use. */
-	for (size_t i = 0U; i < settings->connection_count; i++) {
+	/* Not before: if the transport is open already, they may be in use. An open serial line is in
+	 * use now. */
+	for (size_t i = 0U; !is_serial(transport) && i < settings->connection_count; i++) {
 		settings->connections[i].phase = FREE;
 		settings->connections[i].in_message = false;
+	}
+	if (is_serial(transport) && !server->listening) {
+		settings->connections[LINE].phase = FREE;
 	}
 	return OMB_OK;
 }
@@ -363,7 +780,12 @@ void omb_server_close(struct omb_server *server)
 {
 	const struct omb_transport *transport = server->transport;
 
-	if (transport != NULL) {
+	if (transport != NULL && is_serial(transport)) {
+		/* While the port is opening, there is no connection yet. */
+		if (!server->listening || server->settings.connections[LINE].phase != FREE) {
+			(void)end_line(server, OMB_ERROR_CLOSED);
+		}
+	} else if (transport != NULL) {
 		for (size_t i = 0U; i < server->settings.connection_count; i++) {
 			if (server->settings.connections[i].phase != FREE) {
 				end_connection(server, i, OMB_ERROR_CLOSED);
@@ -383,6 +805,9 @@ enum omb_result omb_server_step(struct omb_server *server)
 	}
 	if (!server->listening) {
 		return step_opening(server);
+	}
+	if (is_serial(server->transport)) {
+		return step_line(server);
 	}
 	/* The connections come first: one with a request in the system is then not idle any more when
 	 * a new client needs a place. */
