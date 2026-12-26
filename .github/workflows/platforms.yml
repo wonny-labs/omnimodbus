@@ -1,9 +1,10 @@
 # Copyright 2026 The omnimodbus authors
 # SPDX-License-Identifier: Apache-2.0
 #
-# PLT-1: scripts/test-linux.sh on 32-bit Arm with glibc and with musl, and on x86-64 with musl. ci.yml
-# has x86-64 with glibc. The emulator QEMU runs the Arm containers, which is slow, so this runs only
-# for main and by hand.
+# PLT-1: the tests on x86-64 with musl, and on 32-bit Arm with musl and with glibc. ci.yml has x86-64
+# with glibc. The emulator QEMU runs the Arm containers, also the compiler in them. That is slow, so
+# this workflow runs only for main and by hand, and builds only once for Arm. It leaves out
+# build_options, which builds the library 16 more times and would double the time.
 name: Platforms
 
 on:
@@ -21,11 +22,15 @@ concurrency:
 env:
   ALPINE: alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
   DEBIAN: debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+  BUILD_AND_TEST: |
+    cmake -S /src -B /tmp/build -DCMAKE_BUILD_TYPE=Debug
+    cmake --build /tmp/build --parallel 2
+    ctest --test-dir /tmp/build --output-on-failure --parallel 2 -E "^omnimodbus\.build_options$"
 
 jobs:
   platforms:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,13 +51,13 @@ jobs:
         run: |
           # Docker keeps one platform for each digest.
           docker image rm "$ALPINE"
-          docker run --rm --platform linux/arm/v7 -v "$PWD:/src:ro" "$ALPINE" sh -ec '
+          docker run --rm --platform linux/arm/v7 -v "$PWD:/src:ro" "$ALPINE" sh -ec "
             apk add --no-cache build-base cmake linux-headers
-            sh /src/scripts/test-linux.sh /tmp/build'
+            $BUILD_AND_TEST"
 
       - name: 32-bit Arm with glibc
         run: |
-          docker run --rm --platform linux/arm/v7 -v "$PWD:/src:ro" "$DEBIAN" sh -ec '
+          docker run --rm --platform linux/arm/v7 -v "$PWD:/src:ro" "$DEBIAN" sh -ec "
             apt-get update
             apt-get install -y --no-install-recommends build-essential cmake
-            sh /src/scripts/test-linux.sh /tmp/build'
+            $BUILD_AND_TEST"
