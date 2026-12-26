@@ -507,6 +507,24 @@ static void the_echo_of_a_reply_is_no_request(void)
 	omnimodbus_server_close(&server);
 }
 
+/* The slave is slow, so the master sends the same request again before the reply has begun. What came
+ * before the first byte of the reply is not its echo, although it is equal to it. */
+static void a_repeated_request_is_not_taken_for_the_echo(void)
+{
+	begin_with_echo();
+	sim.send_free_us = sim.now_us + 50U * MS;
+	ask(UNIT, 0x06, 3, 0x0BB0);
+	run_for(20U * MS);
+	CHECK_INT(data.writes, 1);
+	CHECK_INT(sim.sent_count, 0);
+	ask(UNIT, 0x06, 3, 0x0BB0);
+	run_for(AGE);
+	CHECK_INT(sim.frames, 1);
+	CHECK_INT(data.writes, 1);
+	a_good_request_follows();
+	omnimodbus_server_close(&server);
+}
+
 /* As the port on Zephyr does. */
 static void a_port_that_holds_less_than_the_echo(void)
 {
@@ -1121,6 +1139,7 @@ int main(void)
 	RUN(a_line_that_never_pauses_holds_no_step);
 	RUN(a_broadcast_is_carried_out_without_a_reply);
 	RUN(the_echo_of_a_reply_is_no_request);
+	RUN(a_repeated_request_is_not_taken_for_the_echo);
 	RUN(a_port_that_holds_less_than_the_echo);
 	RUN(a_wrong_echo_is_dropped_until_a_pause);
 	RUN(a_slave_does_not_wait_for_ever_for_an_echo);
