@@ -6,8 +6,10 @@
 # simulator, and for a 32-bit Arm board in QEMU. The Zephyr examples run against the examples for Linux
 # on 127.0.0.1. Also checks that the library uses no heap and has no writable data.
 #
-# Usage: ZEPHYR_BASE=<path of Zephyr> test-zephyr.sh [argument for each Zephyr build]...
+# Usage: ZEPHYR_BASE=<path of Zephyr> test-zephyr.sh [--quick] [argument for each Zephyr build]...
 # In a Zephyr environment, no argument is needed.
+#   --quick  runs the tests in the simulator only, and for the Arm board builds only the library with
+#            all its parts.
 root=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 [ -n "$ZEPHYR_BASE" ] || {
 	echo "ZEPHYR_BASE is not set" >&2
@@ -15,6 +17,11 @@ root=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 }
 native=native_sim/native/64
 arm=qemu_cortex_m3
+quick=
+if [ "${1:-}" = --quick ]; then
+	quick=1
+	shift
+fi
 work=$(mktemp -d) || exit 1
 pid=
 failures=0
@@ -104,29 +111,31 @@ compare() {
 	fi
 }
 
-# Every combination of the parts of the library; the one with all parts follows below.
-for parts in nyy yny yyn nny nyn ynn nnn; do
-	server_and_tcp=${parts#?}
-	build "parts_$parts" $arm tests/zephyr/parts -DCONFIG_OMNIMODBUS_CLIENT="${parts%??}" \
-		-DCONFIG_OMNIMODBUS_SERVER="${server_and_tcp%?}" \
-		-DCONFIG_OMNIMODBUS_TCP="${parts#??}" "$@"
-	clean "parts_$parts"
-done
-# Too few poll entries: Kconfig leaves TCP out, and the program would not link with it.
-build parts_with_one_poll_entry $arm tests/zephyr/parts -DCONFIG_ZVFS_POLL_MAX=1 "$@"
-clean parts_with_one_poll_entry
-build parts_without_network $arm tests/zephyr/parts -DCONFIG_NETWORKING=n "$@"
-clean parts_without_network
-build parts_with_zephyr_modbus $arm tests/zephyr/parts -DCONFIG_MODBUS=y \
-	-DCONFIG_MODBUS_RAW_ADU=y -DCONFIG_MODBUS_NUMOF_RAW_ADU=1 "$@"
-clean parts_with_zephyr_modbus
+if [ -z "$quick" ]; then
+	# Every combination of the parts of the library; the one with all parts follows below.
+	for parts in nyy yny yyn nny nyn ynn nnn; do
+		server_and_tcp=${parts#?}
+		build "parts_$parts" $arm tests/zephyr/parts -DCONFIG_OMNIMODBUS_CLIENT="${parts%??}" \
+			-DCONFIG_OMNIMODBUS_SERVER="${server_and_tcp%?}" \
+			-DCONFIG_OMNIMODBUS_TCP="${parts#??}" "$@"
+		clean "parts_$parts"
+	done
+	# Too few poll entries: Kconfig leaves TCP out, and the program would not link with it.
+	build parts_with_one_poll_entry $arm tests/zephyr/parts -DCONFIG_ZVFS_POLL_MAX=1 "$@"
+	clean parts_with_one_poll_entry
+	build parts_without_network $arm tests/zephyr/parts -DCONFIG_NETWORKING=n "$@"
+	clean parts_without_network
+	build parts_with_zephyr_modbus $arm tests/zephyr/parts -DCONFIG_MODBUS=y \
+		-DCONFIG_MODBUS_RAW_ADU=y -DCONFIG_MODBUS_NUMOF_RAW_ADU=1 "$@"
+	clean parts_with_zephyr_modbus
+fi
 
 # QUA-4 and QUA-5. This looks only at what the files of the library itself use. That Zephyr's resolver
 # uses no heap for it, either, is what the tests with names.conf show on the Arm board.
 build parts $arm tests/zephyr/parts "$@"
 nm "$(find "$work/parts" -name libomnimodbus.a)" >"$work/names" 2>&1
 clean parts
-if ! grep -q " T omb_tcp_client$" "$work/names"; then
+if ! grep -q " T omnimodbus_tcp_client$" "$work/names"; then
 	bad "the library has no names to check" "$work/names"
 elif grep -E " U (k_)?(malloc|calloc|realloc|free|aligned_alloc)$| [BbCDdGgSs] " "$work/names"; then
 	bad "the library uses the heap or has writable data" "$work/names"
@@ -135,7 +144,9 @@ else
 fi
 
 # TCP on Zephyr's own network stack
-for board in $native $arm; do
+boards="$native $arm"
+[ -z "$quick" ] || boards=$native
+for board in $boards; do
 	short=${board%%/*}
 	for kind in names ipv4; do
 		option=-DEXTRA_CONF_FILE=names.conf
@@ -191,7 +202,7 @@ if build server $native examples/tcp_server/zephyr -DCONFIG_EXAMPLE_PORT=0 "$@";
 	stop
 fi
 
-[ "$failures" -eq 0 ] && echo "all passed" || {
+[ "$failures" -eq 0 ] && echo "all passed${quick:+ (quick)}" || {
 	echo "$failures failed"
 	exit 1
 }

@@ -38,7 +38,7 @@ static inline int system_poll_timeout(uint64_t until_us)
 	uint64_t now_us = system_now_us(NULL);
 	uint64_t left_ms = 0U;
 
-	if (until_us == OMB_NEVER) {
+	if (until_us == OMNIMODBUS_NEVER) {
 		return -1;
 	}
 	if (until_us > now_us) {

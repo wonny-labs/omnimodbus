@@ -6,19 +6,21 @@
  */
 #include "client.h"
 
-enum omb_result write_and_read(struct omb_transport *transport, uint8_t unit, uint16_t address,
-			       const uint16_t *write, uint16_t write_quantity, uint16_t *registers,
-			       uint16_t quantity)
+enum omnimodbus_result write_and_read(struct omnimodbus_transport *transport, uint8_t unit,
+				      uint16_t address, const uint16_t *write,
+				      uint16_t write_quantity, uint16_t *registers,
+				      uint16_t quantity)
 {
-	struct omb_client client = {0};
-	enum omb_result result = omb_client_open(&client, transport, NULL);
+	struct omnimodbus_client client = {0};
+	enum omnimodbus_result result = omnimodbus_client_open(&client, transport, NULL);
 
-	if (result == OMB_OK && write_quantity > 0U) {
-		result = omb_write_registers(&client, unit, address, write_quantity, write);
+	if (result == OMNIMODBUS_OK && write_quantity > 0U) {
+		result = omnimodbus_write_registers(&client, unit, address, write_quantity, write);
 	}
-	if (result == OMB_OK) {
-		result = omb_read_holding_registers(&client, unit, address, quantity, registers);
+	if (result == OMNIMODBUS_OK) {
+		result = omnimodbus_read_holding_registers(&client, unit, address, quantity,
+							   registers);
 	}
-	omb_client_close(&client);
+	omnimodbus_client_close(&client);
 	return result;
 }

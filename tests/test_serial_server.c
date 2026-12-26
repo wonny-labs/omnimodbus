@@ -20,16 +20,17 @@
 /* For run_for(): far more than one needs, because each step without work waits. */
 #define STEPS_MAX 10000U
 
-static const struct omb_serial_settings fast = {.baud = 115200, .parity = OMB_PARITY_NONE};
+static const struct omnimodbus_serial_settings fast = {.baud = 115200,
+						       .parity = OMNIMODBUS_PARITY_NONE};
 
 static struct pty pty;
-static struct omb_serial serial;
-static struct omb_server server;
-static struct omb_server_connection connection;
+static struct omnimodbus_serial serial;
+static struct omnimodbus_server server;
+static struct omnimodbus_server_connection connection;
 static uint16_t registers[4];
-static struct omb_tables tables = {.holding_registers = {registers, 0U, 4U}};
-static const struct omb_server_settings settings = {
-	.callbacks = &omb_table_callbacks,
+static struct omnimodbus_tables tables = {.holding_registers = {registers, 0U, 4U}};
+static const struct omnimodbus_server_settings settings = {
+	.callbacks = &omnimodbus_table_callbacks,
 	.context = &tables,
 	.connections = &connection,
 	.connection_count = 1U,
@@ -53,13 +54,13 @@ static bool run_for(uint64_t us)
 		uint64_t until_us;
 		size_t count;
 
-		CHECK_INT(omb_server_step(&server), OMB_OK);
+		CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_OK);
 		if (time_us >= end_us) {
 			return false;
 		}
-		count = omb_serial_poll_entries(&serial, &entries[1], 1U);
+		count = omnimodbus_serial_poll_entries(&serial, &entries[1], 1U);
 		CHECK(count <= 1U);
-		until_us = omb_server_deadline(&server);
+		until_us = omnimodbus_server_deadline(&server);
 		until_us = until_us < end_us ? until_us : end_us;
 		pty_require(poll(entries, (nfds_t)(1U + count),
 				 until_us > time_us ? (int)((until_us - time_us) / MS + 1U) : 0) >= 0,
@@ -77,15 +78,15 @@ static void begin(void)
 {
 	pty_open(&pty);
 	memset(registers, 0, sizeof(registers));
-	server = (struct omb_server){0};
-	CHECK_INT(omb_serial_linux(&serial, pty.name, &fast), OMB_OK);
-	CHECK_INT(omb_server_open(&server, &serial.transport, &settings), OMB_OK);
+	server = (struct omnimodbus_server){0};
+	CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, &fast), OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_server_open(&server, &serial.transport, &settings), OMNIMODBUS_OK);
 	CHECK(!run_for(50U * MS));
 }
 
 static void end(void)
 {
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 	pty_close(&pty);
 }
 
@@ -96,7 +97,9 @@ static void make_request(uint8_t *frame, uint16_t address, uint16_t value)
 			       (uint8_t)(value >> 8), (uint8_t)value};
 
 	memcpy(&frame[1], pdu, sizeof(pdu));
-	CHECK_INT(omb_rtu_frame_finish(frame, REQUEST, UNIT, OMB_RTU_UNIT_MAX, sizeof(pdu)), REQUEST);
+	CHECK_INT(omnimodbus_rtu_frame_finish(frame, REQUEST, UNIT, OMNIMODBUS_RTU_UNIT_MAX,
+					      sizeof(pdu)),
+		  REQUEST);
 }
 
 static void check_reply(const uint8_t *request)
@@ -174,8 +177,8 @@ static void a_quiet_line_costs_few_steps(void)
 	begin();
 	start_us = now_us();
 	while (now_us() - start_us < 1000U * MS && steps < 100U) {
-		CHECK(omb_server_deadline(&server) <= now_us() + 250U * MS);
-		CHECK_INT(omb_server_run(&server, 60000), OMB_OK);
+		CHECK(omnimodbus_server_deadline(&server) <= now_us() + 250U * MS);
+		CHECK_INT(omnimodbus_server_run(&server, 60000), OMNIMODBUS_OK);
 		steps++;
 	}
 	/* Each step is followed by a wait of a quarter of a second. */
@@ -187,19 +190,19 @@ static void a_quiet_line_costs_few_steps(void)
 static void a_port_that_is_gone_ends_the_server(void)
 {
 	uint8_t request[REQUEST];
-	enum omb_result result = OMB_OK;
+	enum omnimodbus_result result = OMNIMODBUS_OK;
 
 	begin();
 	pty_close(&pty);
-	for (unsigned int i = 0U; result == OMB_OK && i < 100U; i++) {
-		result = omb_server_run(&server, 100);
+	for (unsigned int i = 0U; result == OMNIMODBUS_OK && i < 100U; i++) {
+		result = omnimodbus_server_run(&server, 100);
 	}
-	CHECK_INT(result, OMB_ERROR_SYSTEM);
+	CHECK_INT(result, OMNIMODBUS_ERROR_SYSTEM);
 	CHECK(serial.transport.system_error != 0);
-	CHECK_INT(omb_server_step(&server), OMB_ERROR_CLOSED);
-	CHECK_INT(omb_serial_poll_entries(&serial, NULL, 0U), 0);
+	CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_ERROR_CLOSED);
+	CHECK_INT(omnimodbus_serial_poll_entries(&serial, NULL, 0U), 0);
 	/* The device is still gone, and then there is one again. */
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 	begin();
 	make_request(request, 0, 5);
 	pty_send(&pty, request, sizeof(request));
@@ -209,25 +212,27 @@ static void a_port_that_is_gone_ends_the_server(void)
 
 static void open_reports_why_the_port_does_not_open(void)
 {
-	static const struct omb_serial_settings rs485 = {.parity = OMB_PARITY_NONE,
-							 .mode = OMB_SERIAL_RS485};
+	static const struct omnimodbus_serial_settings rs485 = {.parity = OMNIMODBUS_PARITY_NONE,
+								.mode = OMNIMODBUS_SERIAL_RS485};
 
-	server = (struct omb_server){0};
-	CHECK_INT(omb_serial_linux(&serial, "/dev/omnimodbus-none", NULL), OMB_OK);
-	CHECK_INT(omb_server_open(&server, &serial.transport, &settings), OMB_ERROR_SYSTEM);
+	server = (struct omnimodbus_server){0};
+	CHECK_INT(omnimodbus_serial_linux(&serial, "/dev/omnimodbus-none", NULL), OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_server_open(&server, &serial.transport, &settings),
+		  OMNIMODBUS_ERROR_SYSTEM);
 	CHECK_INT(serial.transport.system_error, ENOENT);
 	pty_open(&pty);
-	CHECK_INT(omb_serial_linux(&serial, pty.name, &rs485), OMB_OK);
-	CHECK_INT(omb_server_open(&server, &serial.transport, &settings), OMB_ERROR_NOT_SUPPORTED);
-	CHECK_INT(omb_server_step(&server), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, &rs485), OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_server_open(&server, &serial.transport, &settings),
+		  OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_ERROR_ARGUMENT);
 	pty_close(&pty);
 }
 
 /* QUA-6: at most 1 KiB for each serial line, with the server. */
 static void a_serial_line_fits_into_one_kibibyte(void)
 {
-	CHECK(sizeof(struct omb_server) + sizeof(struct omb_server_connection) +
-		      sizeof(struct omb_serial) <=
+	CHECK(sizeof(struct omnimodbus_server) + sizeof(struct omnimodbus_server_connection) +
+		      sizeof(struct omnimodbus_serial) <=
 	      1024U);
 }
 

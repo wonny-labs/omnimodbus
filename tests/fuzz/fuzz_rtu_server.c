@@ -24,7 +24,7 @@
 
 static struct sim sim;
 static struct fake_server data_of_server;
-static struct omb_server_connection connection;
+static struct omnimodbus_server_connection connection;
 static struct {
 	bool held;
 	unsigned int requests; /* in this step */
@@ -63,13 +63,13 @@ static void end_request(void *context)
 	last.answered_us = sim.now_us;
 }
 
-static void check_trace(void *context, const struct omb_trace_event *event)
+static void check_trace(void *context, const struct omnimodbus_trace_event *event)
 {
 	(void)context;
 	REQUIRE(event->channel == 0U);
-	REQUIRE(event->length > 0U && event->length <= OMB_RTU_FRAME_MAX + 8U);
-	REQUIRE(!event->sent || event->result == OMB_OK);
-	if (event->sent || event->result != OMB_OK) {
+	REQUIRE(event->length > 0U && event->length <= OMNIMODBUS_RTU_FRAME_MAX + 8U);
+	REQUIRE(!event->sent || event->result == OMNIMODBUS_OK);
+	if (event->sent || event->result != OMNIMODBUS_OK) {
 		return;
 	}
 	/* A request that is carried out. */
@@ -80,7 +80,7 @@ static void check_trace(void *context, const struct omb_trace_event *event)
 		REQUIRE(sim.bytes[place] == event->data[i]);
 		REQUIRE(!sim.damaged[place] && !sim.own[place]);
 	}
-	REQUIRE(event->data[0] == UNIT || event->data[0] == OMB_RTU_BROADCAST);
+	REQUIRE(event->data[0] == UNIT || event->data[0] == OMNIMODBUS_RTU_BROADCAST);
 	/* The line is silent behind it. */
 	REQUIRE(sim.taken == sim.count || sim.times[sim.taken] > sim.now_us);
 	REQUIRE(sim.now_us >= last_arrival() + SILENCE);
@@ -97,7 +97,8 @@ static void check_reply(struct sim *line, const uint8_t *frame, size_t length)
 
 	/* The driver has not taken the end of it after the limit. */
 	REQUIRE(line->now_us < last.answered_us + REPLY + length * CHARACTER);
-	REQUIRE(omb_rtu_reply_check(frame, length, UNIT, &pdu, &pdu_length) == OMB_OK);
+	REQUIRE(omnimodbus_rtu_reply_check(frame, length, UNIT, &pdu, &pdu_length) ==
+		OMNIMODBUS_OK);
 	REQUIRE(last.unit == UNIT);
 	REQUIRE((pdu[0] & 0x7FU) == (last.function & 0x7FU));
 }
@@ -106,8 +107,8 @@ static void check_reply(struct sim *line, const uint8_t *frame, size_t length)
 static void send_frame(uint8_t kind, uint8_t value, const uint8_t **data, size_t *size)
 {
 	static const uint8_t functions[] = {1U, 2U, 3U, 4U, 5U, 6U, 15U, 16U, 17U, 22U, 23U, 0x41U};
-	static const uint8_t units[] = {UNIT, UNIT, UNIT, OMB_RTU_BROADCAST, UNIT + 1U};
-	uint8_t frame[OMB_RTU_FRAME_MAX] = {0};
+	static const uint8_t units[] = {UNIT, UNIT, UNIT, OMNIMODBUS_RTU_BROADCAST, UNIT + 1U};
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX] = {0};
 	uint8_t *pdu = &frame[1];
 	size_t length = 5U;
 
@@ -138,9 +139,10 @@ static void send_frame(uint8_t kind, uint8_t value, const uint8_t **data, size_t
 			pdu[i] = take_byte(data, size);
 		}
 	}
-	/* This also builds the frames that omb_rtu_frame_finish() refuses for a broadcast. */
-	length = omb_rtu_frame_finish(frame, sizeof(frame), units[value / 16U % sizeof(units)],
-				      UINT8_MAX, length);
+	/* This also builds the frames that omnimodbus_rtu_frame_finish() refuses for a
+	 * broadcast. */
+	length = omnimodbus_rtu_frame_finish(frame, sizeof(frame),
+					     units[value / 16U % sizeof(units)], UINT8_MAX, length);
 	if (length > 0U) {
 		sim_peer_sends(&sim, frame, length, 0U, kind % 4U == 0U ? kind * 100U : 0U);
 	}
@@ -182,11 +184,11 @@ static void next_event(const uint8_t **data, size_t *size)
 		break;
 	case 9:
 		if (value > 250U) {
-			sim.receive_error = OMB_ERROR_SYSTEM;
+			sim.receive_error = OMNIMODBUS_ERROR_SYSTEM;
 		} else if (value > 245U) {
-			sim.send_error = OMB_ERROR_SYSTEM;
+			sim.send_error = OMNIMODBUS_ERROR_SYSTEM;
 		} else if (value > 240U) {
-			sim.line_free_us = OMB_NEVER;
+			sim.line_free_us = OMNIMODBUS_NEVER;
 		} else {
 			/* This can be later than the limit for a reply. */
 			sim.send_free_us = sim.now_us + value * 4U * (uint64_t)MS;
@@ -207,34 +209,34 @@ static void next_event(const uint8_t **data, size_t *size)
 }
 
 /* Returns false when the server has ended because of a fault of the port. */
-static bool step(struct omb_server *server)
+static bool step(struct omnimodbus_server *server)
 {
 	const bool whole = sim.sent_count == sim.frame_start;
 	const size_t sent = sim.sent_count;
 	const unsigned int frames = sim.frames;
-	enum omb_result result;
+	enum omnimodbus_result result;
 
 	last.requests = 0U;
-	result = omb_server_step(server);
+	result = omnimodbus_server_step(server);
 	REQUIRE(!last.held && last.requests <= 1U && sim.frames <= frames + 1U);
 	if (whole && sim.sent_count > sent) {
 		REQUIRE(sim.now_us <= last.arrived_us + AGE); /* the reply began in this step */
 	}
-	REQUIRE((result == OMB_OK) == sim.connected);
-	if (result != OMB_OK) {
-		REQUIRE(result == OMB_ERROR_SYSTEM || result == OMB_ERROR_TIMEOUT);
-		REQUIRE(omb_server_step(server) == OMB_ERROR_CLOSED);
+	REQUIRE((result == OMNIMODBUS_OK) == sim.connected);
+	if (result != OMNIMODBUS_OK) {
+		REQUIRE(result == OMNIMODBUS_ERROR_SYSTEM || result == OMNIMODBUS_ERROR_TIMEOUT);
+		REQUIRE(omnimodbus_server_step(server) == OMNIMODBUS_ERROR_CLOSED);
 	}
-	return result == OMB_OK;
+	return result == OMNIMODBUS_OK;
 }
 
 /* Steps until the time, in which the server must find an end. */
-static bool run_until(struct omb_server *server, uint64_t time_us)
+static bool run_until(struct omnimodbus_server *server, uint64_t time_us)
 {
 	unsigned int steps = 0U;
 
 	while (step(server)) {
-		uint64_t next = sim_next_event(&sim, omb_server_deadline(server));
+		uint64_t next = sim_next_event(&sim, omnimodbus_server_deadline(server));
 
 		if (sim.now_us >= time_us && next > sim.now_us) {
 			return true;
@@ -245,9 +247,9 @@ static bool run_until(struct omb_server *server, uint64_t time_us)
 	return false;
 }
 
-static void open_line(struct omb_server *server, uint8_t setup)
+static void open_line(struct omnimodbus_server *server, uint8_t setup)
 {
-	const struct omb_server_settings settings = {
+	const struct omnimodbus_server_settings settings = {
 		.callbacks = &fake_callbacks,
 		.context = &data_of_server,
 		.connections = &connection,
@@ -268,14 +270,14 @@ static void open_line(struct omb_server *server, uint8_t setup)
 	/* The bytes that an earlier close has discarded do not count. */
 	looked_up = sim.taken;
 	arrival_us = 0U;
-	REQUIRE(omb_server_open(server, &sim.transport, &settings) == OMB_OK);
+	REQUIRE(omnimodbus_server_open(server, &sim.transport, &settings) == OMNIMODBUS_OK);
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
 	static const uint8_t request[] = {0U, 0x06U, 0x00U, 0x21U, 0x00U, 0x00U, 0U, 0U};
 	const uint8_t setup = take_byte(&data, &size);
-	struct omb_server server = {0};
+	struct omnimodbus_server server = {0};
 	uint8_t frame[sizeof(request)];
 	unsigned int frames;
 	bool good = true;
@@ -298,8 +300,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	}
 
 	/* The line comes to rest, with every fault gone but a driver that is stuck. */
-	sim.receive_error = OMB_OK;
-	sim.send_error = OMB_OK;
+	sim.receive_error = OMNIMODBUS_OK;
+	sim.send_error = OMNIMODBUS_OK;
 	sim.sent_late_us = 0U;
 	sim.receive_max = SIM_BYTES;
 	sim.send_max = SIM_BYTES;
@@ -309,7 +311,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	}
 	good = good && run_until(&server, sim.now_us + 4U * (REPLY + 255U * CHARACTER));
 	if (!good) {
-		omb_server_close(&server);
+		omnimodbus_server_close(&server);
 		sim.send_free_us = 0U;
 		open_line(&server, setup);
 		REQUIRE(run_until(&server, sim.now_us + GAP));
@@ -317,12 +319,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	REQUIRE(sim.taken == sim.count);
 	frames = sim.frames;
 	memcpy(frame, request, sizeof(frame));
-	REQUIRE(omb_rtu_frame_finish(frame, sizeof(frame), UNIT, 247U, 5U) == sizeof(frame));
+	REQUIRE(omnimodbus_rtu_frame_finish(frame, sizeof(frame), UNIT, 247U, 5U) == sizeof(frame));
 	sim_peer_sends(&sim, frame, sizeof(frame), 0U, CHARACTER);
 	REQUIRE(run_until(&server, sim.now_us + 7U * CHARACTER + SILENCE));
 	REQUIRE(sim.frames == frames + 1U);
 	REQUIRE(memcmp(&sim.sent[sim.sent_count - sizeof(frame)], frame, sizeof(frame)) == 0);
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 	REQUIRE(!sim.connected && check_failures == 0);
 	return 0;
 }

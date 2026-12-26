@@ -22,14 +22,14 @@
 #define REQUEST   8U
 
 static struct sim sim;
-static struct omb_server server;
-static struct omb_server_connection connection;
+static struct omnimodbus_server server;
+static struct omnimodbus_server_connection connection;
 static struct fake_server data;
 
 /* Opens a slave on the line as it is. The settings need no data, no connection and no unit. */
-static void start(const struct omb_server_settings *settings)
+static void start(const struct omnimodbus_server_settings *settings)
 {
-	struct omb_server_settings all = {0};
+	struct omnimodbus_server_settings all = {0};
 
 	if (settings != NULL) {
 		all = *settings;
@@ -47,22 +47,22 @@ static void start(const struct omb_server_settings *settings)
 	for (unsigned int i = 0U; i < 0x500U; i++) {
 		data.registers[0][i] = (uint16_t)(0x2000U + i);
 	}
-	server = (struct omb_server){0};
-	CHECK_INT(omb_server_open(&server, &sim.transport, &all), OMB_OK);
+	server = (struct omnimodbus_server){0};
+	CHECK_INT(omnimodbus_server_open(&server, &sim.transport, &all), OMNIMODBUS_OK);
 }
 
 /* Steps and waits until a time, and until nothing is left to do at that time. */
 static void run_until(uint64_t time_us)
 {
 	for (unsigned int steps = 0U; steps < SIM_WAITS_MAX; steps++) {
-		enum omb_result result = omb_server_step(&server);
+		enum omnimodbus_result result = omnimodbus_server_step(&server);
 		uint64_t next;
 
-		CHECK_INT(result, OMB_OK);
-		if (result != OMB_OK) {
+		CHECK_INT(result, OMNIMODBUS_OK);
+		if (result != OMNIMODBUS_OK) {
 			return;
 		}
-		next = sim_next_event(&sim, omb_server_deadline(&server));
+		next = sim_next_event(&sim, omnimodbus_server_deadline(&server));
 		if (next > sim.now_us && sim.now_us >= time_us) {
 			return;
 		}
@@ -78,7 +78,7 @@ static void run_for(uint64_t us)
 }
 
 /* A slave on a fresh line that has been silent since it opened; set up more in sim afterwards. */
-static void begin(const struct omb_server_settings *settings)
+static void begin(const struct omnimodbus_server_settings *settings)
 {
 	sim_init_line(&sim);
 	start(settings);
@@ -94,10 +94,10 @@ static void be_busy(uint64_t us)
 /* A frame on the line, from the master or from another slave. */
 static void line_carries(uint8_t unit, const uint8_t *pdu, size_t length, uint64_t gap_us)
 {
-	uint8_t frame[OMB_RTU_FRAME_MAX];
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
 
 	memcpy(&frame[1], pdu, length);
-	length = omb_rtu_frame_finish(frame, sizeof(frame), unit, UINT8_MAX, length);
+	length = omnimodbus_rtu_frame_finish(frame, sizeof(frame), unit, UINT8_MAX, length);
 	CHECK(length > 0U);
 	sim_peer_sends(&sim, frame, length, 0U, gap_us);
 }
@@ -114,10 +114,10 @@ static void ask(uint8_t unit, uint8_t function, uint16_t address, uint16_t last)
 /* The slave has sent count frames, and the last one is this PDU from its unit. */
 static void check_reply(unsigned int count, const uint8_t *pdu, size_t length)
 {
-	uint8_t frame[OMB_RTU_FRAME_MAX];
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
 
 	memcpy(&frame[1], pdu, length);
-	length = omb_rtu_frame_finish(frame, sizeof(frame), UNIT, 247U, length);
+	length = omnimodbus_rtu_frame_finish(frame, sizeof(frame), UNIT, 247U, length);
 	CHECK_INT(sim.frames, count);
 	CHECK(sim.sent_count >= length);
 	if (sim.sent_count >= length) {
@@ -158,12 +158,12 @@ static void a_request_gets_its_reply_after_a_silence(void)
 	CHECK_INT(data.unit, UNIT);
 	CHECK(data.peer == NULL);
 	a_good_request_follows();
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 /* Serves one code that the library does not know. */
-static size_t serve_other(const struct omb_access *access, const uint8_t *request, size_t length,
-			  uint8_t *reply, size_t reply_size)
+static size_t serve_other(const struct omnimodbus_access *access, const uint8_t *request,
+			  size_t length, uint8_t *reply, size_t reply_size)
 {
 	(void)access;
 	(void)reply_size;
@@ -203,12 +203,12 @@ static void every_code_is_served(void)
 		{{0x56, 0x0F, 0x01}, 3, {0xD6, 0x01}, 2},
 		{{0x07}, 1, {0x87, 0x01}, 2},
 	};
-	struct omb_server_callbacks callbacks = fake_callbacks;
+	struct omnimodbus_server_callbacks callbacks = fake_callbacks;
 
 	callbacks.other_function = serve_other;
-	begin(&(const struct omb_server_settings){.callbacks = &callbacks});
+	begin(&(const struct omnimodbus_server_settings){.callbacks = &callbacks});
 	memset(data.bits, 0, sizeof(data.bits));
-	data.bits[OMB_DISCRETE_INPUTS][4] = 1U;
+	data.bits[OMNIMODBUS_DISCRETE_INPUTS][4] = 1U;
 	data.registers[1][5] = 0x7788U;
 	data.server_id = (const uint8_t *)"\x2C\xFF";
 	data.server_id_length = 2U;
@@ -217,20 +217,20 @@ static void every_code_is_served(void)
 		run_for(AGE);
 		check_reply(i + 1U, codes[i].reply, codes[i].reply_length);
 	}
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 static void a_refused_request_gets_an_exception(void)
 {
 	begin(NULL);
 	data.failing_call = 1U;
-	data.failing_code = OMB_ILLEGAL_DATA_ADDRESS;
+	data.failing_code = OMNIMODBUS_ILLEGAL_DATA_ADDRESS;
 	ask(UNIT, 0x06, 9, 1);
 	run_for(AGE);
 	check_reply(1U, (const uint8_t[]){0x86, 0x02}, 2U);
 	CHECK_INT(data.registers[0][9], 0x2009);
 	a_good_request_follows();
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 /* The end of a frame */
@@ -260,7 +260,7 @@ static void a_silence_ends_the_request(void)
 		CHECK_INT(sim.frames, cases[i].answered ? 1 : 0);
 		CHECK_INT(data.writes, cases[i].answered ? 1 : 0);
 		a_good_request_follows();
-		omb_server_close(&server);
+		omnimodbus_server_close(&server);
 	}
 }
 
@@ -273,7 +273,7 @@ static void a_request_that_can_go_on_waits_for_the_piece_gap(void)
 	CHECK_INT(sim.frames, 0);
 	run_for(1);
 	check_reply(1U, (const uint8_t[]){0x03, 0x02, 0x24, 0x02}, 4U);
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 /* SER-3: the system delivers the bytes in pieces up to 16 ms apart. */
@@ -292,7 +292,7 @@ static void a_request_may_come_in_pieces(void)
 	line_carries(UNIT, write, sizeof(write), 0U);
 	run_for(AGE);
 	check_reply(2U, reply, sizeof(reply));
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 /* SER-3: the longest reply of another unit and the request behind it, in blocks of every size. The
@@ -317,7 +317,7 @@ static void a_request_behind_the_frames_of_other_units_is_answered(void)
 		run_for(AGE);
 		check_reply(1U, reply, sizeof(reply));
 		CHECK_INT(data.reads, 1);
-		omb_server_close(&server);
+		omnimodbus_server_close(&server);
 	}
 }
 
@@ -333,7 +333,7 @@ static void a_pause_inside_a_request_ends_it(void)
 	CHECK_INT(sim.frames, 0);
 	CHECK_INT(data.writes, 0);
 	a_good_request_follows();
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 /* SER-4 */
@@ -361,7 +361,7 @@ static void other_units_and_reads_for_all_units_are_ignored(void)
 	CHECK_INT(sim.frames, 0);
 	CHECK_INT(data.reads + data.writes, 0);
 	a_good_request_follows();
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 /* The good request right behind the damaged bytes does not count either, because nobody knows where it
@@ -384,7 +384,7 @@ static void damaged_bytes_are_dropped_until_a_pause(void)
 		CHECK_INT(sim.frames, 0);
 		CHECK_INT(data.writes, 0);
 		a_good_request_follows();
-		omb_server_close(&server);
+		omnimodbus_server_close(&server);
 	}
 }
 
@@ -399,7 +399,7 @@ static void nothing_counts_before_the_first_pause(void)
 	CHECK_INT(sim.frames, 0);
 	CHECK_INT(data.writes, 0);
 	a_good_request_follows();
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 /* More bytes than any frame has, without a pause; no step may go on for ever. */
@@ -415,16 +415,16 @@ static void a_line_that_never_pauses_holds_no_step(void)
 	while (sim.taken < sim.count && steps < 1000U) {
 		size_t taken = sim.taken;
 
-		CHECK_INT(omb_server_step(&server), OMB_OK);
+		CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_OK);
 		CHECK(sim.taken > taken && sim.taken - taken <= 1000U);
 		/* What is left makes the next wait return at once. */
 		CHECK(sim.taken == sim.count ||
-		      sim_next_event(&sim, omb_server_deadline(&server)) <= sim.now_us);
+		      sim_next_event(&sim, omnimodbus_server_deadline(&server)) <= sim.now_us);
 		steps++;
 	}
 	CHECK(steps > 3U && steps < 1000U);
 	a_good_request_follows();
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 /* Broadcast: SER-5 */
@@ -439,26 +439,26 @@ static void a_broadcast_is_carried_out_without_a_reply(void)
 	ask(0, 0x05, 0x2F, 0xFF00);
 	run_for(100U * MS);
 	CHECK_INT(data.unit, 0);
-	CHECK_INT(data.bits[OMB_COILS][0x2F], 1);
+	CHECK_INT(data.bits[OMNIMODBUS_COILS][0x2F], 1);
 	ask(0, 0x06, 0x30, 0x6789);
 	run_for(100U * MS);
 	CHECK_INT(data.registers[0][0x30], 0x6789);
 	line_carries(0, coils, sizeof(coils), CHARACTER);
 	run_for(100U * MS);
-	CHECK_INT(data.bits[OMB_COILS][0x31], 1);
+	CHECK_INT(data.bits[OMNIMODBUS_COILS][0x31], 1);
 	line_carries(0, registers, sizeof(registers), CHARACTER);
 	run_for(100U * MS);
 	CHECK_INT(data.registers[0][0x31], 0xABBA);
 	CHECK_INT(data.writes, 4);
 	/* Not even an exception. */
 	data.failing_call = 5U;
-	data.failing_code = OMB_ILLEGAL_DATA_VALUE;
+	data.failing_code = OMNIMODBUS_ILLEGAL_DATA_VALUE;
 	ask(0, 0x06, 0x30, 1);
 	run_for(100U * MS);
 	CHECK_INT(data.writes, 5);
 	CHECK_INT(sim.sent_count, 0);
 	a_good_request_follows();
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 /* Echo: SER-7 */
@@ -501,7 +501,7 @@ static void the_echo_of_a_reply_is_no_request(void)
 	run_for(AGE);
 	CHECK_INT(data.writes, 4);
 	a_good_request_follows();
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 static void a_wrong_echo_is_dropped_until_a_pause(void)
@@ -516,7 +516,7 @@ static void a_wrong_echo_is_dropped_until_a_pause(void)
 	CHECK_INT(sim.frames, 1);
 	CHECK_INT(data.writes, 1);
 	a_good_request_follows();
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 /* The setting does not fit the line, or the echo was lost. */
@@ -536,7 +536,7 @@ static void a_slave_does_not_wait_for_ever_for_an_echo(void)
 	run_for(100U * MS);
 	CHECK_INT(data.writes, 2);
 	a_good_request_follows();
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 /* Old requests: SER-10 */
@@ -553,8 +553,8 @@ static void a_request_that_can_be_too_old_is_dropped(void)
 	for (unsigned int i = 0U; i < 4U; i++) {
 		const uint64_t age_us = cases[i / 2U].age_us;
 
-		begin(&(const struct omb_server_settings){.request_age_ms =
-								  cases[i / 2U].age_ms});
+		begin(&(const struct omnimodbus_server_settings){.request_age_ms =
+									 cases[i / 2U].age_ms});
 		ask(UNIT, 0x06, 3, 0x0BB0);
 		be_busy(age_us - SILENCE + i % 2U);
 		run_for(100U * MS);
@@ -566,7 +566,7 @@ static void a_request_that_can_be_too_old_is_dropped(void)
 		run_for(100U * MS);
 		CHECK_INT(data.writes, i % 2U == 0U ? 1 : 0);
 		a_good_request_follows();
-		omb_server_close(&server);
+		omnimodbus_server_close(&server);
 	}
 }
 
@@ -578,15 +578,15 @@ static void a_transport_that_knows_the_arrival_gives_the_exact_age(void)
 		start(NULL);
 		run_for(3000U * MS);
 		/* Nothing to do on a quiet line. */
-		CHECK(omb_server_deadline(&server) == OMB_NEVER);
+		CHECK(omnimodbus_server_deadline(&server) == OMNIMODBUS_NEVER);
 		be_busy(400U * MS);
 		ask(UNIT, 0x06, 3, 0x0BB0);
 		be_busy(AGE + i);
-		CHECK_INT(omb_server_step(&server), OMB_OK);
+		CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_OK);
 		CHECK_INT(sim.frames, i == 0U ? 1 : 0);
 		CHECK_INT(data.writes, i == 0U ? 1 : 0);
 		a_good_request_follows();
-		omb_server_close(&server);
+		omnimodbus_server_close(&server);
 	}
 }
 
@@ -597,14 +597,14 @@ static void a_quiet_line_is_looked_at_twice_in_the_age(void)
 	begin(NULL);
 	run_for(3000U * MS);
 	for (unsigned int i = 0U; i < 4U; i++) {
-		CHECK(omb_server_deadline(&server) > sim.now_us);
-		CHECK(omb_server_deadline(&server) <= sim.now_us + AGE / 2U);
+		CHECK(omnimodbus_server_deadline(&server) > sim.now_us);
+		CHECK(omnimodbus_server_deadline(&server) <= sim.now_us + AGE / 2U);
 		sim.waits = 0U;
-		CHECK_INT(omb_server_run(&server, 60000), OMB_OK);
+		CHECK_INT(omnimodbus_server_run(&server, 60000), OMNIMODBUS_OK);
 		CHECK_INT(sim.waits, 1);
 	}
 	a_good_request_follows();
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 /* Of the master's request and its repetition, only the last can still be in time. */
@@ -619,13 +619,13 @@ static void an_old_request_with_another_one_behind_it_is_not_carried_out(void)
 	CHECK_INT(data.writes, 1);
 	CHECK_INT(data.registers[0][4], 0x0CC0);
 	CHECK_INT(data.registers[0][3], 0x2003);
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 static uint64_t callback_us;
 
-static uint8_t write_slowly(const struct omb_access *access, uint16_t address, uint16_t quantity,
-			    const uint16_t *registers)
+static uint8_t write_slowly(const struct omnimodbus_access *access, uint16_t address,
+			    uint16_t quantity, const uint16_t *registers)
 {
 	be_busy(callback_us);
 	return fake_write_registers(access, address, quantity, registers);
@@ -633,11 +633,11 @@ static uint8_t write_slowly(const struct omb_access *access, uint16_t address, u
 
 static void a_reply_that_comes_too_late_is_not_sent(void)
 {
-	const struct omb_server_callbacks slow = {.write_registers = write_slowly,
-						  .read_registers = fake_read_registers};
+	const struct omnimodbus_server_callbacks slow = {.write_registers = write_slowly,
+							 .read_registers = fake_read_registers};
 
 	for (unsigned int i = 0U; i < 2U; i++) {
-		begin(&(const struct omb_server_settings){.callbacks = &slow});
+		begin(&(const struct omnimodbus_server_settings){.callbacks = &slow});
 		/* The request comes right after a look at the line. */
 		callback_us = AGE - SILENCE + i;
 		ask(UNIT, 0x06, 3, 0x0BB0);
@@ -645,7 +645,7 @@ static void a_reply_that_comes_too_late_is_not_sent(void)
 		CHECK_INT(data.writes, 1);
 		CHECK_INT(sim.frames, i == 0U ? 1 : 0);
 		a_good_request_follows();
-		omb_server_close(&server);
+		omnimodbus_server_close(&server);
 	}
 }
 
@@ -658,7 +658,7 @@ static void a_reply_that_the_driver_does_not_take_in_time_is_dropped(void)
 	CHECK_INT(sim.sent_count, 0);
 	CHECK_INT(sim.closes, 0);
 	a_good_request_follows();
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 /* Sending */
@@ -672,7 +672,7 @@ static void a_reply_may_leave_in_pieces(void)
 	run_for(100U * MS);
 	check_reply(1U, (const uint8_t[]){0x06, 0x00, 0x03, 0x0B, 0xB0}, 5U);
 	a_good_request_follows();
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 /* Sends a reply of 255 characters, and has just begun with it. */
@@ -706,7 +706,7 @@ static void a_request_that_comes_while_the_slave_sends_waits_for_the_end(void)
 		CHECK_INT(sim.frames, i == 0U ? 2 : 1);
 		CHECK_INT(data.writes, i == 0U ? 1 : 0);
 		a_good_request_follows();
-		omb_server_close(&server);
+		omnimodbus_server_close(&server);
 	}
 }
 
@@ -724,21 +724,21 @@ static void a_request_from_the_time_of_a_long_reply_can_be_too_old(void)
 		CHECK_INT(data.writes, i == 0U ? 1 : 0);
 		CHECK_INT(data.registers[0][3], i == 0U ? 0x0BB0 : 0x2003);
 		a_good_request_follows();
-		omb_server_close(&server);
+		omnimodbus_server_close(&server);
 	}
 }
 
 /* Steps until the port has failed, which must happen. */
-static enum omb_result run_until_failure(void)
+static enum omnimodbus_result run_until_failure(void)
 {
 	for (unsigned int i = 0U; i < 100000U; i++) {
-		enum omb_result result = omb_server_run(&server, 1000);
+		enum omnimodbus_result result = omnimodbus_server_run(&server, 1000);
 
-		if (result != OMB_OK) {
+		if (result != OMNIMODBUS_OK) {
 			return result;
 		}
 	}
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }
 
 /* A part of the reply is still in the driver, and could leave at any time. Closing discards it. */
@@ -747,26 +747,26 @@ static void a_reply_that_never_leaves_ends_the_server(void)
 	for (unsigned int i = 0U; i < 2U; i++) {
 		uint64_t start_us;
 
-		begin(&(const struct omb_server_settings){.reply_ms = i == 0U ? 0U : 700U});
+		begin(&(const struct omnimodbus_server_settings){.reply_ms = i == 0U ? 0U : 700U});
 		if (i == 0U) {
-			sim.line_free_us = OMB_NEVER;
+			sim.line_free_us = OMNIMODBUS_NEVER;
 		} else {
 			sim.send_max = 3U;
 			sim.small_buffer = true;
-			sim.line_free_us = OMB_NEVER;
+			sim.line_free_us = OMNIMODBUS_NEVER;
 		}
 		start_us = sim.now_us;
 		ask(UNIT, 0x06, 3, 0x0BB0);
-		CHECK_INT(run_until_failure(), OMB_ERROR_TIMEOUT);
+		CHECK_INT(run_until_failure(), OMNIMODBUS_ERROR_TIMEOUT);
 		CHECK(sim.now_us - start_us >= (i == 0U ? 5000U : 700U) * MS);
 		CHECK(sim.now_us - start_us <= (i == 0U ? 5100U : 800U) * MS);
 		CHECK_INT(sim.closes, 1);
-		CHECK_INT(omb_server_step(&server), OMB_ERROR_CLOSED);
-		omb_server_close(&server);
+		CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_ERROR_CLOSED);
+		omnimodbus_server_close(&server);
 		sim.send_free_us = 0U; /* the driver has discarded its bytes */
 		start(NULL);
 		a_good_request_follows();
-		omb_server_close(&server);
+		omnimodbus_server_close(&server);
 	}
 }
 
@@ -777,36 +777,36 @@ static void a_driver_that_goes_on_too_late_ends_the_server(void)
 	for (unsigned int i = 0U; i < 3U; i++) {
 		uint64_t limit_us;
 
-		begin(&(const struct omb_server_settings){.reply_ms = 700U});
+		begin(&(const struct omnimodbus_server_settings){.reply_ms = 700U});
 		ask(UNIT, 0x06, 3, 0x0BB0);
-		CHECK_INT(omb_server_step(&server), OMB_OK);
+		CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_OK);
 		be_busy(SILENCE);
 		limit_us = sim.now_us + 700U * MS + REQUEST * CHARACTER;
 		if (i == 0U) {
 			/* It has taken a part. */
 			sim.send_max = 3U;
 			sim.send_free_us = 0U;
-			CHECK_INT(omb_server_step(&server), OMB_OK);
+			CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_OK);
 			CHECK_INT(sim.sent_count, 3);
 			sim.send_max = SIM_BYTES;
 			sim.send_free_us = limit_us;
 		} else {
 			/* It has taken all, and the last bit leaves at the limit. */
 			sim.sent_late_us = 700U * MS;
-			CHECK_INT(omb_server_step(&server), OMB_OK);
+			CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_OK);
 			CHECK_INT(sim.sent_count, REQUEST);
 		}
 		if (i == 2U) {
 			be_busy(limit_us - sim.now_us - 300U);
-			CHECK_INT(omb_server_step(&server), OMB_OK);
-			CHECK_INT(omb_server_deadline(&server), limit_us);
+			CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_OK);
+			CHECK_INT(omnimodbus_server_deadline(&server), limit_us);
 		}
-		CHECK_INT(run_until_failure(), OMB_ERROR_TIMEOUT);
+		CHECK_INT(run_until_failure(), OMNIMODBUS_ERROR_TIMEOUT);
 		CHECK_INT(sim.now_us, limit_us);
 		CHECK_INT(sim.sent_count, i == 0U ? 3 : REQUEST);
 		CHECK_INT(sim.closes, 1);
-		CHECK_INT(omb_server_step(&server), OMB_ERROR_CLOSED);
-		omb_server_close(&server);
+		CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_ERROR_CLOSED);
+		omnimodbus_server_close(&server);
 	}
 }
 
@@ -817,76 +817,80 @@ static void a_port_that_fails_ends_the_server(void)
 	for (unsigned int i = 0U; i < 2U; i++) {
 		begin(NULL);
 		if (i == 0U) {
-			sim.receive_error = OMB_ERROR_SYSTEM;
+			sim.receive_error = OMNIMODBUS_ERROR_SYSTEM;
 		} else {
-			sim.send_error = OMB_ERROR_SYSTEM;
+			sim.send_error = OMNIMODBUS_ERROR_SYSTEM;
 			ask(UNIT, 0x06, 3, 0x0BB0);
 		}
-		CHECK_INT(run_until_failure(), OMB_ERROR_SYSTEM);
+		CHECK_INT(run_until_failure(), OMNIMODBUS_ERROR_SYSTEM);
 		CHECK_INT(sim.closes, 1);
 		/* It never uses a closed port. */
-		CHECK_INT(omb_server_step(&server), OMB_ERROR_CLOSED);
-		CHECK_INT(omb_server_run(&server, 10), OMB_ERROR_CLOSED);
+		CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_ERROR_CLOSED);
+		CHECK_INT(omnimodbus_server_run(&server, 10), OMNIMODBUS_ERROR_CLOSED);
 		CHECK_INT(sim.closes, 1);
-		omb_server_close(&server);
+		omnimodbus_server_close(&server);
 		start(NULL);
 		a_good_request_follows();
-		omb_server_close(&server);
+		omnimodbus_server_close(&server);
 	}
 }
 
 static void a_port_that_does_not_open_is_reported_at_once(void)
 {
-	const struct omb_server_settings settings = {.callbacks = &fake_callbacks,
-						     .connections = &connection,
-						     .connection_count = 1U,
-						     .unit = UNIT};
+	const struct omnimodbus_server_settings settings = {.callbacks = &fake_callbacks,
+							    .connections = &connection,
+							    .connection_count = 1U,
+							    .unit = UNIT};
 
 	sim_init_line(&sim);
-	sim.script[0] = (struct sim_open){OMB_ERROR_NOT_SUPPORTED, 0U};
-	server = (struct omb_server){0};
-	CHECK_INT(omb_server_open(&server, &sim.transport, &settings), OMB_ERROR_NOT_SUPPORTED);
-	CHECK_INT(omb_server_step(&server), OMB_ERROR_ARGUMENT);
+	sim.script[0] = (struct sim_open){OMNIMODBUS_ERROR_NOT_SUPPORTED, 0U};
+	server = (struct omnimodbus_server){0};
+	CHECK_INT(omnimodbus_server_open(&server, &sim.transport, &settings),
+		  OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_ERROR_ARGUMENT);
 	/* A transport of a user may need time. */
-	sim.script[1] = (struct sim_open){OMB_OK, 50U * MS};
+	sim.script[1] = (struct sim_open){OMNIMODBUS_OK, 50U * MS};
 	start(NULL);
 	CHECK(!sim.connected);
 	run_for(100U * MS);
 	CHECK(sim.connected);
 	a_good_request_follows();
-	omb_server_close(&server);
-	sim.script[2] = (struct sim_open){OMB_ERROR_SYSTEM, 50U * MS};
+	omnimodbus_server_close(&server);
+	sim.script[2] = (struct sim_open){OMNIMODBUS_ERROR_SYSTEM, 50U * MS};
 	start(NULL);
-	CHECK_INT(run_until_failure(), OMB_ERROR_SYSTEM);
-	omb_server_close(&server);
+	CHECK_INT(run_until_failure(), OMNIMODBUS_ERROR_SYSTEM);
+	omnimodbus_server_close(&server);
 }
 
 static void wrong_arguments_are_refused(void)
 {
 	static const uint8_t units[] = {0U, 248U, 255U};
-	struct omb_server_connection many[4];
-	struct omb_server_settings settings = {.callbacks = &fake_callbacks,
-					       .context = &data,
-					       .connections = many,
-					       .connection_count = 4U,
-					       .unit = 247U};
+	struct omnimodbus_server_connection many[4];
+	struct omnimodbus_server_settings settings = {.callbacks = &fake_callbacks,
+						      .context = &data,
+						      .connections = many,
+						      .connection_count = 4U,
+						      .unit = 247U};
 
 	sim_init_line(&sim);
-	server = (struct omb_server){0};
+	server = (struct omnimodbus_server){0};
 	for (unsigned int i = 0U; i < sizeof(units); i++) {
 		settings.unit = units[i];
-		CHECK_INT(omb_server_open(&server, &sim.transport, &settings), OMB_ERROR_ARGUMENT);
+		CHECK_INT(omnimodbus_server_open(&server, &sim.transport, &settings),
+			  OMNIMODBUS_ERROR_ARGUMENT);
 	}
 	settings.unit = UNIT;
 	settings.connection_count = 0U;
-	CHECK_INT(omb_server_open(&server, &sim.transport, &settings), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_server_open(&server, &sim.transport, &settings),
+		  OMNIMODBUS_ERROR_ARGUMENT);
 	CHECK_INT(sim.opens, 0);
 	/* The same settings as for TCP: a line uses one of the connections. */
 	settings.connection_count = 4U;
-	CHECK_INT(omb_server_open(&server, &sim.transport, &settings), OMB_OK);
-	CHECK_INT(omb_server_open(&server, &sim.transport, &settings), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omnimodbus_server_open(&server, &sim.transport, &settings), OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_server_open(&server, &sim.transport, &settings),
+		  OMNIMODBUS_ERROR_ARGUMENT);
 	a_good_request_follows();
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 	CHECK_INT(sim.closes, 1);
 }
 
@@ -902,14 +906,14 @@ static void close_is_allowed_at_any_time(void)
 			       REQUEST, 0U, CHARACTER);
 		run_for(times[i]);
 		CHECK_INT(sim.frames, i == 2U ? 1 : 0);
-		omb_server_close(&server);
+		omnimodbus_server_close(&server);
 		CHECK_INT(sim.closes, 1);
 		CHECK(server.transport == NULL);
-		omb_server_close(&server);
+		omnimodbus_server_close(&server);
 		CHECK_INT(sim.closes, 1);
 		start(NULL);
 		a_good_request_follows();
-		omb_server_close(&server);
+		omnimodbus_server_close(&server);
 	}
 }
 
@@ -939,7 +943,7 @@ static void one_lock_holds_for_the_whole_request(void)
 {
 	lock.begun = 0U;
 	lock.ended = 0U;
-	begin(&(const struct omb_server_settings){.begin = take_lock, .end = release_lock});
+	begin(&(const struct omnimodbus_server_settings){.begin = take_lock, .end = release_lock});
 	ask(UNIT, 0x06, 3, 1);
 	run_for(100U * MS);
 	ask(0, 0x06, 3, 1);
@@ -948,16 +952,16 @@ static void one_lock_holds_for_the_whole_request(void)
 	run_for(100U * MS);
 	CHECK_INT(lock.begun, 2);
 	CHECK_INT(lock.ended, 2);
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 }
 
 static struct {
 	unsigned int count;
-	struct omb_trace_event events[8];
+	struct omnimodbus_trace_event events[8];
 	uint8_t data[8][300];
 } traced;
 
-static void record(void *context, const struct omb_trace_event *event)
+static void record(void *context, const struct omnimodbus_trace_event *event)
 {
 	CHECK(context == &traced);
 	if (traced.count < 8U && event->length <= 300U) {
@@ -968,8 +972,8 @@ static void record(void *context, const struct omb_trace_event *event)
 }
 
 /* The next events of the trace, each from a place in the bytes of the line. */
-static void check_event(unsigned int number, bool sent, enum omb_result result, const uint8_t *bytes,
-			size_t length)
+static void check_event(unsigned int number, bool sent, enum omnimodbus_result result,
+			const uint8_t *bytes, size_t length)
 {
 	CHECK(number < traced.count);
 	CHECK_INT(traced.events[number].channel, 0);
@@ -983,16 +987,17 @@ static void check_event(unsigned int number, bool sent, enum omb_result result, 
 static void the_trace_gets_each_frame_and_each_dropped_part(void)
 {
 	traced.count = 0U;
-	begin(&(const struct omb_server_settings){.trace = record, .trace_context = &traced});
+	begin(&(const struct omnimodbus_server_settings){.trace = record,
+							 .trace_context = &traced});
 	CHECK_INT(traced.count, 0);
 	/* Another unit, and this one, together. */
 	ask(5, 0x06, 1, 2);
 	ask(UNIT, 0x06, 3, 4);
 	run_for(100U * MS);
 	CHECK_INT(traced.count, 3);
-	check_event(0U, false, OMB_ERROR_UNIT_MISMATCH, sim.bytes, REQUEST);
-	check_event(1U, false, OMB_OK, &sim.bytes[8], REQUEST);
-	check_event(2U, true, OMB_OK, sim.sent, REQUEST);
+	check_event(0U, false, OMNIMODBUS_ERROR_UNIT_MISMATCH, sim.bytes, REQUEST);
+	check_event(1U, false, OMNIMODBUS_OK, &sim.bytes[8], REQUEST);
+	check_event(2U, true, OMNIMODBUS_OK, sim.sent, REQUEST);
 
 	/* A wrong checksum, and what follows before the pause. */
 	ask(UNIT, 0x06, 3, 4);
@@ -1001,28 +1006,28 @@ static void the_trace_gets_each_frame_and_each_dropped_part(void)
 	ask(UNIT, 0x06, 3, 4);
 	run_for(100U * MS);
 	CHECK_INT(traced.count, 5);
-	check_event(3U, false, OMB_ERROR_CHECKSUM, &sim.bytes[16], REQUEST);
-	check_event(4U, false, OMB_ERROR_CHECKSUM, &sim.bytes[24], REQUEST);
+	check_event(3U, false, OMNIMODBUS_ERROR_CHECKSUM, &sim.bytes[16], REQUEST);
+	check_event(4U, false, OMNIMODBUS_ERROR_CHECKSUM, &sim.bytes[24], REQUEST);
 
 	/* A parity error in the last character. */
 	ask(UNIT, 0x06, 3, 4);
 	sim.damaged[39] = true;
 	run_for(100U * MS);
 	CHECK_INT(traced.count, 6);
-	check_event(5U, false, OMB_ERROR_LINE, &sim.bytes[32], REQUEST - 1U);
+	check_event(5U, false, OMNIMODBUS_ERROR_LINE, &sim.bytes[32], REQUEST - 1U);
 
 	ask(UNIT, 0x06, 3, 4);
 	be_busy(2U * AGE);
 	run_for(100U * MS);
 	CHECK_INT(traced.count, 7);
-	check_event(6U, false, OMB_ERROR_TIMEOUT, &sim.bytes[40], REQUEST);
+	check_event(6U, false, OMNIMODBUS_ERROR_TIMEOUT, &sim.bytes[40], REQUEST);
 
 	/* The end of the server cuts a request. */
 	sim_peer_sends(&sim, (const uint8_t[]){0x11, 0x03}, 2U, 0U, 0U);
 	run_for(MS);
-	omb_server_close(&server);
+	omnimodbus_server_close(&server);
 	CHECK_INT(traced.count, 8);
-	check_event(7U, false, OMB_ERROR_CLOSED, &sim.bytes[48], 2U);
+	check_event(7U, false, OMNIMODBUS_ERROR_CLOSED, &sim.bytes[48], 2U);
 }
 
 int main(void)

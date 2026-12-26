@@ -8,34 +8,35 @@
 #include <zephyr/net/loopback.h>
 #include <zephyr/net/net_pkt.h>
 
-struct omb_tcp server_tcp;
-struct omb_server server;
-struct omb_tcp client_tcp;
-struct omb_client client;
+struct omnimodbus_tcp server_tcp;
+struct omnimodbus_server server;
+struct omnimodbus_tcp client_tcp;
+struct omnimodbus_client client;
 
-static struct omb_tcp_slot slots[SLOTS];
-static struct omb_server_connection connections[CONNECTIONS];
+static struct omnimodbus_tcp_slot slots[SLOTS];
+static struct omnimodbus_server_connection connections[CONNECTIONS];
 static uint16_t registers[200];
-static struct omb_tables tables = {.holding_registers = {registers, 0U, ARRAY_SIZE(registers)}};
+static struct omnimodbus_tables tables = {
+	.holding_registers = {registers, 0U, ARRAY_SIZE(registers)}};
 
 uint64_t now_us(void)
 {
 	return (uint64_t)k_ticks_to_us_floor64(k_uptime_ticks());
 }
 
-static struct omb_address seen;
+static struct omnimodbus_address seen;
 
-static bool look_at_client(void *context, const struct omb_address *peer)
+static bool look_at_client(void *context, const struct omnimodbus_address *peer)
 {
 	ARG_UNUSED(context);
 	seen = *peer;
 	return true;
 }
 
-static struct omb_server_settings settings(void)
+static struct omnimodbus_server_settings settings(void)
 {
-	return (struct omb_server_settings){
-		.callbacks = &omb_table_callbacks,
+	return (struct omnimodbus_server_settings){
+		.callbacks = &omnimodbus_table_callbacks,
 		.context = &tables,
 		.connections = connections,
 		.connection_count = CONNECTIONS,
@@ -45,15 +46,16 @@ static struct omb_server_settings settings(void)
 
 void open_server(const char *address, uint16_t port)
 {
-	const struct omb_server_settings all = settings();
+	const struct omnimodbus_server_settings all = settings();
 
 	for (size_t i = 0U; i < ARRAY_SIZE(registers); i++) {
 		registers[i] = (uint16_t)(1000U + i);
 	}
-	zassert_equal(omb_tcp_server(&server_tcp, address, port, slots, SLOTS), OMB_OK);
-	zassert_equal(omb_server_open(&server, &server_tcp.transport, &all), OMB_OK, "errno %d",
-		      server_tcp.transport.system_error);
-	zassert_not_equal(omb_tcp_port(&server_tcp), 0U);
+	zassert_equal(omnimodbus_tcp_server(&server_tcp, address, port, slots, SLOTS),
+		      OMNIMODBUS_OK);
+	zassert_equal(omnimodbus_server_open(&server, &server_tcp.transport, &all), OMNIMODBUS_OK,
+		      "errno %d", server_tcp.transport.system_error);
+	zassert_not_equal(omnimodbus_tcp_port(&server_tcp), 0U);
 }
 
 void settle(void)
@@ -61,24 +63,24 @@ void settle(void)
 	const uint64_t end = now_us() + 100U * MS;
 
 	while (now_us() < end) {
-		zassert_equal(omb_server_run(&server, 20U), OMB_OK);
+		zassert_equal(omnimodbus_server_run(&server, 20U), OMNIMODBUS_OK);
 	}
 }
 
-enum omb_result ask(uint16_t address, uint16_t *value)
+enum omnimodbus_result ask(uint16_t address, uint16_t *value)
 {
-	const struct omb_request read = {.unit = OMB_UNIT_TCP,
-					 .function = OMB_READ_HOLDING_REGISTERS,
-					 .address = address,
-					 .quantity = 1U,
-					 .registers = value};
-	enum omb_result result = omb_client_start(&client, &read);
+	const struct omnimodbus_request read = {.unit = OMNIMODBUS_UNIT_TCP,
+						.function = OMNIMODBUS_READ_HOLDING_REGISTERS,
+						.address = address,
+						.quantity = 1U,
+						.registers = value};
+	enum omnimodbus_result result = omnimodbus_client_start(&client, &read);
 
-	if (result != OMB_OK) {
+	if (result != OMNIMODBUS_OK) {
 		return result;
 	}
-	while ((result = omb_client_step(&client)) == OMB_PENDING) {
-		zassert_equal(omb_server_run(&server, 1U), OMB_OK);
+	while ((result = omnimodbus_client_step(&client)) == OMNIMODBUS_PENDING) {
+		zassert_equal(omnimodbus_server_run(&server, 1U), OMNIMODBUS_OK);
 	}
 	return result;
 }
@@ -87,8 +89,8 @@ static void close_all(void *fixture)
 {
 	ARG_UNUSED(fixture);
 	(void)loopback_set_packet_drop_ratio(0.0f);
-	omb_client_close(&client);
-	omb_server_close(&server);
+	omnimodbus_client_close(&client);
+	omnimodbus_server_close(&server);
 	/* The stack ends the closed connections. */
 	k_msleep(300);
 }
@@ -97,8 +99,8 @@ ZTEST_SUITE(tcp, NULL, NULL, NULL, close_all, NULL);
 
 static void open_client(const char *host, uint16_t port)
 {
-	zassert_equal(omb_tcp_client(&client_tcp, host, port), OMB_OK);
-	zassert_equal(omb_client_open(&client, &client_tcp.transport, NULL), OMB_OK);
+	zassert_equal(omnimodbus_tcp_client(&client_tcp, host, port), OMNIMODBUS_OK);
+	zassert_equal(omnimodbus_client_open(&client, &client_tcp.transport, NULL), OMNIMODBUS_OK);
 }
 
 /* Plain sockets */
@@ -112,7 +114,7 @@ static struct net_sockaddr_in loopback_address(uint16_t port)
 
 int connect_here(void)
 {
-	const struct net_sockaddr_in address = loopback_address(omb_tcp_port(&server_tcp));
+	const struct net_sockaddr_in address = loopback_address(omnimodbus_tcp_port(&server_tcp));
 	int peer = zsock_socket(NET_AF_INET, NET_SOCK_STREAM, NET_IPPROTO_TCP);
 
 	zassert_true(peer >= 0, "errno %d", errno);
@@ -139,7 +141,7 @@ void check_exchange(int peer)
 
 	zassert_equal(zsock_send(peer, request, sizeof(request), 0), sizeof(request));
 	while (!wait_readable(peer, 0) && now_us() < end) {
-		zassert_equal(omb_server_run(&server, 20U), OMB_OK);
+		zassert_equal(omnimodbus_server_run(&server, 20U), OMNIMODBUS_OK);
 	}
 	while (length < sizeof(received)) {
 		ssize_t count;
@@ -177,23 +179,23 @@ static int listen_here(uint16_t *port)
 /* Opens the transport of the client itself and returns the socket of the other end. */
 static int open_transport(int receive_buffer)
 {
-	const struct omb_transport_ops *ops;
+	const struct omnimodbus_transport_ops *ops;
 	uint16_t port;
 	int listener = listen_here(&port);
 	int peer;
-	enum omb_result result;
+	enum omnimodbus_result result;
 
 	if (receive_buffer != 0) {
 		zassert_ok(zsock_setsockopt(listener, ZSOCK_SOL_SOCKET, ZSOCK_SO_RCVBUF,
 					    &receive_buffer, sizeof(receive_buffer)));
 	}
-	zassert_equal(omb_tcp_client(&client_tcp, "127.0.0.1", port), OMB_OK);
+	zassert_equal(omnimodbus_tcp_client(&client_tcp, "127.0.0.1", port), OMNIMODBUS_OK);
 	ops = client_tcp.transport.ops;
-	ops->want(&client_tcp, 0U, OMB_WANT_RECEIVE);
-	while ((result = ops->open(&client_tcp)) == OMB_PENDING) {
+	ops->want(&client_tcp, 0U, OMNIMODBUS_WANT_RECEIVE);
+	while ((result = ops->open(&client_tcp)) == OMNIMODBUS_PENDING) {
 		ops->wait(&client_tcp, now_us() + 1000U * MS);
 	}
-	zassert_equal(result, OMB_OK);
+	zassert_equal(result, OMNIMODBUS_OK);
 	zassert_true(wait_readable(listener, 1000));
 	peer = zsock_accept(listener, NULL, NULL);
 	zassert_true(peer >= 0, "errno %d", errno);
@@ -211,23 +213,26 @@ ZTEST(tcp, test_wrong_arguments_are_refused)
 					  "*",         ":::",   "%",          "127.0.0.1:502",
 					  "[::1]",     "::1%",  "::1%l",      "::1%lo2",
 					  "::1%0",     "::1%9", "::1%1x",     "127.0.0.1%lo"};
-	const struct omb_server_settings all = settings();
+	const struct omnimodbus_server_settings all = settings();
 
 	for (size_t i = 0U; i < ARRAY_SIZE(bad); i++) {
-		zassert_equal(omb_tcp_server(&server_tcp, bad[i], 0U, slots, SLOTS),
-			      OMB_ERROR_ARGUMENT, "address %zu", i);
-		zassert_equal(omb_server_open(&server, &server_tcp.transport, &all),
-			      OMB_ERROR_ARGUMENT);
-		zassert_equal(omb_tcp_port(&server_tcp), 0U);
+		zassert_equal(omnimodbus_tcp_server(&server_tcp, bad[i], 0U, slots, SLOTS),
+			      OMNIMODBUS_ERROR_ARGUMENT, "address %zu", i);
+		zassert_equal(omnimodbus_server_open(&server, &server_tcp.transport, &all),
+			      OMNIMODBUS_ERROR_ARGUMENT);
+		zassert_equal(omnimodbus_tcp_port(&server_tcp), 0U);
 	}
-	zassert_equal(omb_tcp_server(&server_tcp, "127.0.0.1", 0U, slots, 1U), OMB_ERROR_ARGUMENT);
-	zassert_equal(omb_tcp_client(&client_tcp, NULL, 1U), OMB_ERROR_ARGUMENT);
-	zassert_equal(omb_tcp_client(&client_tcp, "", 1U), OMB_ERROR_ARGUMENT);
-	zassert_equal(omb_tcp_client(&client_tcp, "127.0.0.1", 0U), OMB_ERROR_ARGUMENT);
+	zassert_equal(omnimodbus_tcp_server(&server_tcp, "127.0.0.1", 0U, slots, 1U),
+		      OMNIMODBUS_ERROR_ARGUMENT);
+	zassert_equal(omnimodbus_tcp_client(&client_tcp, NULL, 1U), OMNIMODBUS_ERROR_ARGUMENT);
+	zassert_equal(omnimodbus_tcp_client(&client_tcp, "", 1U), OMNIMODBUS_ERROR_ARGUMENT);
+	zassert_equal(omnimodbus_tcp_client(&client_tcp, "127.0.0.1", 0U),
+		      OMNIMODBUS_ERROR_ARGUMENT);
 	/* No host name has these characters. A port here must not be ignored. */
-	zassert_equal(omb_tcp_client(&client_tcp, "127.0.0.1:502", 1U), OMB_ERROR_HOST);
-	zassert_equal(omb_tcp_client(&client_tcp, "[::1]:502", 1U), OMB_ERROR_HOST);
-	zassert_equal(omb_tcp_client(&client_tcp, "fe80::1%lo2", 1U), OMB_ERROR_HOST);
+	zassert_equal(omnimodbus_tcp_client(&client_tcp, "127.0.0.1:502", 1U),
+		      OMNIMODBUS_ERROR_HOST);
+	zassert_equal(omnimodbus_tcp_client(&client_tcp, "[::1]:502", 1U), OMNIMODBUS_ERROR_HOST);
+	zassert_equal(omnimodbus_tcp_client(&client_tcp, "fe80::1%lo2", 1U), OMNIMODBUS_ERROR_HOST);
 }
 
 /* The two together */
@@ -237,12 +242,12 @@ static void check_client_and_server(const char *address, const char *host)
 	uint16_t value = 0U;
 
 	open_server(address, 0U);
-	open_client(host, omb_tcp_port(&server_tcp));
-	zassert_equal(ask(20U, &value), OMB_OK);
+	open_client(host, omnimodbus_tcp_port(&server_tcp));
+	zassert_equal(ask(20U, &value), OMNIMODBUS_OK);
 	zassert_equal(value, 1020U);
-	zassert_equal(ask(199U, &value), OMB_OK);
+	zassert_equal(ask(199U, &value), OMNIMODBUS_OK);
 	zassert_equal(value, 1199U);
-	zassert_equal(ask(200U, &value), OMB_ILLEGAL_DATA_ADDRESS);
+	zassert_equal(ask(200U, &value), OMNIMODBUS_ILLEGAL_DATA_ADDRESS);
 	zassert_not_equal(seen.port, 0U);
 }
 
@@ -269,7 +274,8 @@ ZTEST(tcp, test_ipv6)
 	}
 	/* The library knows the address, the stack does not. */
 	open_client("::1", 502U);
-	zassert_equal(omb_read_holding_registers(&client, 1U, 0U, 1U, registers), OMB_ERROR_SYSTEM);
+	zassert_equal(omnimodbus_read_holding_registers(&client, 1U, 0U, 1U, registers),
+		      OMNIMODBUS_ERROR_SYSTEM);
 	zassert_equal(client_tcp.transport.system_error, EPFNOSUPPORT, "errno %d",
 		      client_tcp.transport.system_error);
 }
@@ -278,7 +284,7 @@ ZTEST(tcp, test_ipv6)
 ZTEST(tcp, test_an_address_with_its_interface)
 {
 	Z_TEST_SKIP_IFNDEF(CONFIG_NET_IPV6);
-	zassert_equal(omb_tcp_client(&client_tcp, "fe80::1%1", 1U), OMB_OK);
+	zassert_equal(omnimodbus_tcp_client(&client_tcp, "fe80::1%1", 1U), OMNIMODBUS_OK);
 	zassert_equal(client_tcp.addresses[0].scope, 1U);
 	zassert_equal(client_tcp.addresses[0].bytes[0], 0xFEU);
 	zassert_equal(client_tcp.addresses[0].bytes[15], 1U);
@@ -296,7 +302,8 @@ ZTEST(tcp, test_the_name_of_this_device)
 	if (IS_ENABLED(CONFIG_DNS_RESOLVER)) {
 		check_client_and_server("127.0.0.1", "localhost");
 	} else {
-		zassert_equal(omb_tcp_client(&client_tcp, "localhost", 1U), OMB_ERROR_HOST);
+		zassert_equal(omnimodbus_tcp_client(&client_tcp, "localhost", 1U),
+			      OMNIMODBUS_ERROR_HOST);
 	}
 }
 
@@ -304,31 +311,31 @@ ZTEST(tcp, test_the_name_of_this_device)
 ZTEST(tcp, test_an_own_event_loop)
 {
 	uint16_t value = 0U;
-	const struct omb_request read = {.unit = OMB_UNIT_TCP,
-					 .function = OMB_READ_HOLDING_REGISTERS,
-					 .address = 7U,
-					 .quantity = 1U,
-					 .registers = &value};
+	const struct omnimodbus_request read = {.unit = OMNIMODBUS_UNIT_TCP,
+						.function = OMNIMODBUS_READ_HOLDING_REGISTERS,
+						.address = 7U,
+						.quantity = 1U,
+						.registers = &value};
 	unsigned int turns = 0U;
-	enum omb_result result;
+	enum omnimodbus_result result;
 
 	open_server("127.0.0.1", 0U);
-	open_client("127.0.0.1", omb_tcp_port(&server_tcp));
-	zassert_equal(omb_client_start(&client, &read), OMB_OK);
-	while ((result = omb_client_step(&client)) == OMB_PENDING) {
-		omb_pollfd entries[SLOTS + 1U];
+	open_client("127.0.0.1", omnimodbus_tcp_port(&server_tcp));
+	zassert_equal(omnimodbus_client_start(&client, &read), OMNIMODBUS_OK);
+	while ((result = omnimodbus_client_step(&client)) == OMNIMODBUS_PENDING) {
+		omnimodbus_pollfd entries[SLOTS + 1U];
 		size_t count;
 
-		zassert_equal(omb_server_step(&server), OMB_OK);
-		count = omb_tcp_poll_entries(&server_tcp, entries, SLOTS);
-		count += omb_tcp_poll_entries(&client_tcp, &entries[count], 1U);
+		zassert_equal(omnimodbus_server_step(&server), OMNIMODBUS_OK);
+		count = omnimodbus_tcp_poll_entries(&server_tcp, entries, SLOTS);
+		count += omnimodbus_tcp_poll_entries(&client_tcp, &entries[count], 1U);
 		zassert_true(zsock_poll(entries, (int)count, 1000) > 0, "errno %d", errno);
 		zassert_true(++turns < 100U);
 	}
-	zassert_equal(result, OMB_OK);
+	zassert_equal(result, OMNIMODBUS_OK);
 	zassert_equal(value, 1007U);
 	/* Without a request, the client has nothing to wait for. */
-	zassert_equal(omb_tcp_poll_entries(&client_tcp, NULL, 0U), 0U);
+	zassert_equal(omnimodbus_tcp_poll_entries(&client_tcp, NULL, 0U), 0U);
 }
 
 /* The client alone */
@@ -341,7 +348,8 @@ ZTEST(tcp, test_a_refused_connection_ends_at_once_and_tells_the_reason)
 	(void)zsock_close(listen_here(&port));
 	open_client("127.0.0.1", port);
 	start = now_us();
-	zassert_equal(omb_read_holding_registers(&client, 1U, 0U, 1U, registers), OMB_ERROR_SYSTEM);
+	zassert_equal(omnimodbus_read_holding_registers(&client, 1U, 0U, 1U, registers),
+		      OMNIMODBUS_ERROR_SYSTEM);
 	zassert_equal(client_tcp.transport.system_error, ECONNREFUSED, "errno %d",
 		      client_tcp.transport.system_error);
 	zassert_true(now_us() - start < 1000U * MS);
@@ -350,32 +358,33 @@ ZTEST(tcp, test_a_refused_connection_ends_at_once_and_tells_the_reason)
 /* Shorter than the time that the stack itself tries. */
 ZTEST(tcp, test_a_silent_address_ends_in_time)
 {
-	const struct omb_client_settings limits = {.connect_ms = 60U};
+	const struct omnimodbus_client_settings limits = {.connect_ms = 60U};
 	uint64_t took;
 
-	zassert_equal(omb_tcp_client(&client_tcp, "127.0.0.1", 1U), OMB_OK);
-	zassert_equal(omb_client_open(&client, &client_tcp.transport, &limits), OMB_OK);
+	zassert_equal(omnimodbus_tcp_client(&client_tcp, "127.0.0.1", 1U), OMNIMODBUS_OK);
+	zassert_equal(omnimodbus_client_open(&client, &client_tcp.transport, &limits),
+		      OMNIMODBUS_OK);
 	zassert_ok(loopback_set_packet_drop_ratio(1.0f));
 	took = now_us();
-	zassert_equal(omb_read_holding_registers(&client, 1U, 0U, 1U, registers),
-		      OMB_ERROR_TIMEOUT);
+	zassert_equal(omnimodbus_read_holding_registers(&client, 1U, 0U, 1U, registers),
+		      OMNIMODBUS_ERROR_TIMEOUT);
 	took = now_us() - took;
 	zassert_true(took >= 60U * MS && took < 200U * MS, "%u us", (unsigned int)took);
 }
 
 static void check_that_it_is_closed(void)
 {
-	const struct omb_transport_ops *ops = client_tcp.transport.ops;
+	const struct omnimodbus_transport_ops *ops = client_tcp.transport.ops;
 	uint8_t bytes[8] = {0};
-	struct omb_received received;
+	struct omnimodbus_received received;
 	size_t count;
-	enum omb_result result;
+	enum omnimodbus_result result;
 
 	result = ops->receive(&client_tcp, 0U, bytes, sizeof(bytes), &received);
-	zassert_equal(result, OMB_ERROR_CLOSED, "receive: %d, errno %d", result,
+	zassert_equal(result, OMNIMODBUS_ERROR_CLOSED, "receive: %d, errno %d", result,
 		      client_tcp.transport.system_error);
 	result = ops->send(&client_tcp, 0U, bytes, sizeof(bytes), &count);
-	zassert_equal(result, OMB_ERROR_CLOSED, "send: %d, errno %d", result,
+	zassert_equal(result, OMNIMODBUS_ERROR_CLOSED, "send: %d, errno %d", result,
 		      client_tcp.transport.system_error);
 	zassert_equal(count, 0U);
 	ops->close(&client_tcp, 0U);
@@ -384,18 +393,19 @@ static void check_that_it_is_closed(void)
 
 ZTEST(tcp, test_a_closed_connection_is_reported_after_its_last_bytes)
 {
-	const struct omb_transport_ops *ops;
+	const struct omnimodbus_transport_ops *ops;
 	int peer = open_transport(0);
 	uint8_t bytes[8] = {0};
-	struct omb_received received;
+	struct omnimodbus_received received;
 
 	ops = client_tcp.transport.ops;
 	zassert_equal(zsock_send(peer, "abc", 3, 0), 3);
 	(void)zsock_close(peer);
 	k_msleep(50);
-	zassert_equal(ops->receive(&client_tcp, 0U, bytes, 2U, &received), OMB_OK);
+	zassert_equal(ops->receive(&client_tcp, 0U, bytes, 2U, &received), OMNIMODBUS_OK);
 	zassert_equal(received.count, 2U);
-	zassert_equal(ops->receive(&client_tcp, 0U, bytes, sizeof(bytes), &received), OMB_OK);
+	zassert_equal(ops->receive(&client_tcp, 0U, bytes, sizeof(bytes), &received),
+		      OMNIMODBUS_OK);
 	zassert_equal(received.count, 1U);
 	zassert_equal(bytes[0], 'c');
 	check_that_it_is_closed();
@@ -423,26 +433,27 @@ static uint64_t time_of_wait(uint64_t limit_us)
 
 ZTEST(tcp, test_a_wait_ends_with_the_event_or_the_time)
 {
-	const struct omb_transport_ops *ops;
+	const struct omnimodbus_transport_ops *ops;
 	int peer = open_transport(0);
 	uint8_t bytes[4];
-	struct omb_received received = {.count = 99U};
+	struct omnimodbus_received received = {.count = 99U};
 
 	ops = client_tcp.transport.ops;
-	zassert_equal(ops->receive(&client_tcp, 0U, bytes, sizeof(bytes), &received), OMB_OK);
+	zassert_equal(ops->receive(&client_tcp, 0U, bytes, sizeof(bytes), &received),
+		      OMNIMODBUS_OK);
 	zassert_equal(received.count, 0U);
 	zassert_true(time_of_wait(30U * MS) >= 30U * MS);
 	zassert_true(time_of_wait(500U) >= 500U);
 	zassert_equal(zsock_send(peer, "x", 1, 0), 1);
 	zassert_true(time_of_wait(5000U * MS) < 1000U * MS);
-	ops->want(&client_tcp, 0U, OMB_WANT_SEND);
+	ops->want(&client_tcp, 0U, OMNIMODBUS_WANT_SEND);
 	zassert_true(time_of_wait(5000U * MS) < 1000U * MS);
 	/* Nothing is wanted, so not even the end of the connection ends the wait. */
 	ops->want(&client_tcp, 0U, 0U);
 	(void)zsock_close(peer);
 	zassert_true(time_of_wait(30U * MS) >= 30U * MS);
-	ops->want(&client_tcp, 0U, OMB_WANT_RECEIVE);
-	zassert_equal(ops->receive(&client_tcp, 0U, bytes, 1U, &received), OMB_OK);
+	ops->want(&client_tcp, 0U, OMNIMODBUS_WANT_RECEIVE);
+	zassert_equal(ops->receive(&client_tcp, 0U, bytes, 1U, &received), OMNIMODBUS_OK);
 	zassert_true(time_of_wait(5000U * MS) < 1000U * MS);
 	ops->close(&client_tcp, 0U);
 }
@@ -451,16 +462,17 @@ ZTEST(tcp, test_a_wait_ends_with_the_event_or_the_time)
 ZTEST(tcp, test_a_full_socket_does_not_wait_and_goes_on_later)
 {
 	static uint8_t bytes[512];
-	const struct omb_transport_ops *ops;
+	const struct omnimodbus_transport_ops *ops;
 	int peer = open_transport(1024);
 	size_t sent = 0U;
 	size_t taken = 0U;
 	size_t count = 1U;
 
 	ops = client_tcp.transport.ops;
-	ops->want(&client_tcp, 0U, OMB_WANT_SEND);
+	ops->want(&client_tcp, 0U, OMNIMODBUS_WANT_SEND);
 	while (count > 0U && sent < 100000U) {
-		zassert_equal(ops->send(&client_tcp, 0U, bytes, sizeof(bytes), &count), OMB_OK);
+		zassert_equal(ops->send(&client_tcp, 0U, bytes, sizeof(bytes), &count),
+			      OMNIMODBUS_OK);
 		sent += count;
 	}
 	zassert_equal(count, 0U);
@@ -474,7 +486,7 @@ ZTEST(tcp, test_a_full_socket_does_not_wait_and_goes_on_later)
 		taken += (size_t)got;
 	}
 	zassert_true(time_of_wait(5000U * MS) < 1000U * MS);
-	zassert_equal(ops->send(&client_tcp, 0U, bytes, 1U, &count), OMB_OK);
+	zassert_equal(ops->send(&client_tcp, 0U, bytes, 1U, &count), OMNIMODBUS_OK);
 	zassert_equal(count, 1U);
 	ops->close(&client_tcp, 0U);
 	(void)zsock_close(peer);
@@ -507,11 +519,11 @@ static void give_buffers(size_t number)
  * this connection. */
 ZTEST(tcp, test_without_a_network_buffer_nothing_is_sent_until_later)
 {
-	const struct omb_transport_ops *ops;
+	const struct omnimodbus_transport_ops *ops;
 	int peer = open_transport(0);
 	size_t number = take_buffers();
 	size_t count = 99U;
-	enum omb_result result;
+	enum omnimodbus_result result;
 	uint64_t took = now_us();
 	uint8_t byte;
 
@@ -519,11 +531,12 @@ ZTEST(tcp, test_without_a_network_buffer_nothing_is_sent_until_later)
 	result = ops->send(&client_tcp, 0U, (const uint8_t *)"x", 1U, &count);
 	took = now_us() - took;
 	give_buffers(number);
-	zassert_equal(result, OMB_OK, "%d, errno %d", result, client_tcp.transport.system_error);
+	zassert_equal(result, OMNIMODBUS_OK, "%d, errno %d", result,
+		      client_tcp.transport.system_error);
 	zassert_equal(count, 0U);
 	/* The stack waits for a buffer: CONFIG_NET_TCP_PKT_ALLOC_TIMEOUT, here 10 ms. */
 	zassert_true(took < 50U * MS, "%u us", (unsigned int)took);
-	zassert_equal(ops->send(&client_tcp, 0U, (const uint8_t *)"x", 1U, &count), OMB_OK);
+	zassert_equal(ops->send(&client_tcp, 0U, (const uint8_t *)"x", 1U, &count), OMNIMODBUS_OK);
 	zassert_equal(count, 1U);
 	zassert_true(wait_readable(peer, 1000));
 	zassert_equal(zsock_recv(peer, &byte, 1, 0), 1);
@@ -534,10 +547,10 @@ ZTEST(tcp, test_without_a_network_buffer_nothing_is_sent_until_later)
 /* The stack also waits for a buffer when it connects and closes: see tcp.h. The time has a limit. */
 ZTEST(tcp, test_connecting_and_closing_without_a_network_buffer_end_soon)
 {
-	const struct omb_transport_ops *ops;
+	const struct omnimodbus_transport_ops *ops;
 	int peer = open_transport(0);
 	size_t number = take_buffers();
-	enum omb_result result;
+	enum omnimodbus_result result;
 	uint64_t closing = now_us();
 	uint64_t connecting;
 
@@ -545,7 +558,7 @@ ZTEST(tcp, test_connecting_and_closing_without_a_network_buffer_end_soon)
 	ops->close(&client_tcp, 0U);
 	connecting = now_us();
 	closing = connecting - closing;
-	ops->want(&client_tcp, 0U, OMB_WANT_RECEIVE);
+	ops->want(&client_tcp, 0U, OMNIMODBUS_WANT_RECEIVE);
 	result = ops->open(&client_tcp);
 	connecting = now_us() - connecting;
 	give_buffers(number);
@@ -555,7 +568,7 @@ ZTEST(tcp, test_connecting_and_closing_without_a_network_buffer_end_soon)
 	       (unsigned int)connecting);
 	zassert_true(closing < 50U * MS, "%u us", (unsigned int)closing);
 	zassert_true(connecting < 50U * MS, "%u us", (unsigned int)connecting);
-	zassert_equal(result, OMB_ERROR_SYSTEM);
+	zassert_equal(result, OMNIMODBUS_ERROR_SYSTEM);
 	zassert_equal(client_tcp.transport.system_error, ENOBUFS, "errno %d",
 		      client_tcp.transport.system_error);
 }
@@ -588,7 +601,7 @@ ZTEST(tcp, test_a_server_without_a_network_buffer_replies_later)
 	number = take_buffers();
 	start = now_us();
 	while (now_us() - start < 200U * MS) {
-		zassert_equal(omb_server_run(&server, 1000U), OMB_OK);
+		zassert_equal(omnimodbus_server_run(&server, 1000U), OMNIMODBUS_OK);
 		turns++;
 	}
 	give_buffers(number);
@@ -609,15 +622,15 @@ static void check_that_the_server_rests(void)
 	unsigned int turns = 0U;
 
 	while (now_us() < end) {
-		zassert_equal(omb_server_run(&server, 1000U), OMB_OK);
+		zassert_equal(omnimodbus_server_run(&server, 1000U), OMNIMODBUS_OK);
 		turns++;
-		if (omb_tcp_poll_entries(&server_tcp, NULL, 0U) == 1U) {
+		if (omnimodbus_tcp_poll_entries(&server_tcp, NULL, 0U) == 1U) {
 			break;
 		}
 	}
 	printk("%u turns\n", turns);
 	zassert_true(turns <= 20U, "%u turns", turns);
-	zassert_equal(omb_tcp_poll_entries(&server_tcp, NULL, 0U), 1U);
+	zassert_equal(omnimodbus_tcp_poll_entries(&server_tcp, NULL, 0U), 1U);
 }
 
 /* Zephyr reports the end of the peer's bytes at once in each poll call. That must not keep the server
@@ -642,21 +655,21 @@ static void check_a_client_that_ends_without_reading(bool silent)
 	static const uint8_t large[] = {0, 1, 0, 0, 0, 6, 1, 0x03, 0, 0, 0, 125};
 	const struct net_sockaddr_in address = loopback_address(0U);
 	struct net_sockaddr_in to = address;
-	omb_pollfd entries[SLOTS] = {0};
+	omnimodbus_pollfd entries[SLOTS] = {0};
 	int size = 1024;
 	int peer;
 
 	open_server("127.0.0.1", 0U);
-	to.sin_port = net_htons(omb_tcp_port(&server_tcp));
+	to.sin_port = net_htons(omnimodbus_tcp_port(&server_tcp));
 	peer = zsock_socket(NET_AF_INET, NET_SOCK_STREAM, NET_IPPROTO_TCP);
 	zassert_true(peer >= 0, "errno %d", errno);
 	zassert_ok(zsock_setsockopt(peer, ZSOCK_SOL_SOCKET, ZSOCK_SO_RCVBUF, &size, sizeof(size)));
 	zassert_ok(zsock_connect(peer, (const struct net_sockaddr *)&to, sizeof(to)));
 	for (unsigned int i = 0U; i < 40U && entries[0].events != ZSOCK_POLLOUT; i++) {
 		zassert_equal(zsock_send(peer, large, sizeof(large), 0), sizeof(large));
-		zassert_equal(omb_server_run(&server, 20U), OMB_OK);
-		zassert_equal(omb_server_run(&server, 20U), OMB_OK);
-		(void)omb_tcp_poll_entries(&server_tcp, entries, SLOTS);
+		zassert_equal(omnimodbus_server_run(&server, 20U), OMNIMODBUS_OK);
+		zassert_equal(omnimodbus_server_run(&server, 20U), OMNIMODBUS_OK);
+		(void)omnimodbus_tcp_poll_entries(&server_tcp, entries, SLOTS);
 	}
 	zassert_equal(entries[0].events, ZSOCK_POLLOUT);
 	(void)zsock_close(peer);
@@ -680,13 +693,13 @@ ZTEST(tcp, test_a_client_that_ends_without_reading_and_is_then_gone)
 /* MTG 4.3.2 for the last three. */
 ZTEST(tcp, test_the_sockets_have_their_options)
 {
-	omb_pollfd entries[SLOTS];
+	omnimodbus_pollfd entries[SLOTS];
 	int peer;
 
 	open_server("127.0.0.1", 0U);
 	peer = connect_here();
 	settle();
-	zassert_equal(omb_tcp_poll_entries(&server_tcp, entries, SLOTS), 2U);
+	zassert_equal(omnimodbus_tcp_poll_entries(&server_tcp, entries, SLOTS), 2U);
 	for (size_t i = 0U; i < 2U; i++) {
 		zassert_equal(entries[i].events, ZSOCK_POLLIN);
 		zassert_true((zsock_fcntl(entries[i].fd, ZVFS_F_GETFL, 0) & ZVFS_O_NONBLOCK) != 0);
@@ -718,7 +731,7 @@ ZTEST(tcp, test_a_client_without_a_place_is_closed)
 	}
 	/* The places are free again. */
 	settle();
-	zassert_equal(omb_tcp_poll_entries(&server_tcp, NULL, 0U), 1U);
+	zassert_equal(omnimodbus_tcp_poll_entries(&server_tcp, NULL, 0U), 1U);
 	late = connect_here();
 	check_exchange(late);
 	(void)zsock_close(late);
@@ -726,15 +739,17 @@ ZTEST(tcp, test_a_client_without_a_place_is_closed)
 
 ZTEST(tcp, test_a_port_that_is_in_use_is_an_error)
 {
-	const struct omb_server_settings all = settings();
+	const struct omnimodbus_server_settings all = settings();
 	uint16_t port;
 	int other = listen_here(&port);
 
-	zassert_equal(omb_tcp_server(&server_tcp, "127.0.0.1", port, slots, SLOTS), OMB_OK);
-	zassert_equal(omb_server_open(&server, &server_tcp.transport, &all), OMB_ERROR_SYSTEM);
+	zassert_equal(omnimodbus_tcp_server(&server_tcp, "127.0.0.1", port, slots, SLOTS),
+		      OMNIMODBUS_OK);
+	zassert_equal(omnimodbus_server_open(&server, &server_tcp.transport, &all),
+		      OMNIMODBUS_ERROR_SYSTEM);
 	zassert_equal(server_tcp.transport.system_error, EADDRINUSE, "errno %d",
 		      server_tcp.transport.system_error);
-	zassert_equal(omb_tcp_port(&server_tcp), 0U);
+	zassert_equal(omnimodbus_tcp_port(&server_tcp), 0U);
 	(void)zsock_close(other);
 }
 
@@ -744,31 +759,34 @@ ZTEST(tcp, test_the_server_starts_again_on_the_same_port)
 	uint16_t port;
 
 	open_server("127.0.0.1", 0U);
-	port = omb_tcp_port(&server_tcp);
+	port = omnimodbus_tcp_port(&server_tcp);
 	for (unsigned int i = 0U; i < CONFIG_NET_MAX_CONTEXTS + 2U; i++) {
 		int peer = connect_here();
 
 		check_exchange(peer);
-		omb_server_close(&server);
-		zassert_equal(omb_tcp_port(&server_tcp), 0U);
+		omnimodbus_server_close(&server);
+		zassert_equal(omnimodbus_tcp_port(&server_tcp), 0U);
 		zassert_true(is_closed(peer));
 		(void)zsock_close(peer);
 		k_msleep(200);
 		open_server("127.0.0.1", port);
-		zassert_equal(omb_tcp_port(&server_tcp), port);
+		zassert_equal(omnimodbus_tcp_port(&server_tcp), port);
 	}
 }
 
 /* Each wait of the server would fail at once. The stack finds this out only when the clients come. */
 ZTEST(tcp, test_more_slots_than_the_poll_call_takes_are_an_error)
 {
-	static struct omb_tcp_slot many[CONFIG_ZVFS_POLL_MAX + 1];
-	const struct omb_server_settings all = settings();
+	static struct omnimodbus_tcp_slot many[CONFIG_ZVFS_POLL_MAX + 1];
+	const struct omnimodbus_server_settings all = settings();
 
-	zassert_equal(omb_tcp_server(&server_tcp, "127.0.0.1", 0U, many, ARRAY_SIZE(many)), OMB_OK);
-	zassert_equal(omb_server_open(&server, &server_tcp.transport, &all), OMB_ERROR_SYSTEM);
+	zassert_equal(omnimodbus_tcp_server(&server_tcp, "127.0.0.1", 0U, many, ARRAY_SIZE(many)),
+		      OMNIMODBUS_OK);
+	zassert_equal(omnimodbus_server_open(&server, &server_tcp.transport, &all),
+		      OMNIMODBUS_ERROR_SYSTEM);
 	zassert_equal(server_tcp.transport.system_error, ENOMEM);
-	zassert_equal(omb_tcp_server(&server_tcp, "127.0.0.1", 0U, many, CONFIG_ZVFS_POLL_MAX),
-		      OMB_OK);
-	zassert_equal(omb_server_open(&server, &server_tcp.transport, &all), OMB_OK);
+	zassert_equal(omnimodbus_tcp_server(&server_tcp, "127.0.0.1", 0U, many,
+					    CONFIG_ZVFS_POLL_MAX),
+		      OMNIMODBUS_OK);
+	zassert_equal(omnimodbus_server_open(&server, &server_tcp.transport, &all), OMNIMODBUS_OK);
 }

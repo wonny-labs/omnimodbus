@@ -10,6 +10,16 @@
 #include <zephyr/modbus/modbus.h>
 #endif
 
+/* The one header for all. It is included before the others, so that the check below sees what it
+ * brings in by itself: a part only when Kconfig has that part. */
+#include <omnimodbus.h>
+
+#if defined(CONFIG_OMNIMODBUS_CLIENT) != defined(OMNIMODBUS_CLIENT_H_) ||                          \
+	defined(CONFIG_OMNIMODBUS_SERVER) != defined(OMNIMODBUS_SERVER_H_) ||                      \
+	defined(CONFIG_OMNIMODBUS_TCP) != defined(OMNIMODBUS_TCP_H_)
+#error "omnimodbus.h does not follow Kconfig"
+#endif
+
 #include <omnimodbus/client.h>
 #include <omnimodbus/convert.h>
 #include <omnimodbus/pdu.h>
@@ -24,24 +34,25 @@
 #ifdef CONFIG_OMNIMODBUS_TCP
 #include <omnimodbus/tcp.h>
 
-BUILD_ASSERT(sizeof(struct omb_server_connection) + sizeof(struct omb_tcp_slot) <= CONNECTION_MAX);
-BUILD_ASSERT(sizeof(struct omb_client) + sizeof(struct omb_tcp) <= CONNECTION_MAX);
+BUILD_ASSERT(sizeof(struct omnimodbus_server_connection) + sizeof(struct omnimodbus_tcp_slot) <=
+	     CONNECTION_MAX);
+BUILD_ASSERT(sizeof(struct omnimodbus_client) + sizeof(struct omnimodbus_tcp) <= CONNECTION_MAX);
 #else
-uint16_t omb_tcp_port(void)
+uint16_t omnimodbus_tcp_port(void)
 {
 	return 0U;
 }
 #endif
 
 #ifndef CONFIG_OMNIMODBUS_CLIENT
-void omb_client_close(struct omb_client *client)
+void omnimodbus_client_close(struct omnimodbus_client *client)
 {
 	ARG_UNUSED(client);
 }
 #endif
 
 #ifndef CONFIG_OMNIMODBUS_SERVER
-void omb_server_close(struct omb_server *server)
+void omnimodbus_server_close(struct omnimodbus_server *server)
 {
 	ARG_UNUSED(server);
 }
@@ -49,28 +60,32 @@ void omb_server_close(struct omb_server *server)
 
 int main(void)
 {
-	static struct omb_client client;
-	static struct omb_server server;
-	static uint8_t frame[OMB_TCP_FRAME_MAX];
-	size_t length = omb_request_read(&frame[OMB_TCP_HEADER_LENGTH], OMB_PDU_MAX,
-					 OMB_READ_HOLDING_REGISTERS, 0U, 1U);
+	static struct omnimodbus_client client;
+	static struct omnimodbus_server server;
+	static uint8_t frame[OMNIMODBUS_TCP_FRAME_MAX];
+	size_t length = omnimodbus_request_read(&frame[OMNIMODBUS_TCP_HEADER_LENGTH],
+						OMNIMODBUS_PDU_MAX,
+						OMNIMODBUS_READ_HOLDING_REGISTERS, 0U, 1U);
 
-	length = omb_tcp_frame_finish(frame, sizeof(frame), 1U, 1U, length);
-	length += omb_rtu_frame_finish(frame, sizeof(frame), 1U, OMB_RTU_UNIT_MAX, 1U);
-	length += omb_result_text(OMB_OK)[0] != 0 ? 1U : 0U;
-	length += omb_get_bit(frame, 0U) ? 1U : 0U;
+	length = omnimodbus_tcp_frame_finish(frame, sizeof(frame), 1U, 1U, length);
+	length +=
+		omnimodbus_rtu_frame_finish(frame, sizeof(frame), 1U, OMNIMODBUS_RTU_UNIT_MAX, 1U);
+	length += omnimodbus_result_text(OMNIMODBUS_OK)[0] != 0 ? 1U : 0U;
+	length += omnimodbus_get_bit(frame, 0U) ? 1U : 0U;
 #ifdef CONFIG_MODBUS
 	/* The name of no interface, so this only links the stack. */
 	length += modbus_iface_get_by_name("none") < 0 ? 0U : 1U;
 #endif
-	omb_client_close(&client);
-	omb_server_close(&server);
+	omnimodbus_client_close(&client);
+	omnimodbus_server_close(&server);
 #ifdef CONFIG_OMNIMODBUS_TCP
-	static struct omb_tcp tcp;
+	static struct omnimodbus_tcp tcp;
 
-	length += omb_tcp_client(&tcp, "192.0.2.1", OMB_TCP_PORT) == OMB_OK ? 1U : 0U;
+	length += omnimodbus_tcp_client(&tcp, "192.0.2.1", OMNIMODBUS_TCP_PORT) == OMNIMODBUS_OK
+			  ? 1U
+			  : 0U;
 #else
-	length += omb_tcp_port();
+	length += omnimodbus_tcp_port();
 #endif
 	return length > 0U ? 0 : 1;
 }

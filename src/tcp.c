@@ -15,10 +15,10 @@
 
 #define NO_SOCKET (-1)
 
-static enum omb_result system_error(struct omb_tcp *tcp, int error)
+static enum omnimodbus_result system_error(struct omnimodbus_tcp *tcp, int error)
 {
 	tcp->transport.system_error = error;
-	return OMB_ERROR_SYSTEM;
+	return OMNIMODBUS_ERROR_SYSTEM;
 }
 
 static void close_socket(int *descriptor)
@@ -29,7 +29,8 @@ static void close_socket(int *descriptor)
 	}
 }
 
-static os_socklen_t to_system_address(const struct omb_address *address, union os_address *to)
+static os_socklen_t to_system_address(const struct omnimodbus_address *address,
+				      union os_address *to)
 {
 	memset(to, 0, sizeof(*to));
 	if (address->family == 4U) {
@@ -62,7 +63,7 @@ static int set_options(int descriptor)
 
 /* Begins to connect to the current address. Returns 0 when it is connected, EINPROGRESS, or another
  * errno value; then there is no socket. */
-static int begin_connect(struct omb_tcp *tcp)
+static int begin_connect(struct omnimodbus_tcp *tcp)
 {
 	union os_address address;
 	os_socklen_t length = to_system_address(&tcp->addresses[tcp->current], &address);
@@ -86,9 +87,9 @@ static int begin_connect(struct omb_tcp *tcp)
 }
 
 /* The same for a connection that has begun. */
-static int continue_connect(struct omb_tcp *tcp)
+static int continue_connect(struct omnimodbus_tcp *tcp)
 {
-	omb_pollfd entry = {.fd = tcp->client_slot.entry.fd, .events = OS_POLLOUT};
+	omnimodbus_pollfd entry = {.fd = tcp->client_slot.entry.fd, .events = OS_POLLOUT};
 	int error = 0;
 	os_socklen_t length = sizeof(error);
 
@@ -104,14 +105,14 @@ static int continue_connect(struct omb_tcp *tcp)
 	return error;
 }
 
-static void take_next_address(struct omb_tcp *tcp)
+static void take_next_address(struct omnimodbus_tcp *tcp)
 {
 	tcp->current = (uint8_t)((tcp->current + 1U) % tcp->address_count);
 }
 
-static enum omb_result tcp_open(void *context)
+static enum omnimodbus_result tcp_open(void *context)
 {
-	struct omb_tcp *tcp = context;
+	struct omnimodbus_tcp *tcp = context;
 	int error;
 
 	if (tcp->connecting) {
@@ -130,13 +131,13 @@ static enum omb_result tcp_open(void *context)
 	}
 	tcp->connecting = error == EINPROGRESS;
 	if (tcp->connecting) {
-		return OMB_PENDING;
+		return OMNIMODBUS_PENDING;
 	}
-	return error == 0 ? OMB_OK : system_error(tcp, error);
+	return error == 0 ? OMNIMODBUS_OK : system_error(tcp, error);
 }
 
 /* The result of a failed receive or send. */
-static enum omb_result transfer_error(struct omb_tcp *tcp, int error)
+static enum omnimodbus_result transfer_error(struct omnimodbus_tcp *tcp, int error)
 {
 	switch (error) {
 	case EAGAIN:
@@ -144,47 +145,47 @@ static enum omb_result transfer_error(struct omb_tcp *tcp, int error)
 	case EWOULDBLOCK:
 #endif
 	case EINTR:
-		return OMB_OK; /* nothing now */
+		return OMNIMODBUS_OK; /* nothing now */
 	case ECONNRESET:
 	case ENOTCONN: /* Zephyr, for a connection that has ended */
 	case EPIPE:
-		return OMB_ERROR_CLOSED;
+		return OMNIMODBUS_ERROR_CLOSED;
 	default:
 		return system_error(tcp, error);
 	}
 }
 
-static enum omb_result tcp_receive(void *context, size_t channel, uint8_t *data, size_t size,
-				   struct omb_received *received)
+static enum omnimodbus_result tcp_receive(void *context, size_t channel, uint8_t *data, size_t size,
+					  struct omnimodbus_received *received)
 {
-	struct omb_tcp *tcp = context;
+	struct omnimodbus_tcp *tcp = context;
 	ssize_t count = os_recv(tcp->slots[channel].entry.fd, data, size, 0);
 
-	*received = (struct omb_received){.last_byte_us = system_now_us(context)};
+	*received = (struct omnimodbus_received){.last_byte_us = system_now_us(context)};
 	if (count < 0) {
 		return transfer_error(tcp, errno);
 	}
 	if (count == 0) {
-		return OMB_ERROR_CLOSED;
+		return OMNIMODBUS_ERROR_CLOSED;
 	}
 	received->count = (size_t)count;
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }
 
-static enum omb_result tcp_send(void *context, size_t channel, const uint8_t *data, size_t length,
-				size_t *count)
+static enum omnimodbus_result tcp_send(void *context, size_t channel, const uint8_t *data,
+				       size_t length, size_t *count)
 {
-	struct omb_tcp *tcp = context;
+	struct omnimodbus_tcp *tcp = context;
 	/* Without the flag, a closed connection ends the program with a signal. */
 	ssize_t sent = os_send(tcp->slots[channel].entry.fd, data, length, OS_MSG_NOSIGNAL);
 
 	*count = 0U;
 	if (sent < 0) {
 		/* Zephyr: others have all network buffers at this moment. */
-		return errno == ENOBUFS ? OMB_OK : transfer_error(tcp, errno);
+		return errno == ENOBUFS ? OMNIMODBUS_OK : transfer_error(tcp, errno);
 	}
 	*count = (size_t)sent;
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }
 
 static bool tcp_sent(void *context, size_t channel)
@@ -194,26 +195,27 @@ static bool tcp_sent(void *context, size_t channel)
 	return true;
 }
 
-/* The slot of a channel, also of OMB_LISTENER. */
-static struct omb_tcp_slot *slot_of(struct omb_tcp *tcp, size_t channel)
+/* The slot of a channel, also of OMNIMODBUS_LISTENER. */
+static struct omnimodbus_tcp_slot *slot_of(struct omnimodbus_tcp *tcp, size_t channel)
 {
-	return &tcp->slots[channel == OMB_LISTENER ? tcp->slot_count - 1U : channel];
+	return &tcp->slots[channel == OMNIMODBUS_LISTENER ? tcp->slot_count - 1U : channel];
 }
 
 static void tcp_want(void *context, size_t channel, unsigned int events)
 {
 	slot_of(context, channel)->entry.events =
-		(short)(((events & OMB_WANT_RECEIVE) != 0U ? OS_POLLIN : 0) |
-			((events & OMB_WANT_SEND) != 0U ? OS_POLLOUT : 0));
+		(short)(((events & OMNIMODBUS_WANT_RECEIVE) != 0U ? OS_POLLIN : 0) |
+			((events & OMNIMODBUS_WANT_SEND) != 0U ? OS_POLLOUT : 0));
 }
 
-size_t omb_tcp_poll_entries(const struct omb_tcp *tcp, omb_pollfd *entries, size_t size)
+size_t omnimodbus_tcp_poll_entries(const struct omnimodbus_tcp *tcp, omnimodbus_pollfd *entries,
+				   size_t size)
 {
 	size_t count = 0U;
 
 	for (size_t i = 0U; i < tcp->slot_count; i++) {
-		const omb_pollfd *from = &tcp->slots[i].entry;
-		omb_pollfd entry = {.fd = from->fd, .events = from->events};
+		const omnimodbus_pollfd *from = &tcp->slots[i].entry;
+		omnimodbus_pollfd entry = {.fd = from->fd, .events = from->events};
 
 		/* poll() reports a closed connection also without an event, so then there is no
 		 * entry. */
@@ -235,16 +237,16 @@ size_t omb_tcp_poll_entries(const struct omb_tcp *tcp, omb_pollfd *entries, size
  * allowed. */
 static void client_wait(void *context, uint64_t until_us)
 {
-	omb_pollfd entry;
-	os_nfds_t count = (os_nfds_t)omb_tcp_poll_entries(context, &entry, 1U);
+	omnimodbus_pollfd entry;
+	os_nfds_t count = (os_nfds_t)omnimodbus_tcp_poll_entries(context, &entry, 1U);
 
 	(void)os_poll(&entry, count, system_poll_timeout(until_us));
 }
 
 static void tcp_close(void *context, size_t channel)
 {
-	struct omb_tcp *tcp = context;
-	struct omb_tcp_slot *slot = slot_of(tcp, channel);
+	struct omnimodbus_tcp *tcp = context;
+	struct omnimodbus_tcp_slot *slot = slot_of(tcp, channel);
 
 	if (tcp->connecting) {
 		/* This address did not answer in time, so the next attempt begins with another. */
@@ -255,7 +257,7 @@ static void tcp_close(void *context, size_t channel)
 	close_socket(&slot->entry.fd);
 }
 
-static const struct omb_transport_ops client_ops = {
+static const struct omnimodbus_transport_ops client_ops = {
 	.now_us = system_now_us,
 	.open = tcp_open,
 	.receive = tcp_receive,
@@ -269,20 +271,22 @@ static const struct omb_transport_ops client_ops = {
 /* The server */
 
 /* poll() takes the slots of a server as its entries. */
-typedef char slot_is_one_entry[sizeof(struct omb_tcp_slot) == sizeof(omb_pollfd) ? 1 : -1];
+typedef char
+	slot_is_one_entry[sizeof(struct omnimodbus_tcp_slot) == sizeof(omnimodbus_pollfd) ? 1 : -1];
 
-static int poll_slots(struct omb_tcp *tcp, int timeout)
+static int poll_slots(struct omnimodbus_tcp *tcp, int timeout)
 {
 	/* Not &tcp->slots[0].entry: a C library that checks sizes takes that for one entry. */
-	return os_poll((omb_pollfd *)(void *)tcp->slots, (os_nfds_t)tcp->slot_count, timeout);
+	return os_poll((omnimodbus_pollfd *)(void *)tcp->slots, (os_nfds_t)tcp->slot_count,
+		       timeout);
 }
 
 /* Listens on the address of the server. Returns 0 or an errno value; then there is no socket. */
-static int begin_listen(struct omb_tcp *tcp)
+static int begin_listen(struct omnimodbus_tcp *tcp)
 {
 	union os_address address;
 	os_socklen_t length = to_system_address(&tcp->addresses[0], &address);
-	int *descriptor = &slot_of(tcp, OMB_LISTENER)->entry.fd;
+	int *descriptor = &slot_of(tcp, OMNIMODBUS_LISTENER)->entry.fd;
 	const int on = 1;
 	int error;
 
@@ -320,21 +324,21 @@ static int begin_listen(struct omb_tcp *tcp)
 	return error;
 }
 
-static enum omb_result server_open(void *context)
+static enum omnimodbus_result server_open(void *context)
 {
 	int error;
 
-	if (slot_of(context, OMB_LISTENER)->entry.fd != NO_SOCKET) {
-		return OMB_ERROR_ARGUMENT;
+	if (slot_of(context, OMNIMODBUS_LISTENER)->entry.fd != NO_SOCKET) {
+		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
 	error = begin_listen(context);
-	return error == 0 ? OMB_OK : system_error(context, error);
+	return error == 0 ? OMNIMODBUS_OK : system_error(context, error);
 }
 
 /* Stores an address of the system; false for any other family. */
-static bool from_system_address(const union os_address *from, struct omb_address *to)
+static bool from_system_address(const union os_address *from, struct omnimodbus_address *to)
 {
-	*to = (struct omb_address){0};
+	*to = (struct omnimodbus_address){0};
 	if (from->any.sa_family == OS_AF_INET) {
 		memcpy(to->bytes, &from->v4.sin_addr, sizeof(from->v4.sin_addr));
 		to->port = os_ntohs(from->v4.sin_port);
@@ -351,7 +355,7 @@ static bool from_system_address(const union os_address *from, struct omb_address
 	return false;
 }
 
-static enum omb_result accept_error(struct omb_tcp *tcp, int error)
+static enum omnimodbus_result accept_error(struct omnimodbus_tcp *tcp, int error)
 {
 	switch (error) {
 	case EAGAIN:
@@ -360,7 +364,7 @@ static enum omb_result accept_error(struct omb_tcp *tcp, int error)
 #endif
 	case EINTR:
 	case ECONNABORTED: /* the client gave up in the meantime */
-		return OMB_PENDING;
+		return OMNIMODBUS_PENDING;
 	case EBADF:
 	case EINVAL:
 	case ENOTSOCK:
@@ -368,17 +372,17 @@ static enum omb_result accept_error(struct omb_tcp *tcp, int error)
 	default:
 		/* No descriptor or memory, or a fault of the network, which Linux reports here. The
 		 * pause also keeps an unknown lasting error from being asked for without end. */
-		return OMB_ERROR_BUSY;
+		return OMNIMODBUS_ERROR_BUSY;
 	}
 }
 
-static enum omb_result server_accept(void *context, struct omb_address *peer)
+static enum omnimodbus_result server_accept(void *context, struct omnimodbus_address *peer)
 {
-	struct omb_tcp *tcp = context;
+	struct omnimodbus_tcp *tcp = context;
 	union os_address address = {.v6 = {0}};
 	os_socklen_t length = sizeof(address);
 	int descriptor =
-		os_accept(slot_of(tcp, OMB_LISTENER)->entry.fd, &address.any, &length);
+		os_accept(slot_of(tcp, OMNIMODBUS_LISTENER)->entry.fd, &address.any, &length);
 
 	if (descriptor < 0) {
 		return accept_error(tcp, errno);
@@ -386,31 +390,31 @@ static enum omb_result server_accept(void *context, struct omb_address *peer)
 	/* Some systems give no address for a client that has already gone. */
 	if (set_options(descriptor) != 0 || !from_system_address(&address, peer)) {
 		(void)os_close(descriptor);
-		return OMB_PENDING;
+		return OMNIMODBUS_PENDING;
 	}
 	tcp->accepted = descriptor;
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }
 
 static void server_assign(void *context, size_t channel)
 {
-	struct omb_tcp *tcp = context;
+	struct omnimodbus_tcp *tcp = context;
 
-	tcp->slots[channel].entry = (omb_pollfd){.fd = tcp->accepted};
+	tcp->slots[channel].entry = (omnimodbus_pollfd){.fd = tcp->accepted};
 	tcp->accepted = NO_SOCKET;
 }
 
 static void server_reject(void *context)
 {
-	close_socket(&((struct omb_tcp *)context)->accepted);
+	close_socket(&((struct omnimodbus_tcp *)context)->accepted);
 }
 
 /* poll() ignores a negative descriptor (POSIX, poll). This function makes one of the descriptor of
  * each slot without a wanted event, and in a second call the descriptor again. NO_SOCKET stays. */
-static void hide_or_show_unwanted(struct omb_tcp *tcp)
+static void hide_or_show_unwanted(struct omnimodbus_tcp *tcp)
 {
 	for (size_t i = 0U; i < tcp->slot_count; i++) {
-		omb_pollfd *entry = &tcp->slots[i].entry;
+		omnimodbus_pollfd *entry = &tcp->slots[i].entry;
 
 		if (entry->events == 0) {
 			entry->fd = 2 * NO_SOCKET - entry->fd;
@@ -425,7 +429,7 @@ static void server_wait(void *context, uint64_t until_us)
 	hide_or_show_unwanted(context);
 }
 
-static const struct omb_transport_ops server_ops = {
+static const struct omnimodbus_transport_ops server_ops = {
 	.now_us = system_now_us,
 	.open = server_open,
 	.accept = server_accept,
@@ -439,11 +443,11 @@ static const struct omb_transport_ops server_ops = {
 	.close = tcp_close,
 };
 
-uint16_t omb_tcp_port(const struct omb_tcp *tcp)
+uint16_t omnimodbus_tcp_port(const struct omnimodbus_tcp *tcp)
 {
 	union os_address address = {.v6 = {0}};
 	os_socklen_t length = sizeof(address);
-	struct omb_address found;
+	struct omnimodbus_address found;
 
 	if (tcp->transport.ops != &server_ops ||
 	    os_getsockname(tcp->slots[tcp->slot_count - 1U].entry.fd, &address.any, &length) != 0 ||
@@ -456,9 +460,9 @@ uint16_t omb_tcp_port(const struct omb_tcp *tcp)
 /* Preparation: the addresses */
 
 /* Reads an address in numbers without an interface. */
-static bool get_numeric(const char *text, struct omb_address *address)
+static bool get_numeric(const char *text, struct omnimodbus_address *address)
 {
-	*address = (struct omb_address){0};
+	*address = (struct omnimodbus_address){0};
 	/* POSIX does not define an interface for inet_pton(), and some systems hide it in the
 	 * address. */
 	if (strchr(text, '%') != NULL) {
@@ -474,11 +478,11 @@ static bool get_numeric(const char *text, struct omb_address *address)
 
 #if !defined(__ZEPHYR__) || defined(CONFIG_DNS_RESOLVER)
 /* Adds an address of a host. More than there is room for are left out. */
-static void add_address(struct omb_tcp *tcp, const union os_address *from, uint16_t port)
+static void add_address(struct omnimodbus_tcp *tcp, const union os_address *from, uint16_t port)
 {
-	struct omb_address address;
+	struct omnimodbus_address address;
 
-	if (tcp->address_count < OMB_TCP_ADDRESSES && from_system_address(from, &address)) {
+	if (tcp->address_count < OMNIMODBUS_TCP_ADDRESSES && from_system_address(from, &address)) {
 		address.port = port;
 		tcp->addresses[tcp->address_count] = address;
 		tcp->address_count++;
@@ -518,24 +522,25 @@ static uint8_t find_interface(const char *text)
 }
 
 /* An IPv6 address in numbers with its interface, such as fe80::1%eth0. */
-static enum omb_result look_up_scoped(struct omb_tcp *tcp, const char *text, uint16_t port)
+static enum omnimodbus_result look_up_scoped(struct omnimodbus_tcp *tcp, const char *text,
+					     uint16_t port)
 {
 	char address[sizeof("ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255")];
 	size_t length = strcspn(text, "%");
-	struct omb_address *to = &tcp->addresses[0];
+	struct omnimodbus_address *to = &tcp->addresses[0];
 
 	if (text[length] == '\0' || length >= sizeof(address)) {
-		return OMB_ERROR_HOST;
+		return OMNIMODBUS_ERROR_HOST;
 	}
 	memcpy(address, text, length);
 	address[length] = '\0';
 	if (!get_numeric(address, to) || to->family != 6U) {
-		return OMB_ERROR_HOST;
+		return OMNIMODBUS_ERROR_HOST;
 	}
 	to->scope = find_interface(&text[length + 1U]);
 	to->port = port;
 	tcp->address_count = 1U;
-	return to->scope != 0U ? OMB_OK : OMB_ERROR_HOST;
+	return to->scope != 0U ? OMNIMODBUS_OK : OMNIMODBUS_ERROR_HOST;
 }
 
 #ifdef CONFIG_DNS_RESOLVER
@@ -545,7 +550,7 @@ static enum omb_result look_up_scoped(struct omb_tcp *tcp, const char *text, uin
 static const int32_t lookup_ms[] = {1000, 1500};
 
 struct lookup {
-	struct omb_tcp *tcp;
+	struct omnimodbus_tcp *tcp;
 	uint16_t port;
 	bool answered;
 	struct k_sem done;
@@ -568,8 +573,8 @@ static void take_answer(enum dns_resolve_status status, struct dns_addrinfo *inf
 }
 
 /* Asks once for the addresses of one family. Zephyr's getaddrinfo() would take memory from the heap. */
-static enum omb_result ask_for(struct lookup *lookup, const char *host, enum dns_query_type type,
-			       int32_t time_ms)
+static enum omnimodbus_result ask_for(struct lookup *lookup, const char *host,
+				      enum dns_query_type type, int32_t time_ms)
 {
 	uint16_t id = 0U;
 	int error;
@@ -588,7 +593,7 @@ static enum omb_result ask_for(struct lookup *lookup, const char *host, enum dns
 			(void)dns_cancel_addr_info_with_name(host, type, id);
 			time_ms = 0;
 		}
-		return OMB_OK;
+		return OMNIMODBUS_OK;
 	}
 	switch (-error) {
 	case EAFNOSUPPORT:
@@ -596,13 +601,14 @@ static enum omb_result ask_for(struct lookup *lookup, const char *host, enum dns
 	case EINVAL: /* not a possible name, or no name server */
 	case ENOENT: /* no name server can be reached */
 		lookup->answered = true;
-		return OMB_OK;
+		return OMNIMODBUS_OK;
 	default:
 		return system_error(lookup->tcp, -error);
 	}
 }
 
-static enum omb_result look_up_name(struct omb_tcp *tcp, const char *host, uint16_t port)
+static enum omnimodbus_result look_up_name(struct omnimodbus_tcp *tcp, const char *host,
+					   uint16_t port)
 {
 	static const enum dns_query_type types[] = {
 		IF_ENABLED(CONFIG_NET_IPV4, (DNS_QUERY_TYPE_A,))
@@ -613,39 +619,40 @@ static enum omb_result look_up_name(struct omb_tcp *tcp, const char *host, uint1
 
 	for (size_t turn = 0U; turn < ARRAY_SIZE(lookup_ms); turn++) {
 		for (size_t i = 0U; i < ARRAY_SIZE(types); i++) {
-			enum omb_result result = OMB_OK;
+			enum omnimodbus_result result = OMNIMODBUS_OK;
 
 			if (!answered[i]) {
 				result = ask_for(&lookup, host, types[i], lookup_ms[turn]);
 				answered[i] = lookup.answered;
 			}
-			if (result != OMB_OK && tcp->address_count == 0U) {
+			if (result != OMNIMODBUS_OK && tcp->address_count == 0U) {
 				return result;
 			}
 		}
 		if (tcp->address_count > 0U) {
-			return OMB_OK;
+			return OMNIMODBUS_OK;
 		}
 	}
-	return OMB_ERROR_HOST;
+	return OMNIMODBUS_ERROR_HOST;
 }
 
 #else
 
-static enum omb_result look_up_name(struct omb_tcp *tcp, const char *host, uint16_t port)
+static enum omnimodbus_result look_up_name(struct omnimodbus_tcp *tcp, const char *host,
+					   uint16_t port)
 {
 	(void)tcp;
 	(void)host;
 	(void)port;
-	return OMB_ERROR_HOST;
+	return OMNIMODBUS_ERROR_HOST;
 }
 
 #endif /* CONFIG_DNS_RESOLVER */
 
 #else /* POSIX */
 
-static enum omb_result ask_system(struct omb_tcp *tcp, const char *host, uint16_t port, int family,
-				  int flags)
+static enum omnimodbus_result ask_system(struct omnimodbus_tcp *tcp, const char *host,
+					 uint16_t port, int family, int flags)
 {
 	const struct addrinfo hints = {
 		.ai_family = family, .ai_socktype = SOCK_STREAM, .ai_flags = flags};
@@ -659,7 +666,7 @@ static enum omb_result ask_system(struct omb_tcp *tcp, const char *host, uint16_
 		return system_error(tcp, ENOMEM);
 	}
 	if (error != 0) {
-		return OMB_ERROR_HOST;
+		return OMNIMODBUS_ERROR_HOST;
 	}
 	for (const struct addrinfo *item = list; item != NULL; item = item->ai_next) {
 		union os_address address = {.v6 = {0}};
@@ -670,68 +677,74 @@ static enum omb_result ask_system(struct omb_tcp *tcp, const char *host, uint16_
 		}
 	}
 	freeaddrinfo(list);
-	return tcp->address_count > 0U ? OMB_OK : OMB_ERROR_HOST;
+	return tcp->address_count > 0U ? OMNIMODBUS_OK : OMNIMODBUS_ERROR_HOST;
 }
 
 /* An IPv6 address in numbers with its interface, such as fe80::1%eth0. */
-static enum omb_result look_up_scoped(struct omb_tcp *tcp, const char *text, uint16_t port)
+static enum omnimodbus_result look_up_scoped(struct omnimodbus_tcp *tcp, const char *text,
+					     uint16_t port)
 {
-	enum omb_result result;
+	enum omnimodbus_result result;
 
 	if (strchr(text, '%') == NULL) {
-		return OMB_ERROR_HOST;
+		return OMNIMODBUS_ERROR_HOST;
 	}
 	result = ask_system(tcp, text, port, AF_INET6, AI_NUMERICHOST);
 	/* Not every system refuses an interface that does not exist. */
-	return result == OMB_OK && tcp->addresses[0].scope == 0U ? OMB_ERROR_HOST : result;
+	return result == OMNIMODBUS_OK && tcp->addresses[0].scope == 0U ? OMNIMODBUS_ERROR_HOST
+									: result;
 }
 
-static enum omb_result look_up_name(struct omb_tcp *tcp, const char *host, uint16_t port)
+static enum omnimodbus_result look_up_name(struct omnimodbus_tcp *tcp, const char *host,
+					   uint16_t port)
 {
 	return ask_system(tcp, host, port, AF_UNSPEC, 0);
 }
 
 #endif
 
-/* Stores an address in numbers, with its interface or without. OMB_ERROR_HOST: it is none. */
-static enum omb_result take_numeric(struct omb_tcp *tcp, const char *text, uint16_t port)
+/* Stores an address in numbers, with its interface or without. OMNIMODBUS_ERROR_HOST: it is
+ * none. */
+static enum omnimodbus_result take_numeric(struct omnimodbus_tcp *tcp, const char *text,
+					   uint16_t port)
 {
 	if (!get_numeric(text, &tcp->addresses[0])) {
 		return look_up_scoped(tcp, text, port);
 	}
 	tcp->addresses[0].port = port;
 	tcp->address_count = 1U;
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }
 
-/* An object without a socket. Without the functions of a transport, omb_client_open() and
- * omb_server_open() refuse it. */
-static void prepare(struct omb_tcp *tcp)
+/* An object without a socket. Without the functions of a transport, omnimodbus_client_open() and
+ * omnimodbus_server_open() refuse it. */
+static void prepare(struct omnimodbus_tcp *tcp)
 {
-	*tcp = (struct omb_tcp){
-		.transport = {.context = tcp, .framing = OMB_FRAMING_TCP},
+	*tcp = (struct omnimodbus_tcp){
+		.transport = {.context = tcp, .framing = OMNIMODBUS_FRAMING_TCP},
 		.client_slot = {{.fd = NO_SOCKET}},
 		.accepted = NO_SOCKET,
 	};
 }
 
-enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host, uint16_t port)
+enum omnimodbus_result omnimodbus_tcp_client(struct omnimodbus_tcp *tcp, const char *host,
+					     uint16_t port)
 {
-	enum omb_result result;
+	enum omnimodbus_result result;
 
 	if (tcp == NULL) {
-		return OMB_ERROR_ARGUMENT;
+		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
 	prepare(tcp);
 	if (host == NULL || host[0] == '\0' || port == 0U) {
-		return OMB_ERROR_ARGUMENT;
+		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
 	result = take_numeric(tcp, host, port);
 	/* No name has a colon or a percent sign, and Zephyr would take a port from it. */
-	if (result == OMB_ERROR_HOST && strpbrk(host, ":%") == NULL) {
+	if (result == OMNIMODBUS_ERROR_HOST && strpbrk(host, ":%") == NULL) {
 		result = look_up_name(tcp, host, port);
 	}
-	if (result == OMB_OK) {
+	if (result == OMNIMODBUS_OK) {
 		tcp->transport.ops = &client_ops;
 		tcp->transport.channel_count = 1U;
 		tcp->slots = &tcp->client_slot;
@@ -740,32 +753,33 @@ enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host, uint16_t p
 	return result;
 }
 
-enum omb_result omb_tcp_server(struct omb_tcp *tcp, const char *address, uint16_t port,
-			       struct omb_tcp_slot *slots, size_t slot_count)
+enum omnimodbus_result omnimodbus_tcp_server(struct omnimodbus_tcp *tcp, const char *address,
+					     uint16_t port, struct omnimodbus_tcp_slot *slots,
+					     size_t slot_count)
 {
-	enum omb_result result;
+	enum omnimodbus_result result;
 
 	if (tcp == NULL) {
-		return OMB_ERROR_ARGUMENT;
+		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
 	prepare(tcp);
 	if (address == NULL || slots == NULL || slot_count < 2U) {
-		return OMB_ERROR_ARGUMENT;
+		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
 	/* Not a name, and nothing else that the system takes for an address, such as "0" for all. */
 	result = take_numeric(tcp, address, port);
-	if (result == OMB_ERROR_HOST) {
-		return OMB_ERROR_ARGUMENT;
+	if (result == OMNIMODBUS_ERROR_HOST) {
+		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
-	if (result != OMB_OK) {
+	if (result != OMNIMODBUS_OK) {
 		return result;
 	}
 	for (size_t i = 0U; i < slot_count; i++) {
-		slots[i].entry = (omb_pollfd){.fd = NO_SOCKET};
+		slots[i].entry = (omnimodbus_pollfd){.fd = NO_SOCKET};
 	}
 	tcp->transport.ops = &server_ops;
 	tcp->transport.channel_count = slot_count - 1U;
 	tcp->slots = slots;
 	tcp->slot_count = slot_count;
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }

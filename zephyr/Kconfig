@@ -6,8 +6,8 @@ menuconfig OMNIMODBUS
 	help
 	  Builds and checks Modbus requests and replies, and their frames on TCP and on a serial
 	  line. The options below add the roles and the transport. The library uses no heap and has
-	  no thread. The API is in include/omnimodbus/. It does not use Zephyr's own Modbus stack
-	  (CONFIG_MODBUS), and both can be in one image.
+	  no thread. The API is in include/omnimodbus/, and omnimodbus.h includes it. It does not
+	  use Zephyr's own Modbus stack (CONFIG_MODBUS), and both can be in one image.
 
 if OMNIMODBUS
 

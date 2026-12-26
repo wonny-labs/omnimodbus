@@ -10,23 +10,23 @@
 
 int main(void)
 {
-	static struct omb_tcp_slot slots[CLIENTS + 1U]; /* and one for listening */
-	static struct omb_tcp tcp;
-	static struct omb_server server;
-	enum omb_result result = omb_tcp_server(&tcp, CONFIG_EXAMPLE_ADDRESS, CONFIG_EXAMPLE_PORT,
-						slots, CLIENTS + 1U);
+	static struct omnimodbus_tcp_slot slots[CLIENTS + 1U]; /* and one for listening */
+	static struct omnimodbus_tcp tcp;
+	static struct omnimodbus_server server;
+	enum omnimodbus_result result = omnimodbus_tcp_server(
+		&tcp, CONFIG_EXAMPLE_ADDRESS, CONFIG_EXAMPLE_PORT, slots, CLIENTS + 1U);
 
-	if (result == OMB_OK) {
+	if (result == OMNIMODBUS_OK) {
 		result = open_server(&server, &tcp.transport, 0U);
 	}
-	if (result == OMB_OK) {
+	if (result == OMNIMODBUS_OK) {
 		printk("listening on %s port %u\n", CONFIG_EXAMPLE_ADDRESS,
-		       (unsigned int)omb_tcp_port(&tcp));
+		       (unsigned int)omnimodbus_tcp_port(&tcp));
 	}
-	while (result == OMB_OK) {
-		result = omb_server_run(&server, 1000U);
+	while (result == OMNIMODBUS_OK) {
+		result = omnimodbus_server_run(&server, 1000U);
 	}
-	printk("%s (errno %d)\n", omb_result_text(result), tcp.transport.system_error);
-	omb_server_close(&server);
+	printk("%s (errno %d)\n", omnimodbus_result_text(result), tcp.transport.system_error);
+	omnimodbus_server_close(&server);
 	return 0;
 }

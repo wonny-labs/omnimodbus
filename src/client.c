@@ -56,32 +56,33 @@ static uint64_t later(uint64_t a_us, uint64_t b_us)
 	return a_us > b_us ? a_us : b_us;
 }
 
-static bool is_serial(const struct omb_client *client)
+static bool is_serial(const struct omnimodbus_client *client)
 {
-	return client->transport->framing == OMB_FRAMING_RTU;
+	return client->transport->framing == OMNIMODBUS_FRAMING_RTU;
 }
 
 /* The PDU of the request. On both kinds of transport, the unit is the byte before it. */
-static uint8_t *request_pdu(struct omb_client *client)
+static uint8_t *request_pdu(struct omnimodbus_client *client)
 {
-	return &client->frame[is_serial(client) ? OMB_RTU_HEADER_LENGTH : OMB_TCP_HEADER_LENGTH];
+	return &client->frame[is_serial(client) ? OMNIMODBUS_RTU_HEADER_LENGTH
+						: OMNIMODBUS_TCP_HEADER_LENGTH];
 }
 
-static bool is_broadcast(const struct omb_client *client)
+static bool is_broadcast(const struct omnimodbus_client *client)
 {
-	return is_serial(client) && client->frame[0] == OMB_RTU_BROADCAST;
+	return is_serial(client) && client->frame[0] == OMNIMODBUS_RTU_BROADCAST;
 }
 
-static void trace(const struct omb_client *client, bool sent, enum omb_result result,
+static void trace(const struct omnimodbus_client *client, bool sent, enum omnimodbus_result result,
 		  const uint8_t *data, size_t length)
 {
-	const struct omb_transport *transport = client->transport;
-	struct omb_trace_event event;
+	const struct omnimodbus_transport *transport = client->transport;
+	struct omnimodbus_trace_event event;
 
 	if (client->settings.trace == NULL) {
 		return;
 	}
-	event = (struct omb_trace_event){
+	event = (struct omnimodbus_trace_event){
 		.time_us = transport->ops->now_us(transport->context),
 		.channel = CHANNEL,
 		.sent = sent,
@@ -92,24 +93,24 @@ static void trace(const struct omb_client *client, bool sent, enum omb_result re
 	client->settings.trace(client->settings.trace_context, &event);
 }
 
-static void trace_received(const struct omb_client *client, enum omb_result result,
-			   const struct omb_tcp_frame *frame)
+static void trace_received(const struct omnimodbus_client *client, enum omnimodbus_result result,
+			   const struct omnimodbus_tcp_frame *frame)
 {
 	/* The decoder keeps the whole frame together. */
-	trace(client, false, result, frame->pdu - OMB_TCP_HEADER_LENGTH,
-	      OMB_TCP_HEADER_LENGTH + frame->pdu_length);
+	trace(client, false, result, frame->pdu - OMNIMODBUS_TCP_HEADER_LENGTH,
+	      OMNIMODBUS_TCP_HEADER_LENGTH + frame->pdu_length);
 }
 
-static enum omb_result try_open(struct omb_client *client)
+static enum omnimodbus_result try_open(struct omnimodbus_client *client)
 {
-	const struct omb_transport *transport = client->transport;
-	enum omb_result result = transport->ops->open(transport->context);
+	const struct omnimodbus_transport *transport = client->transport;
+	enum omnimodbus_result result = transport->ops->open(transport->context);
 
-	if (result == OMB_OK) {
+	if (result == OMNIMODBUS_OK) {
 		client->connection = OPEN;
 		/* Nobody has listened to a serial line before, so its silence begins now. */
 		client->last_byte_us = transport->ops->now_us(transport->context);
-	} else if (result == OMB_PENDING) {
+	} else if (result == OMNIMODBUS_PENDING) {
 		client->connection = OPENING;
 	} else {
 		client->connection = CLOSED;
@@ -118,15 +119,15 @@ static enum omb_result try_open(struct omb_client *client)
 }
 
 /* Forgets the message in the decoder. */
-static void end_message(struct omb_client *client)
+static void end_message(struct omnimodbus_client *client)
 {
-	client->decoder = (struct omb_tcp_decoder){0};
+	client->decoder = (struct omnimodbus_tcp_decoder){0};
 	client->in_message = false;
 }
 
-static void close_connection(struct omb_client *client)
+static void close_connection(struct omnimodbus_client *client)
 {
-	const struct omb_transport *transport = client->transport;
+	const struct omnimodbus_transport *transport = client->transport;
 
 	if (client->connection != CLOSED) {
 		transport->ops->close(transport->context, CHANNEL);
@@ -135,118 +136,123 @@ static void close_connection(struct omb_client *client)
 	end_message(client);
 }
 
-enum omb_result omb_client_open(struct omb_client *client, struct omb_transport *transport,
-				const struct omb_client_settings *settings)
+enum omnimodbus_result omnimodbus_client_open(struct omnimodbus_client *client,
+					      struct omnimodbus_transport *transport,
+					      const struct omnimodbus_client_settings *settings)
 {
-	enum omb_result result;
+	enum omnimodbus_result result;
 
 	if (client == NULL || transport == NULL || transport->ops == NULL) {
-		return OMB_ERROR_ARGUMENT;
+		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
 	/* A server's transport listens; it does not connect. */
 	if (transport->ops->accept != NULL) {
-		return OMB_ERROR_ARGUMENT;
+		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
-	*client = (struct omb_client){.transport = transport};
+	*client = (struct omnimodbus_client){.transport = transport};
 	if (settings != NULL) {
 		client->settings = *settings;
 	}
 	result = try_open(client);
-	client->failure = result == OMB_PENDING ? OMB_OK : result;
-	return OMB_OK;
+	client->failure = result == OMNIMODBUS_PENDING ? OMNIMODBUS_OK : result;
+	return OMNIMODBUS_OK;
 }
 
-void omb_client_close(struct omb_client *client)
+void omnimodbus_client_close(struct omnimodbus_client *client)
 {
-	const struct omb_transport *transport = client->transport;
+	const struct omnimodbus_transport *transport = client->transport;
 
 	if (transport != NULL) {
 		close_connection(client);
 		/* A connection that had ended before keeps what the open request waited for. */
 		transport->ops->want(transport->context, CHANNEL, 0U);
 	}
-	*client = (struct omb_client){0};
+	*client = (struct omnimodbus_client){0};
 }
 
 /* Builds the request PDU and returns its length, or 0 when the request is not valid. */
-static size_t build_pdu(uint8_t *pdu, const struct omb_request *request)
+static size_t build_pdu(uint8_t *pdu, const struct omnimodbus_request *request)
 {
-	const size_t size = OMB_PDU_MAX;
+	const size_t size = OMNIMODBUS_PDU_MAX;
 	const uint8_t function = request->function;
 	const uint16_t address = request->address;
-	bool has_reply = request->reply != NULL && request->reply_size >= OMB_PDU_MAX &&
+	bool has_reply = request->reply != NULL && request->reply_size >= OMNIMODBUS_PDU_MAX &&
 			 request->reply_length != NULL;
 
 	if (request->raw != NULL) {
-		if (!has_reply || request->raw_length == 0U || request->raw_length > OMB_PDU_MAX ||
-		    request->raw[0] == 0U || request->raw[0] > FUNCTION_MAX) {
+		if (!has_reply || request->raw_length == 0U ||
+		    request->raw_length > OMNIMODBUS_PDU_MAX || request->raw[0] == 0U ||
+		    request->raw[0] > FUNCTION_MAX) {
 			return 0U;
 		}
 		memcpy(pdu, request->raw, request->raw_length);
 		return request->raw_length;
 	}
 	switch (function) {
-	case OMB_READ_COILS:
-	case OMB_READ_DISCRETE_INPUTS:
+	case OMNIMODBUS_READ_COILS:
+	case OMNIMODBUS_READ_DISCRETE_INPUTS:
 		return request->bits == NULL ? 0U
-					     : omb_request_read(pdu, size, function, address,
-								request->quantity);
-	case OMB_READ_HOLDING_REGISTERS:
-	case OMB_READ_INPUT_REGISTERS:
-		return request->registers == NULL ? 0U
-						  : omb_request_read(pdu, size, function, address,
-								     request->quantity);
-	case OMB_WRITE_SINGLE_COIL:
-	case OMB_WRITE_MULTIPLE_COILS:
+					     : omnimodbus_request_read(pdu, size, function, address,
+								       request->quantity);
+	case OMNIMODBUS_READ_HOLDING_REGISTERS:
+	case OMNIMODBUS_READ_INPUT_REGISTERS:
+		return request->registers == NULL
+			       ? 0U
+			       : omnimodbus_request_read(pdu, size, function, address,
+							 request->quantity);
+	case OMNIMODBUS_WRITE_SINGLE_COIL:
+	case OMNIMODBUS_WRITE_MULTIPLE_COILS:
 		if (request->write_bits == NULL) {
 			return 0U;
 		}
-		return omb_request_write_coils(
+		return omnimodbus_request_write_coils(
 			pdu, size, function, address,
-			function == OMB_WRITE_SINGLE_COIL ? 1U : request->quantity,
+			function == OMNIMODBUS_WRITE_SINGLE_COIL ? 1U : request->quantity,
 			request->write_bits);
-	case OMB_WRITE_SINGLE_REGISTER:
-	case OMB_WRITE_MULTIPLE_REGISTERS:
+	case OMNIMODBUS_WRITE_SINGLE_REGISTER:
+	case OMNIMODBUS_WRITE_MULTIPLE_REGISTERS:
 		if (request->write_registers == NULL) {
 			return 0U;
 		}
-		return omb_request_write_registers(
+		return omnimodbus_request_write_registers(
 			pdu, size, function, address,
-			function == OMB_WRITE_SINGLE_REGISTER ? 1U : request->quantity,
+			function == OMNIMODBUS_WRITE_SINGLE_REGISTER ? 1U : request->quantity,
 			request->write_registers);
-	case OMB_REPORT_SERVER_ID:
-		return has_reply ? omb_request_report_server_id(pdu, size) : 0U;
-	case OMB_MASK_WRITE_REGISTER:
-		return omb_request_mask_write_register(pdu, size, address, request->and_mask,
-						       request->or_mask);
-	case OMB_READ_WRITE_REGISTERS:
+	case OMNIMODBUS_REPORT_SERVER_ID:
+		return has_reply ? omnimodbus_request_report_server_id(pdu, size) : 0U;
+	case OMNIMODBUS_MASK_WRITE_REGISTER:
+		return omnimodbus_request_mask_write_register(pdu, size, address, request->and_mask,
+							      request->or_mask);
+	case OMNIMODBUS_READ_WRITE_REGISTERS:
 		if (request->write_registers == NULL || request->registers == NULL) {
 			return 0U;
 		}
-		return omb_request_write_read_registers(
-			pdu, size, request->write_address, request->write_quantity,
-			request->write_registers, address, request->quantity);
+		return omnimodbus_request_write_read_registers(pdu, size, request->write_address,
+							       request->write_quantity,
+							       request->write_registers, address,
+							       request->quantity);
 	default:
 		return 0U;
 	}
 }
 
 /* Completes the frame of the request around its unit and PDU; false when the unit is not valid. */
-static bool finish_frame(struct omb_client *client)
+static bool finish_frame(struct omnimodbus_client *client)
 {
 	const uint8_t unit = request_pdu(client)[-1];
 
 	client->frame_length =
 		is_serial(client)
-			? omb_rtu_frame_finish(client->frame, sizeof(client->frame), unit,
-					       OMB_RTU_UNIT_MAX, client->pdu_length)
-			: omb_tcp_frame_finish(client->frame, sizeof(client->frame),
-					       client->transaction, unit, client->pdu_length);
+			? omnimodbus_rtu_frame_finish(client->frame, sizeof(client->frame), unit,
+						      OMNIMODBUS_RTU_UNIT_MAX, client->pdu_length)
+			: omnimodbus_tcp_frame_finish(client->frame, sizeof(client->frame),
+						      client->transaction, unit,
+						      client->pdu_length);
 	return client->frame_length > 0U;
 }
 
 /* Sends the frame from its start. */
-static void begin_exchange(struct omb_client *client)
+static void begin_exchange(struct omnimodbus_client *client)
 {
 	client->sent = 0U;
 	client->overtime_end_us = 0U;
@@ -255,20 +261,21 @@ static void begin_exchange(struct omb_client *client)
 	client->deadline_us = AT_ONCE;
 }
 
-enum omb_result omb_client_start(struct omb_client *client, const struct omb_request *request)
+enum omnimodbus_result omnimodbus_client_start(struct omnimodbus_client *client,
+					       const struct omnimodbus_request *request)
 {
 	if (client == NULL || client->transport == NULL || request == NULL) {
-		return OMB_ERROR_ARGUMENT;
+		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
 	if (client->phase != IDLE) {
-		return OMB_ERROR_BUSY;
+		return OMNIMODBUS_ERROR_BUSY;
 	}
 	client->pdu_length = build_pdu(request_pdu(client), request);
 	request_pdu(client)[-1] = request->unit;
 	client->transaction =
 		request->set_transaction ? request->transaction : client->next_transaction;
 	if (client->pdu_length == 0U || !finish_frame(client)) {
-		return OMB_ERROR_ARGUMENT;
+		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
 	if (!request->set_transaction) {
 		client->next_transaction++;
@@ -282,34 +289,35 @@ enum omb_result omb_client_start(struct omb_client *client, const struct omb_req
 	client->reply = request->reply;
 	client->reply_length = request->reply_length;
 	begin_exchange(client);
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }
 
-static enum omb_result finish(struct omb_client *client, enum omb_result result)
+static enum omnimodbus_result finish(struct omnimodbus_client *client,
+				     enum omnimodbus_result result)
 {
 	client->phase = IDLE;
 	return result;
 }
 
 /* Receives up to the end of one frame. frame->pdu is NULL when the frame needs more bytes. */
-static enum omb_result receive_frame(struct omb_client *client, uint64_t now_us,
-				     struct omb_tcp_frame *frame)
+static enum omnimodbus_result receive_frame(struct omnimodbus_client *client, uint64_t now_us,
+					    struct omnimodbus_tcp_frame *frame)
 {
-	const struct omb_transport *transport = client->transport;
-	uint8_t bytes[OMB_TCP_FRAME_MAX];
-	enum omb_result result;
+	const struct omnimodbus_transport *transport = client->transport;
+	uint8_t bytes[OMNIMODBUS_TCP_FRAME_MAX];
+	enum omnimodbus_result result;
 
-	*frame = (struct omb_tcp_frame){0};
+	*frame = (struct omnimodbus_tcp_frame){0};
 	do {
-		struct omb_received received = {0};
+		struct omnimodbus_received received = {0};
 		const uint8_t *data = bytes;
 		size_t length;
 
 		/* Never asks for a byte of the next frame, so that it stays in the system. */
 		result = transport->ops->receive(transport->context, CHANNEL, bytes,
-						 omb_tcp_decoder_missing(&client->decoder),
+						 omnimodbus_tcp_decoder_missing(&client->decoder),
 						 &received);
-		if (result != OMB_OK || received.count == 0U) {
+		if (result != OMNIMODBUS_OK || received.count == 0U) {
 			return result;
 		}
 		if (!client->in_message) {
@@ -318,80 +326,82 @@ static enum omb_result receive_frame(struct omb_client *client, uint64_t now_us,
 		}
 		client->last_byte_us = now_us;
 		length = received.count;
-		result = omb_tcp_decode(&client->decoder, &data, &length, frame);
-	} while (result == OMB_OK && frame->pdu == NULL);
-	if (result == OMB_OK) {
+		result = omnimodbus_tcp_decode(&client->decoder, &data, &length, frame);
+	} while (result == OMNIMODBUS_OK && frame->pdu == NULL);
+	if (result == OMNIMODBUS_OK) {
 		client->in_message = false;
 	}
 	return result;
 }
 
-static bool is_exception(enum omb_result result)
+static bool is_exception(enum omnimodbus_result result)
 {
 	return (unsigned int)result >= 1U && (unsigned int)result <= EXCEPTION_CODE_MAX;
 }
 
 /* Checks a raw reply as far as the function code. */
-static enum omb_result check_raw_reply(uint8_t function, const uint8_t *pdu, size_t pdu_length)
+static enum omnimodbus_result check_raw_reply(uint8_t function, const uint8_t *pdu,
+					      size_t pdu_length)
 {
 	if (pdu[0] == function) {
-		return OMB_OK;
+		return OMNIMODBUS_OK;
 	}
-	if (pdu[0] != (function | OMB_EXCEPTION_FLAG)) {
-		return OMB_ERROR_FUNCTION_MISMATCH;
+	if (pdu[0] != (function | OMNIMODBUS_EXCEPTION_FLAG)) {
+		return OMNIMODBUS_ERROR_FUNCTION_MISMATCH;
 	}
 	if (pdu_length != EXCEPTION_REPLY_LENGTH || pdu[1] == 0U || pdu[1] > EXCEPTION_CODE_MAX) {
-		return OMB_ERROR_MALFORMED;
+		return OMNIMODBUS_ERROR_MALFORMED;
 	}
-	return (enum omb_result)pdu[1];
+	return (enum omnimodbus_result)pdu[1];
 }
 
 /* Checks the reply and hands out its data. */
-static enum omb_result take_reply(struct omb_client *client, const uint8_t *pdu, size_t pdu_length)
+static enum omnimodbus_result take_reply(struct omnimodbus_client *client, const uint8_t *pdu,
+					 size_t pdu_length)
 {
 	const uint8_t *request = request_pdu(client);
 	const uint8_t *data;
-	enum omb_result result;
+	enum omnimodbus_result result;
 
 	if (client->raw) {
 		result = check_raw_reply(request[0], pdu, pdu_length);
-		if (result == OMB_OK) {
+		if (result == OMNIMODBUS_OK) {
 			memcpy(client->reply, pdu, pdu_length);
 			*client->reply_length = pdu_length;
 		}
 		return result;
 	}
-	result = omb_reply_check(request, client->pdu_length, pdu, pdu_length, &data);
-	if (result != OMB_OK) {
+	result = omnimodbus_reply_check(request, client->pdu_length, pdu, pdu_length, &data);
+	if (result != OMNIMODBUS_OK) {
 		return result;
 	}
 	switch (request[0]) {
-	case OMB_READ_COILS:
-	case OMB_READ_DISCRETE_INPUTS:
-		omb_copy_bits(client->bits, data, (size_t)request[3] << 8 | request[4]);
+	case OMNIMODBUS_READ_COILS:
+	case OMNIMODBUS_READ_DISCRETE_INPUTS:
+		omnimodbus_copy_bits(client->bits, data, (size_t)request[3] << 8 | request[4]);
 		break;
-	case OMB_READ_HOLDING_REGISTERS:
-	case OMB_READ_INPUT_REGISTERS:
-	case OMB_READ_WRITE_REGISTERS:
-		omb_get_registers(client->registers, data, pdu[1] / 2U);
+	case OMNIMODBUS_READ_HOLDING_REGISTERS:
+	case OMNIMODBUS_READ_INPUT_REGISTERS:
+	case OMNIMODBUS_READ_WRITE_REGISTERS:
+		omnimodbus_get_registers(client->registers, data, pdu[1] / 2U);
 		break;
-	case OMB_REPORT_SERVER_ID:
+	case OMNIMODBUS_REPORT_SERVER_ID:
 		memcpy(client->reply, data, pdu[1]);
 		*client->reply_length = pdu[1];
 		break;
 	default:
 		break;
 	}
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }
 
-static bool may_connect(const struct omb_client *client)
+static bool may_connect(const struct omnimodbus_client *client)
 {
 	return client->settings.reconnect && !client->reconnected;
 }
 
 /* The request failed. Starts it again if the settings allow it, else ends it. */
-static enum omb_result fail(struct omb_client *client, enum omb_result result)
+static enum omnimodbus_result fail(struct omnimodbus_client *client, enum omnimodbus_result result)
 {
 	if (client->connection == CLOSED && !may_connect(client)) {
 		return finish(client, result);
@@ -409,16 +419,17 @@ static enum omb_result fail(struct omb_client *client, enum omb_result result)
 		client->chosen = false;
 		client->transaction = client->next_transaction++;
 		(void)finish_frame(client);
-	} else if (result == OMB_ERROR_TIMEOUT) {
+	} else if (result == OMNIMODBUS_ERROR_TIMEOUT) {
 		/* A new connection would need the same time once more. */
 		return finish(client, result);
 	}
 	begin_exchange(client);
-	return OMB_PENDING;
+	return OMNIMODBUS_PENDING;
 }
 
 /* Fails the request and closes the connection, which is of no use any more. */
-static enum omb_result fail_and_close(struct omb_client *client, enum omb_result result)
+static enum omnimodbus_result fail_and_close(struct omnimodbus_client *client,
+					     enum omnimodbus_result result)
 {
 	if (client->in_message) {
 		trace(client, false, result, client->decoder.buffer, client->decoder.length);
@@ -427,45 +438,48 @@ static enum omb_result fail_and_close(struct omb_client *client, enum omb_result
 	return fail(client, result);
 }
 
-/* Each of these goes on with one phase. OMB_PENDING: the phase waits, or the next one has begun.
- * What has happened counts before the time: a program may step late. */
+/* Each of these goes on with one phase. OMNIMODBUS_PENDING: the phase waits, or the next one has
+ * begun. What has happened counts before the time: a program may step late. */
 
-static enum omb_result step_connecting(struct omb_client *client, uint64_t now_us)
+static enum omnimodbus_result step_connecting(struct omnimodbus_client *client, uint64_t now_us)
 {
-	enum omb_result result;
+	enum omnimodbus_result result;
 
 	if (client->connection == CLOSED && may_connect(client)) {
 		client->reconnected = true;
 	} else if (client->connection == CLOSED) {
-		result = client->failure != OMB_OK ? client->failure : OMB_ERROR_CLOSED;
-		client->failure = OMB_OK;
+		result = client->failure != OMNIMODBUS_OK ? client->failure
+							  : OMNIMODBUS_ERROR_CLOSED;
+		client->failure = OMNIMODBUS_OK;
 		return finish(client, result);
 	}
 	if (client->deadline_us == AT_ONCE) {
 		client->deadline_us = after(now_us, client->settings.connect_ms, CONNECT_MS);
 	}
 	result = try_open(client);
-	if (result == OMB_PENDING) {
-		return now_us < client->deadline_us ? OMB_PENDING
-						    : fail_and_close(client, OMB_ERROR_TIMEOUT);
+	if (result == OMNIMODBUS_PENDING) {
+		return now_us < client->deadline_us
+			       ? OMNIMODBUS_PENDING
+			       : fail_and_close(client, OMNIMODBUS_ERROR_TIMEOUT);
 	}
-	if (result != OMB_OK) {
+	if (result != OMNIMODBUS_OK) {
 		return fail(client, result);
 	}
 	client->phase = CLEARING;
 	client->deadline_us = AT_ONCE;
-	return OMB_PENDING;
+	return OMNIMODBUS_PENDING;
 }
 
 /* How long the request takes on a serial line. */
-static uint64_t time_on_line(const struct omb_client *client)
+static uint64_t time_on_line(const struct omnimodbus_client *client)
 {
 	return (uint64_t)client->frame_length * client->transport->character_us;
 }
 
 /* Drops bytes that belong to no request. More of the same may still be on its way. */
-static void drop_from_line(struct omb_client *client, const struct omb_received *received,
-			   enum omb_result reason)
+static void drop_from_line(struct omnimodbus_client *client,
+			   const struct omnimodbus_received *received,
+			   enum omnimodbus_result reason)
 {
 	if (received->count > 0U || received->damaged) {
 		trace(client, false, reason, client->decoder.buffer, received->count);
@@ -476,13 +490,13 @@ static void drop_from_line(struct omb_client *client, const struct omb_received 
 
 /* The same as step_clearing() for a serial line, which must also be silent before a request (MSL
  * 2.5.1.1). */
-static enum omb_result step_clearing_line(struct omb_client *client, uint64_t now_us)
+static enum omnimodbus_result step_clearing_line(struct omnimodbus_client *client, uint64_t now_us)
 {
-	const struct omb_transport *transport = client->transport;
-	struct omb_received received = {0};
-	enum omb_result result = transport->ops->receive(transport->context, CHANNEL,
-							 client->decoder.buffer, OMB_RTU_FRAME_MAX,
-							 &received);
+	const struct omnimodbus_transport *transport = client->transport;
+	struct omnimodbus_received received = {0};
+	enum omnimodbus_result result =
+		transport->ops->receive(transport->context, CHANNEL, client->decoder.buffer,
+					OMNIMODBUS_RTU_FRAME_MAX, &received);
 	uint64_t free_us;
 
 	if (client->deadline_us == AT_ONCE) {
@@ -492,12 +506,12 @@ static enum omb_result step_clearing_line(struct omb_client *client, uint64_t no
 		client->limit_us = later(after(start_us, client->settings.reply_ms, REPLY_MS),
 					 start_us + 2U * (uint64_t)transport->piece_gap_us);
 	}
-	if (result != OMB_OK) {
+	if (result != OMNIMODBUS_OK) {
 		return fail_and_close(client, result);
 	}
-	drop_from_line(client, &received, OMB_ERROR_TIMEOUT);
+	drop_from_line(client, &received, OMNIMODBUS_ERROR_TIMEOUT);
 	if (now_us >= client->limit_us) {
-		return fail(client, OMB_ERROR_TIMEOUT);
+		return fail(client, OMNIMODBUS_ERROR_TIMEOUT);
 	}
 	free_us = client->last_byte_us +
 		  (client->unsettled ? transport->piece_gap_us : transport->silence_us);
@@ -508,109 +522,110 @@ static enum omb_result step_clearing_line(struct omb_client *client, uint64_t no
 		/* A driver with small buffers takes the last bytes only when the others have left. */
 		client->deadline_us = after(now_us, client->settings.reply_ms, REPLY_MS) +
 				      time_on_line(client);
-		return OMB_PENDING;
+		return OMNIMODBUS_PENDING;
 	}
 	client->deadline_us = free_us < client->limit_us ? free_us : client->limit_us;
-	return OMB_PENDING;
+	return OMNIMODBUS_PENDING;
 }
 
-static enum omb_result step_clearing(struct omb_client *client, uint64_t now_us)
+static enum omnimodbus_result step_clearing(struct omnimodbus_client *client, uint64_t now_us)
 {
-	struct omb_tcp_frame frame;
-	enum omb_result result = receive_frame(client, now_us, &frame);
+	struct omnimodbus_tcp_frame frame;
+	enum omnimodbus_result result = receive_frame(client, now_us, &frame);
 
 	if (client->deadline_us == AT_ONCE) {
 		client->deadline_us = after(now_us, client->settings.reply_ms, REPLY_MS);
 	}
-	if (result != OMB_OK) {
+	if (result != OMNIMODBUS_OK) {
 		return fail_and_close(client, result);
 	}
 	if (frame.pdu == NULL) {
 		/* A first part of a late reply may stay in the decoder; the rest completes it. */
 		client->phase = SENDING;
-		return OMB_PENDING;
+		return OMNIMODBUS_PENDING;
 	}
-	trace_received(client, OMB_ERROR_TIMEOUT, &frame);
+	trace_received(client, OMNIMODBUS_ERROR_TIMEOUT, &frame);
 	/* One message for each step. */
-	return now_us < client->deadline_us ? OMB_PENDING
-					    : fail_and_close(client, OMB_ERROR_TIMEOUT);
+	return now_us < client->deadline_us ? OMNIMODBUS_PENDING
+					    : fail_and_close(client, OMNIMODBUS_ERROR_TIMEOUT);
 }
 
-static enum omb_result step_sending(struct omb_client *client, uint64_t now_us)
+static enum omnimodbus_result step_sending(struct omnimodbus_client *client, uint64_t now_us)
 {
-	const struct omb_transport *transport = client->transport;
+	const struct omnimodbus_transport *transport = client->transport;
 	size_t count = 0U;
-	enum omb_result result = transport->ops->send(transport->context, CHANNEL,
-						      &client->frame[client->sent],
-						      client->frame_length - client->sent, &count);
+	enum omnimodbus_result result =
+		transport->ops->send(transport->context, CHANNEL, &client->frame[client->sent],
+				     client->frame_length - client->sent, &count);
 
-	if (result != OMB_OK) {
+	if (result != OMNIMODBUS_OK) {
 		return fail_and_close(client, result);
 	}
 	client->sent += count;
 	if (client->sent == client->frame_length) {
-		trace(client, true, OMB_OK, client->frame, client->frame_length);
+		trace(client, true, OMNIMODBUS_OK, client->frame, client->frame_length);
 		client->phase = LEAVING;
 		client->deadline_us = now_us + time_on_line(client);
 		client->limit_us =
 			after(client->deadline_us, client->settings.reply_ms, REPLY_MS);
-		return OMB_PENDING;
+		return OMNIMODBUS_PENDING;
 	}
 	/* The server has a part of the request, and the next one would continue it. */
-	return now_us < client->deadline_us ? OMB_PENDING
-					    : fail_and_close(client, OMB_ERROR_TIMEOUT);
+	return now_us < client->deadline_us ? OMNIMODBUS_PENDING
+					    : fail_and_close(client, OMNIMODBUS_ERROR_TIMEOUT);
 }
 
 /* Whether the request has left. On a serial line without an echo, what came before that is no reply,
  * so it is dropped. The order matters: bytes that were read before sent() was false came too early,
  * but when it is true, they can be the start of the reply, and stay. After many bytes, the next step
  * goes on, and it comes at once, because received bytes end the wait. */
-static enum omb_result has_left(struct omb_client *client, bool *left)
+static enum omnimodbus_result has_left(struct omnimodbus_client *client, bool *left)
 {
-	const struct omb_transport *transport = client->transport;
-	struct omb_received received = {0};
+	const struct omnimodbus_transport *transport = client->transport;
+	struct omnimodbus_received received = {0};
 	unsigned int rounds = 0U;
 
 	do {
 		if (is_serial(client) && !transport->local_echo) {
-			enum omb_result result = transport->ops->receive(
+			enum omnimodbus_result result = transport->ops->receive(
 				transport->context, CHANNEL, client->decoder.buffer,
-				omb_rtu_reply_missing(client->decoder.buffer, 0U), &received);
+				omnimodbus_rtu_reply_missing(client->decoder.buffer, 0U),
+				&received);
 
-			if (result != OMB_OK) {
+			if (result != OMNIMODBUS_OK) {
 				return result;
 			}
 		}
 		*left = transport->ops->sent(transport->context, CHANNEL);
 		if (!*left || received.damaged || is_broadcast(client)) {
-			drop_from_line(client, &received, OMB_ERROR_TIMEOUT);
+			drop_from_line(client, &received, OMNIMODBUS_ERROR_TIMEOUT);
 		} else if (received.count > 0U) {
 			client->decoder.length = received.count;
 			client->in_message = true;
 		}
 		rounds++;
 	} while (!*left && (received.count > 0U || received.damaged) && rounds < EARLY_ROUNDS);
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }
 
-static enum omb_result step_leaving(struct omb_client *client, uint64_t now_us)
+static enum omnimodbus_result step_leaving(struct omnimodbus_client *client, uint64_t now_us)
 {
-	const struct omb_transport *transport = client->transport;
+	const struct omnimodbus_transport *transport = client->transport;
 	bool left;
-	enum omb_result result = has_left(client, &left);
+	enum omnimodbus_result result = has_left(client, &left);
 
-	if (result != OMB_OK) {
+	if (result != OMNIMODBUS_OK) {
 		return fail_and_close(client, result);
 	}
 	if (!left) {
 		if (now_us >= client->limit_us) {
 			/* The request could still leave at any time; closing discards it. */
-			return fail_and_close(client, OMB_ERROR_TIMEOUT);
+			return fail_and_close(client, OMNIMODBUS_ERROR_TIMEOUT);
 		}
 		if (now_us >= client->deadline_us) {
 			client->deadline_us = now_us + SENT_AGAIN_US;
 		}
-		return OMB_PENDING;
+		return OMNIMODBUS_PENDING;
 	}
 	client->phase = RECEIVING;
 	if (is_serial(client)) {
@@ -620,11 +635,11 @@ static enum omb_result step_leaving(struct omb_client *client, uint64_t now_us)
 	client->reply_deadline_us =
 		is_broadcast(client) ? after(now_us, client->settings.broadcast_ms, BROADCAST_MS)
 				     : after(now_us, client->settings.reply_ms, REPLY_MS);
-	return OMB_PENDING;
+	return OMNIMODBUS_PENDING;
 }
 
 /* When the message that has begun must end or go on. */
-static uint64_t message_deadline(const struct omb_client *client)
+static uint64_t message_deadline(const struct omnimodbus_client *client)
 {
 	uint64_t whole = after(client->message_start_us, client->settings.whole_reply_ms,
 			       WHOLE_REPLY_MS);
@@ -639,7 +654,7 @@ static uint64_t message_deadline(const struct omb_client *client)
 /* After a late reply to another request, when the time for the reply is over. The program may have
  * stepped late, and the right reply may wait behind the late one. So the next step looks once more,
  * but not for ever: late replies may come faster than the steps. */
-static bool may_look_once_more(struct omb_client *client, uint64_t now_us)
+static bool may_look_once_more(struct omnimodbus_client *client, uint64_t now_us)
 {
 	if (client->overtime_end_us == 0U) {
 		client->overtime_end_us =
@@ -648,44 +663,46 @@ static bool may_look_once_more(struct omb_client *client, uint64_t now_us)
 	return now_us < client->overtime_end_us;
 }
 
-static enum omb_result step_receiving(struct omb_client *client, uint64_t now_us)
+static enum omnimodbus_result step_receiving(struct omnimodbus_client *client, uint64_t now_us)
 {
-	struct omb_tcp_frame frame;
-	enum omb_result result = receive_frame(client, now_us, &frame);
+	struct omnimodbus_tcp_frame frame;
+	enum omnimodbus_result result = receive_frame(client, now_us, &frame);
 
-	if (result != OMB_OK) {
+	if (result != OMNIMODBUS_OK) {
 		return fail_and_close(client, result);
 	}
-	if (omb_tcp_reply_matches(&frame, client->transaction)) {
+	if (omnimodbus_tcp_reply_matches(&frame, client->transaction)) {
 		bool valid;
 
 		result = take_reply(client, frame.pdu, frame.pdu_length);
-		valid = result == OMB_OK || is_exception(result);
-		trace_received(client, valid ? OMB_OK : result, &frame);
+		valid = result == OMNIMODBUS_OK || is_exception(result);
+		trace_received(client, valid ? OMNIMODBUS_OK : result, &frame);
 		return valid ? finish(client, result) : fail(client, result);
 	}
 	if (frame.pdu != NULL) {
-		trace_received(client, OMB_ERROR_TIMEOUT, &frame);
+		trace_received(client, OMNIMODBUS_ERROR_TIMEOUT, &frame);
 		if (now_us >= client->reply_deadline_us && may_look_once_more(client, now_us)) {
 			client->deadline_us = AT_ONCE;
-			return OMB_PENDING;
+			return OMNIMODBUS_PENDING;
 		}
 	}
 	client->deadline_us =
 		client->in_message ? message_deadline(client) : client->reply_deadline_us;
 	if (now_us < client->deadline_us) {
-		return OMB_PENDING;
+		return OMNIMODBUS_PENDING;
 	}
 	/* After a part of a reply, nobody knows when the rest comes. Without one, the transaction
 	 * identifier tells a late reply apart, so the connection is still good (MTG 4.4.1.3). A
 	 * chosen identifier does not: the automatic ones may meet it again. */
-	return client->in_message || client->chosen ? fail_and_close(client, OMB_ERROR_TIMEOUT)
-						    : fail(client, OMB_ERROR_TIMEOUT);
+	return client->in_message || client->chosen
+		       ? fail_and_close(client, OMNIMODBUS_ERROR_TIMEOUT)
+		       : fail(client, OMNIMODBUS_ERROR_TIMEOUT);
 }
 
 /* The request fails because of what came on the serial line. RTU has no transaction identifier, so
  * nothing may be sent while the right reply can still come (MSL 2.4.1). */
-static enum omb_result fail_on_line(struct omb_client *client, enum omb_result result)
+static enum omnimodbus_result fail_on_line(struct omnimodbus_client *client,
+					   enum omnimodbus_result result)
 {
 	trace(client, false, result, client->decoder.buffer, client->decoder.length);
 	end_message(client);
@@ -695,32 +712,33 @@ static enum omb_result fail_on_line(struct omb_client *client, enum omb_result r
 }
 
 /* How many bytes the echo or the reply still needs, or could have. */
-static size_t missing_on_line(const struct omb_client *client)
+static size_t missing_on_line(const struct omnimodbus_client *client)
 {
-	const struct omb_tcp_decoder *message = &client->decoder;
+	const struct omnimodbus_tcp_decoder *message = &client->decoder;
 	size_t missing;
 
 	if (client->echo_open) {
 		return client->frame_length - message->length;
 	}
-	missing = omb_rtu_reply_missing(message->buffer, message->length);
-	return missing == OMB_RTU_LENGTH_UNKNOWN ? OMB_RTU_FRAME_MAX - message->length : missing;
+	missing = omnimodbus_rtu_reply_missing(message->buffer, message->length);
+	return missing == OMNIMODBUS_RTU_LENGTH_UNKNOWN ? OMNIMODBUS_RTU_FRAME_MAX - message->length
+							: missing;
 }
 
 /* Receives up to the end of the echo or of the reply, but no byte of what follows. *missing is 0
- * at this end. OMB_ERROR_LINE: a damaged character or a wrong echo. */
-static enum omb_result receive_on_line(struct omb_client *client, size_t *missing)
+ * at this end. OMNIMODBUS_ERROR_LINE: a damaged character or a wrong echo. */
+static enum omnimodbus_result receive_on_line(struct omnimodbus_client *client, size_t *missing)
 {
-	const struct omb_transport *transport = client->transport;
-	struct omb_tcp_decoder *message = &client->decoder;
+	const struct omnimodbus_transport *transport = client->transport;
+	struct omnimodbus_tcp_decoder *message = &client->decoder;
 
 	while ((*missing = missing_on_line(client)) > 0U) {
-		struct omb_received received = {0};
-		enum omb_result result = transport->ops->receive(
+		struct omnimodbus_received received = {0};
+		enum omnimodbus_result result = transport->ops->receive(
 			transport->context, CHANNEL, &message->buffer[message->length], *missing,
 			&received);
 
-		if (result != OMB_OK || (received.count == 0U && !received.damaged)) {
+		if (result != OMNIMODBUS_OK || (received.count == 0U && !received.damaged)) {
 			return result;
 		}
 		message->length += received.count;
@@ -729,22 +747,22 @@ static enum omb_result receive_on_line(struct omb_client *client, size_t *missin
 		if (received.damaged ||
 		    (client->echo_open &&
 		     memcmp(message->buffer, client->frame, message->length) != 0)) {
-			return OMB_ERROR_LINE;
+			return OMNIMODBUS_ERROR_LINE;
 		}
 	}
-	return OMB_OK;
+	return OMNIMODBUS_OK;
 }
 
 /* A frame has ended. */
-static enum omb_result take_from_line(struct omb_client *client, uint64_t now_us)
+static enum omnimodbus_result take_from_line(struct omnimodbus_client *client, uint64_t now_us)
 {
 	const uint8_t *pdu;
 	size_t pdu_length;
-	enum omb_result result =
-		omb_rtu_reply_check(client->decoder.buffer, client->decoder.length,
-				    client->frame[0], &pdu, &pdu_length);
+	enum omnimodbus_result result =
+		omnimodbus_rtu_reply_check(client->decoder.buffer, client->decoder.length,
+					   client->frame[0], &pdu, &pdu_length);
 
-	if (result == OMB_ERROR_UNIT_MISMATCH) {
+	if (result == OMNIMODBUS_ERROR_UNIT_MISMATCH) {
 		/* The wait goes on (MSL 2.4.1), and the right reply may be there already. */
 		trace(client, false, result, client->decoder.buffer, client->decoder.length);
 		end_message(client);
@@ -752,57 +770,58 @@ static enum omb_result take_from_line(struct omb_client *client, uint64_t now_us
 		client->unsettled = true;
 		client->deadline_us = AT_ONCE;
 		return now_us < client->reply_deadline_us || may_look_once_more(client, now_us)
-			       ? OMB_PENDING
+			       ? OMNIMODBUS_PENDING
 			       : fail(client, result);
 	}
-	if (result == OMB_OK) {
+	if (result == OMNIMODBUS_OK) {
 		result = take_reply(client, pdu, pdu_length);
 	}
-	if (result != OMB_OK && !is_exception(result)) {
+	if (result != OMNIMODBUS_OK && !is_exception(result)) {
 		return fail_on_line(client, result);
 	}
-	trace(client, false, OMB_OK, client->decoder.buffer, client->decoder.length);
+	trace(client, false, OMNIMODBUS_OK, client->decoder.buffer, client->decoder.length);
 	end_message(client);
 	client->unsettled = false;
 	return finish(client, result);
 }
 
 /* The wait after a broadcast. No slave replies, so every byte is dropped. */
-static enum omb_result step_after_broadcast(struct omb_client *client, uint64_t now_us)
+static enum omnimodbus_result step_after_broadcast(struct omnimodbus_client *client,
+						   uint64_t now_us)
 {
-	const struct omb_transport *transport = client->transport;
-	struct omb_received received = {0};
-	enum omb_result result = transport->ops->receive(transport->context, CHANNEL,
-							 client->decoder.buffer, OMB_RTU_FRAME_MAX,
-							 &received);
+	const struct omnimodbus_transport *transport = client->transport;
+	struct omnimodbus_received received = {0};
+	enum omnimodbus_result result =
+		transport->ops->receive(transport->context, CHANNEL, client->decoder.buffer,
+					OMNIMODBUS_RTU_FRAME_MAX, &received);
 
-	if (result != OMB_OK) {
+	if (result != OMNIMODBUS_OK) {
 		return fail_and_close(client, result);
 	}
-	drop_from_line(client, &received, OMB_ERROR_UNIT_MISMATCH);
+	drop_from_line(client, &received, OMNIMODBUS_ERROR_UNIT_MISMATCH);
 	client->deadline_us = client->reply_deadline_us;
 	if (now_us < client->deadline_us) {
-		return OMB_PENDING;
+		return OMNIMODBUS_PENDING;
 	}
 	if (client->raw) {
 		*client->reply_length = 0U;
 	}
-	return finish(client, OMB_OK);
+	return finish(client, OMNIMODBUS_OK);
 }
 
-static enum omb_result step_receiving_line(struct omb_client *client, uint64_t now_us)
+static enum omnimodbus_result step_receiving_line(struct omnimodbus_client *client, uint64_t now_us)
 {
 	size_t missing;
-	enum omb_result result;
+	enum omnimodbus_result result;
 
 	if (!client->echo_open && is_broadcast(client)) {
 		return step_after_broadcast(client, now_us);
 	}
 	result = receive_on_line(client, &missing);
-	if (result == OMB_ERROR_LINE) {
+	if (result == OMNIMODBUS_ERROR_LINE) {
 		return fail_on_line(client, result);
 	}
-	if (result != OMB_OK) {
+	if (result != OMNIMODBUS_OK) {
 		return fail_and_close(client, result);
 	}
 	if (missing > 0U && client->in_message) {
@@ -810,75 +829,77 @@ static enum omb_result step_receiving_line(struct omb_client *client, uint64_t n
 		if (now_us < client->deadline_us && client->overtime_end_us != 0U) {
 			/* After a frame of another unit, the next one gets no time of its own. */
 			if (now_us >= client->overtime_end_us) {
-				return fail_on_line(client, OMB_ERROR_UNIT_MISMATCH);
+				return fail_on_line(client, OMNIMODBUS_ERROR_UNIT_MISMATCH);
 			}
 			if (client->overtime_end_us < client->deadline_us) {
 				client->deadline_us = client->overtime_end_us;
 			}
 		}
 		if (now_us < client->deadline_us) {
-			return OMB_PENDING;
+			return OMNIMODBUS_PENDING;
 		}
 		if (client->echo_open) {
-			return fail_on_line(client, OMB_ERROR_LINE);
+			return fail_on_line(client, OMNIMODBUS_ERROR_LINE);
 		}
 		/* Only a reply of unknown length ends at a pause. */
-		if (omb_rtu_reply_missing(client->decoder.buffer, client->decoder.length) !=
-		    OMB_RTU_LENGTH_UNKNOWN) {
-			return fail_on_line(client, OMB_ERROR_MALFORMED);
+		if (omnimodbus_rtu_reply_missing(client->decoder.buffer, client->decoder.length) !=
+		    OMNIMODBUS_RTU_LENGTH_UNKNOWN) {
+			return fail_on_line(client, OMNIMODBUS_ERROR_MALFORMED);
 		}
 		return take_from_line(client, now_us);
 	}
 	if (missing > 0U) {
 		client->deadline_us = client->reply_deadline_us;
 		if (now_us < client->deadline_us) {
-			return OMB_PENDING;
+			return OMNIMODBUS_PENDING;
 		}
 		if (is_broadcast(client)) {
 			/* Without its echo. Nobody would reply either, so this is no error. */
 			client->echo_open = false;
 			return step_after_broadcast(client, now_us);
 		}
-		return fail(client, client->other_unit ? OMB_ERROR_UNIT_MISMATCH : OMB_ERROR_TIMEOUT);
+		return fail(client, client->other_unit ? OMNIMODBUS_ERROR_UNIT_MISMATCH
+						       : OMNIMODBUS_ERROR_TIMEOUT);
 	}
 	if (client->echo_open) {
 		client->echo_open = false;
 		end_message(client);
 		client->deadline_us = AT_ONCE;
-		return OMB_PENDING;
+		return OMNIMODBUS_PENDING;
 	}
 	return take_from_line(client, now_us);
 }
 
 /* What a phase waits for. A serial port can almost always take bytes, so only SENDING wants that. */
-static unsigned int events_of(const struct omb_client *client)
+static unsigned int events_of(const struct omnimodbus_client *client)
 {
 	switch (client->phase) {
 	case CONNECTING:
 	case SENDING:
-		return OMB_WANT_SEND;
+		return OMNIMODBUS_WANT_SEND;
 	case CLEARING:
-		return is_serial(client) ? OMB_WANT_RECEIVE : OMB_WANT_RECEIVE | OMB_WANT_SEND;
+		return is_serial(client) ? OMNIMODBUS_WANT_RECEIVE
+					 : OMNIMODBUS_WANT_RECEIVE | OMNIMODBUS_WANT_SEND;
 	case LEAVING:
 		/* An echo stays in the system until the request has left. */
-		return client->transport->local_echo ? 0U : OMB_WANT_RECEIVE;
+		return client->transport->local_echo ? 0U : OMNIMODBUS_WANT_RECEIVE;
 	case RECEIVING:
-		return OMB_WANT_RECEIVE;
+		return OMNIMODBUS_WANT_RECEIVE;
 	default:
 		return 0U;
 	}
 }
 
-enum omb_result omb_client_step(struct omb_client *client)
+enum omnimodbus_result omnimodbus_client_step(struct omnimodbus_client *client)
 {
-	const struct omb_transport *transport = client->transport;
-	enum omb_result result;
+	const struct omnimodbus_transport *transport = client->transport;
+	enum omnimodbus_result result;
 	uint64_t now_us;
 	bool serial;
 	int phase;
 
 	if (client->phase == IDLE) {
-		return OMB_ERROR_ARGUMENT;
+		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
 	now_us = transport->ops->now_us(transport->context);
 	serial = is_serial(client);
@@ -897,178 +918,189 @@ enum omb_result omb_client_step(struct omb_client *client)
 			result = serial ? step_receiving_line(client, now_us)
 					: step_receiving(client, now_us);
 		}
-	} while (result == OMB_PENDING && client->phase > phase);
+	} while (result == OMNIMODBUS_PENDING && client->phase > phase);
 	transport->ops->want(transport->context, CHANNEL,
-			     result == OMB_PENDING ? events_of(client) : 0U);
+			     result == OMNIMODBUS_PENDING ? events_of(client) : 0U);
 	return result;
 }
 
-uint64_t omb_client_deadline(const struct omb_client *client)
+uint64_t omnimodbus_client_deadline(const struct omnimodbus_client *client)
 {
-	return client->phase == IDLE ? OMB_NEVER : client->deadline_us;
+	return client->phase == IDLE ? OMNIMODBUS_NEVER : client->deadline_us;
 }
 
 /* The blocking form. */
-static enum omb_result run(struct omb_client *client, const struct omb_request *request)
+static enum omnimodbus_result run(struct omnimodbus_client *client,
+				  const struct omnimodbus_request *request)
 {
-	enum omb_result result = omb_client_start(client, request);
+	enum omnimodbus_result result = omnimodbus_client_start(client, request);
 
-	if (result != OMB_OK) {
+	if (result != OMNIMODBUS_OK) {
 		return result;
 	}
-	while ((result = omb_client_step(client)) == OMB_PENDING) {
-		const struct omb_transport *transport = client->transport;
+	while ((result = omnimodbus_client_step(client)) == OMNIMODBUS_PENDING) {
+		const struct omnimodbus_transport *transport = client->transport;
 
-		transport->ops->wait(transport->context, omb_client_deadline(client));
+		transport->ops->wait(transport->context, omnimodbus_client_deadline(client));
 	}
 	return result;
 }
 
-enum omb_result omb_read_coils(struct omb_client *client, uint8_t unit, uint16_t address,
-			       uint16_t quantity, uint8_t *bits)
+enum omnimodbus_result omnimodbus_read_coils(struct omnimodbus_client *client, uint8_t unit,
+					     uint16_t address, uint16_t quantity, uint8_t *bits)
 {
-	const struct omb_request request = {.unit = unit,
-					    .function = OMB_READ_COILS,
-					    .address = address,
-					    .quantity = quantity,
-					    .bits = bits};
+	const struct omnimodbus_request request = {.unit = unit,
+						   .function = OMNIMODBUS_READ_COILS,
+						   .address = address,
+						   .quantity = quantity,
+						   .bits = bits};
 
 	return run(client, &request);
 }
 
-enum omb_result omb_read_discrete_inputs(struct omb_client *client, uint8_t unit, uint16_t address,
-					 uint16_t quantity, uint8_t *bits)
+enum omnimodbus_result omnimodbus_read_discrete_inputs(struct omnimodbus_client *client,
+						       uint8_t unit, uint16_t address,
+						       uint16_t quantity, uint8_t *bits)
 {
-	const struct omb_request request = {.unit = unit,
-					    .function = OMB_READ_DISCRETE_INPUTS,
-					    .address = address,
-					    .quantity = quantity,
-					    .bits = bits};
+	const struct omnimodbus_request request = {.unit = unit,
+						   .function = OMNIMODBUS_READ_DISCRETE_INPUTS,
+						   .address = address,
+						   .quantity = quantity,
+						   .bits = bits};
 
 	return run(client, &request);
 }
 
-enum omb_result omb_read_holding_registers(struct omb_client *client, uint8_t unit,
-					   uint16_t address, uint16_t quantity, uint16_t *registers)
+enum omnimodbus_result omnimodbus_read_holding_registers(struct omnimodbus_client *client,
+							 uint8_t unit, uint16_t address,
+							 uint16_t quantity, uint16_t *registers)
 {
-	const struct omb_request request = {.unit = unit,
-					    .function = OMB_READ_HOLDING_REGISTERS,
-					    .address = address,
-					    .quantity = quantity,
-					    .registers = registers};
+	const struct omnimodbus_request request = {.unit = unit,
+						   .function = OMNIMODBUS_READ_HOLDING_REGISTERS,
+						   .address = address,
+						   .quantity = quantity,
+						   .registers = registers};
 
 	return run(client, &request);
 }
 
-enum omb_result omb_read_input_registers(struct omb_client *client, uint8_t unit, uint16_t address,
-					 uint16_t quantity, uint16_t *registers)
+enum omnimodbus_result omnimodbus_read_input_registers(struct omnimodbus_client *client,
+						       uint8_t unit, uint16_t address,
+						       uint16_t quantity, uint16_t *registers)
 {
-	const struct omb_request request = {.unit = unit,
-					    .function = OMB_READ_INPUT_REGISTERS,
-					    .address = address,
-					    .quantity = quantity,
-					    .registers = registers};
+	const struct omnimodbus_request request = {.unit = unit,
+						   .function = OMNIMODBUS_READ_INPUT_REGISTERS,
+						   .address = address,
+						   .quantity = quantity,
+						   .registers = registers};
 
 	return run(client, &request);
 }
 
-enum omb_result omb_write_coil(struct omb_client *client, uint8_t unit, uint16_t address, bool on)
+enum omnimodbus_result omnimodbus_write_coil(struct omnimodbus_client *client, uint8_t unit,
+					     uint16_t address, bool on)
 {
 	const uint8_t bit = on ? 1U : 0U;
-	const struct omb_request request = {.unit = unit,
-					    .function = OMB_WRITE_SINGLE_COIL,
-					    .address = address,
-					    .write_bits = &bit};
+	const struct omnimodbus_request request = {.unit = unit,
+						   .function = OMNIMODBUS_WRITE_SINGLE_COIL,
+						   .address = address,
+						   .write_bits = &bit};
 
 	return run(client, &request);
 }
 
-enum omb_result omb_write_register(struct omb_client *client, uint8_t unit, uint16_t address,
-				   uint16_t value)
+enum omnimodbus_result omnimodbus_write_register(struct omnimodbus_client *client, uint8_t unit,
+						 uint16_t address, uint16_t value)
 {
-	const struct omb_request request = {.unit = unit,
-					    .function = OMB_WRITE_SINGLE_REGISTER,
-					    .address = address,
-					    .write_registers = &value};
+	const struct omnimodbus_request request = {.unit = unit,
+						   .function = OMNIMODBUS_WRITE_SINGLE_REGISTER,
+						   .address = address,
+						   .write_registers = &value};
 
 	return run(client, &request);
 }
 
-enum omb_result omb_write_coils(struct omb_client *client, uint8_t unit, uint16_t address,
-				uint16_t quantity, const uint8_t *bits)
+enum omnimodbus_result omnimodbus_write_coils(struct omnimodbus_client *client, uint8_t unit,
+					      uint16_t address, uint16_t quantity,
+					      const uint8_t *bits)
 {
-	const struct omb_request request = {.unit = unit,
-					    .function = OMB_WRITE_MULTIPLE_COILS,
-					    .address = address,
-					    .quantity = quantity,
-					    .write_bits = bits};
+	const struct omnimodbus_request request = {.unit = unit,
+						   .function = OMNIMODBUS_WRITE_MULTIPLE_COILS,
+						   .address = address,
+						   .quantity = quantity,
+						   .write_bits = bits};
 
 	return run(client, &request);
 }
 
-enum omb_result omb_write_registers(struct omb_client *client, uint8_t unit, uint16_t address,
-				    uint16_t quantity, const uint16_t *registers)
+enum omnimodbus_result omnimodbus_write_registers(struct omnimodbus_client *client, uint8_t unit,
+						  uint16_t address, uint16_t quantity,
+						  const uint16_t *registers)
 {
-	const struct omb_request request = {.unit = unit,
-					    .function = OMB_WRITE_MULTIPLE_REGISTERS,
-					    .address = address,
-					    .quantity = quantity,
-					    .write_registers = registers};
+	const struct omnimodbus_request request = {.unit = unit,
+						   .function = OMNIMODBUS_WRITE_MULTIPLE_REGISTERS,
+						   .address = address,
+						   .quantity = quantity,
+						   .write_registers = registers};
 
 	return run(client, &request);
 }
 
-enum omb_result omb_report_server_id(struct omb_client *client, uint8_t unit, uint8_t *data,
-				     size_t size, size_t *length)
+enum omnimodbus_result omnimodbus_report_server_id(struct omnimodbus_client *client, uint8_t unit,
+						   uint8_t *data, size_t size, size_t *length)
 {
-	const struct omb_request request = {.unit = unit,
-					    .function = OMB_REPORT_SERVER_ID,
-					    .reply = data,
-					    .reply_size = size,
-					    .reply_length = length};
+	const struct omnimodbus_request request = {.unit = unit,
+						   .function = OMNIMODBUS_REPORT_SERVER_ID,
+						   .reply = data,
+						   .reply_size = size,
+						   .reply_length = length};
 
 	return run(client, &request);
 }
 
-enum omb_result omb_mask_write_register(struct omb_client *client, uint8_t unit, uint16_t address,
-					uint16_t and_mask, uint16_t or_mask)
+enum omnimodbus_result omnimodbus_mask_write_register(struct omnimodbus_client *client,
+						      uint8_t unit, uint16_t address,
+						      uint16_t and_mask, uint16_t or_mask)
 {
-	const struct omb_request request = {.unit = unit,
-					    .function = OMB_MASK_WRITE_REGISTER,
-					    .address = address,
-					    .and_mask = and_mask,
-					    .or_mask = or_mask};
+	const struct omnimodbus_request request = {.unit = unit,
+						   .function = OMNIMODBUS_MASK_WRITE_REGISTER,
+						   .address = address,
+						   .and_mask = and_mask,
+						   .or_mask = or_mask};
 
 	return run(client, &request);
 }
 
-enum omb_result omb_write_read_registers(struct omb_client *client, uint8_t unit,
-					 uint16_t write_address, uint16_t write_quantity,
-					 const uint16_t *write_registers, uint16_t read_address,
-					 uint16_t read_quantity, uint16_t *registers)
+enum omnimodbus_result omnimodbus_write_read_registers(struct omnimodbus_client *client,
+						       uint8_t unit, uint16_t write_address,
+						       uint16_t write_quantity,
+						       const uint16_t *write_registers,
+						       uint16_t read_address,
+						       uint16_t read_quantity, uint16_t *registers)
 {
-	const struct omb_request request = {.unit = unit,
-					    .function = OMB_READ_WRITE_REGISTERS,
-					    .address = read_address,
-					    .quantity = read_quantity,
-					    .write_address = write_address,
-					    .write_quantity = write_quantity,
-					    .write_registers = write_registers,
-					    .registers = registers};
+	const struct omnimodbus_request request = {.unit = unit,
+						   .function = OMNIMODBUS_READ_WRITE_REGISTERS,
+						   .address = read_address,
+						   .quantity = read_quantity,
+						   .write_address = write_address,
+						   .write_quantity = write_quantity,
+						   .write_registers = write_registers,
+						   .registers = registers};
 
 	return run(client, &request);
 }
 
-enum omb_result omb_raw_request(struct omb_client *client, uint8_t unit, const uint8_t *request,
-				size_t request_length, uint8_t *reply, size_t reply_size,
-				size_t *reply_length)
+enum omnimodbus_result omnimodbus_raw_request(struct omnimodbus_client *client, uint8_t unit,
+					      const uint8_t *request, size_t request_length,
+					      uint8_t *reply, size_t reply_size,
+					      size_t *reply_length)
 {
-	const struct omb_request raw = {.unit = unit,
-					.raw = request,
-					.raw_length = request_length,
-					.reply = reply,
-					.reply_size = reply_size,
-					.reply_length = reply_length};
+	const struct omnimodbus_request raw = {.unit = unit,
+					       .raw = request,
+					       .raw_length = request_length,
+					       .reply = reply,
+					       .reply_size = reply_size,
+					       .reply_length = reply_length};
 
 	return run(client, &raw);
 }

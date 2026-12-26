@@ -14,7 +14,7 @@ static struct fake_server server;
 static struct guarded request_block;
 static struct guarded reply_block;
 static uint8_t *reply;
-static const struct omb_address peer = {4U, {192, 0, 2, 7}, 50123U, 0U};
+static const struct omnimodbus_address peer = {4U, {192, 0, 2, 7}, 50123U, 0U};
 
 static void reset(void)
 {
@@ -28,16 +28,16 @@ static void fail_call(unsigned int call, uint8_t code)
 	server.failing_code = code;
 }
 
-static size_t handle_with(const struct omb_server_callbacks *callbacks, const uint8_t *request,
-			  size_t length)
+static size_t handle_with(const struct omnimodbus_server_callbacks *callbacks,
+			  const uint8_t *request, size_t length)
 {
-	const struct omb_access access = {.context = &server, .unit = 17U, .peer = &peer};
+	const struct omnimodbus_access access = {.context = &server, .unit = 17U, .peer = &peer};
 
-	reply = guarded_space(&reply_block, OMB_PDU_MAX);
-	memset(reply, 0xEE, OMB_PDU_MAX);
-	return omb_server_reply(callbacks, &access,
-				guarded_copy(&request_block, request, length), length, reply,
-				OMB_PDU_MAX);
+	reply = guarded_space(&reply_block, OMNIMODBUS_PDU_MAX);
+	memset(reply, 0xEE, OMNIMODBUS_PDU_MAX);
+	return omnimodbus_server_reply(callbacks, &access,
+				       guarded_copy(&request_block, request, length), length, reply,
+				       OMNIMODBUS_PDU_MAX);
 }
 
 static size_t handle(const uint8_t *request, size_t length)
@@ -81,7 +81,7 @@ static size_t make_request(uint8_t *request, uint8_t function, uint16_t address,
 	if (function <= 4U) {
 		return 5U;
 	}
-	bytes = function == 15U ? OMB_BITS_TO_BYTES(quantity) : quantity * 2U;
+	bytes = function == 15U ? OMNIMODBUS_BITS_TO_BYTES(quantity) : quantity * 2U;
 	request[5] = (uint8_t)bytes;
 	return 6U + (bytes > 255U ? 255U : bytes);
 }
@@ -123,8 +123,8 @@ static void reads_have_the_formats_of_the_specification(void)
 	const uint8_t input[] = {0x04, 0x02, 0x8E, 0x07};
 
 	reset();
-	set_bits(server.bits[OMB_COILS], 37U, &coils[2], 21U);
-	set_bits(server.bits[OMB_DISCRETE_INPUTS], 310U, &inputs[2], 20U);
+	set_bits(server.bits[OMNIMODBUS_COILS], 37U, &coils[2], 21U);
+	set_bits(server.bits[OMNIMODBUS_DISCRETE_INPUTS], 310U, &inputs[2], 20U);
 	server.registers[0][528] = 0x91C4;
 	server.registers[0][530] = 0x0137;
 	server.registers[1][33] = 0x8E07;
@@ -152,11 +152,11 @@ static void writes_have_the_formats_of_the_specification(void)
 
 	reset();
 	CHECK_REPLY(write_coil, write_coil);
-	CHECK_INT(server.bits[OMB_COILS][213], 1);
+	CHECK_INT(server.bits[OMNIMODBUS_COILS][213], 1);
 	CHECK_REPLY(write_register, write_register);
 	CHECK_INT(server.registers[0][41], 0x9B02);
 	CHECK_REPLY(write_coils, coils_written);
-	CHECK_BYTES(&server.bits[OMB_COILS][70], states, sizeof(states));
+	CHECK_BYTES(&server.bits[OMNIMODBUS_COILS][70], states, sizeof(states));
 	CHECK_REPLY(write_registers, registers_written);
 	CHECK_INT(server.registers[0][41], 0x00C3);
 	CHECK_INT(server.registers[0][42], 0x8001);
@@ -170,9 +170,9 @@ static void a_coil_is_switched_off(void)
 	const uint8_t request[] = {0x05, 0x00, 0xD5, 0x00, 0x00};
 
 	reset();
-	server.bits[OMB_COILS][213] = 1U;
+	server.bits[OMNIMODBUS_COILS][213] = 1U;
 	CHECK_REPLY(request, request);
-	CHECK_INT(server.bits[OMB_COILS][213], 0);
+	CHECK_INT(server.bits[OMNIMODBUS_COILS][213], 0);
 }
 
 static void a_mask_write_has_the_format_of_the_specification(void)
@@ -223,7 +223,7 @@ static void the_server_id_comes_from_the_caller(void)
 	const uint8_t request[] = {0x11};
 	const uint8_t id[] = {0x01, 0xFF, 0x12, 0x34, 0x56};
 	const uint8_t expected[] = {0x11, 0x05, 0x01, 0xFF, 0x12, 0x34, 0x56};
-	static uint8_t longest[OMB_PDU_MAX - 2U];
+	static uint8_t longest[OMNIMODBUS_PDU_MAX - 2U];
 
 	reset();
 	server.server_id = id;
@@ -232,8 +232,8 @@ static void the_server_id_comes_from_the_caller(void)
 	memset(longest, 0x55, sizeof(longest));
 	server.server_id = longest;
 	server.server_id_length = sizeof(longest);
-	CHECK_INT(handle(request, 1U), OMB_PDU_MAX);
-	CHECK_INT(reply[1], OMB_PDU_MAX - 2U);
+	CHECK_INT(handle(request, 1U), OMNIMODBUS_PDU_MAX);
+	CHECK_INT(reply[1], OMNIMODBUS_PDU_MAX - 2U);
 	CHECK_BYTES(&reply[2], longest, sizeof(longest));
 	server.server_id_length = sizeof(longest) + 1U;
 	CHECK_INT(exception_of(request, 1U), 4);
@@ -294,7 +294,7 @@ static void a_missing_callback_gives_exception_1(void)
 		const uint8_t *request = requests[i].data;
 
 		for (unsigned int missing = 0U; missing <= ALL; missing++) {
-			struct omb_server_callbacks callbacks = fake_callbacks;
+			struct omnimodbus_server_callbacks callbacks = fake_callbacks;
 
 			callbacks.read_bits = missing & READ_BITS ? NULL : fake_read_bits;
 			callbacks.read_registers =
@@ -571,11 +571,12 @@ static void each_callback_of_codes_22_and_23_can_refuse(void)
 }
 
 /* A table that ends at address 9, as a callback of an application checks it. */
-static uint8_t read_ten_registers(const struct omb_access *access, enum omb_table table,
-				  uint16_t address, uint16_t quantity, uint16_t *registers)
+static uint8_t read_ten_registers(const struct omnimodbus_access *access,
+				  enum omnimodbus_table table, uint16_t address, uint16_t quantity,
+				  uint16_t *registers)
 {
 	if ((uint32_t)address + quantity > 10U) {
-		return OMB_ILLEGAL_DATA_ADDRESS;
+		return OMNIMODBUS_ILLEGAL_DATA_ADDRESS;
 	}
 	return fake_read_registers(access, table, address, quantity, registers);
 }
@@ -583,7 +584,7 @@ static uint8_t read_ten_registers(const struct omb_access *access, enum omb_tabl
 /* APS 6.17, figure 27: exception 2 comes before the write. */
 static void a_refused_read_of_code_23_leaves_the_registers_unwritten(void)
 {
-	struct omb_server_callbacks callbacks = fake_callbacks;
+	struct omnimodbus_server_callbacks callbacks = fake_callbacks;
 	uint8_t request[300];
 	size_t length = make_read_write(request, 9, 2, 0, 1);
 
@@ -603,8 +604,8 @@ static void unused_bits_of_the_client_do_not_reach_the_table(void)
 
 	reset();
 	CHECK_INT(exception_of(request, sizeof(request)), 0);
-	CHECK_INT(server.bits[OMB_COILS][2], 1);
-	CHECK_INT(server.bits[OMB_COILS][3], 0);
+	CHECK_INT(server.bits[OMNIMODBUS_COILS][2], 1);
+	CHECK_INT(server.bits[OMNIMODBUS_COILS][3], 0);
 }
 
 struct refused_write {
@@ -612,7 +613,7 @@ struct refused_write {
 	uint16_t quantity;
 };
 
-static uint8_t refuse_registers(const struct omb_access *access, uint16_t address,
+static uint8_t refuse_registers(const struct omnimodbus_access *access, uint16_t address,
 				uint16_t quantity, const uint16_t *registers)
 {
 	struct refused_write *write = access->context;
@@ -621,21 +622,22 @@ static uint8_t refuse_registers(const struct omb_access *access, uint16_t addres
 	(void)registers;
 	write->calls++;
 	write->quantity = quantity;
-	return OMB_ILLEGAL_FUNCTION;
+	return OMNIMODBUS_ILLEGAL_FUNCTION;
 }
 
 /* So a callback that refuses can leave the whole block unwritten. */
 static void a_refused_block_write_is_one_call(void)
 {
-	const struct omb_server_callbacks callbacks = {.write_registers = refuse_registers};
+	const struct omnimodbus_server_callbacks callbacks = {.write_registers = refuse_registers};
 	const uint8_t expected[] = {0x90, 0x01};
 	struct refused_write write = {0};
-	const struct omb_access access = {.context = &write};
+	const struct omnimodbus_access access = {.context = &write};
 	uint8_t request[300];
-	size_t length = make_request(request, 16U, 0U, OMB_WRITE_REGISTERS_MAX);
+	size_t length = make_request(request, 16U, 0U, OMNIMODBUS_WRITE_REGISTERS_MAX);
 
-	reply = guarded_space(&reply_block, OMB_PDU_MAX);
-	CHECK_INT(omb_server_reply(&callbacks, &access, request, length, reply, OMB_PDU_MAX),
+	reply = guarded_space(&reply_block, OMNIMODBUS_PDU_MAX);
+	CHECK_INT(omnimodbus_server_reply(&callbacks, &access, request, length, reply,
+					  OMNIMODBUS_PDU_MAX),
 		  sizeof(expected));
 	CHECK_BYTES(reply, expected, sizeof(expected));
 	CHECK_INT(write.calls, 1);
@@ -643,8 +645,8 @@ static void a_refused_block_write_is_one_call(void)
 }
 
 /* Callbacks that report success and forget to fill the buffer. */
-static uint8_t forget_bits(const struct omb_access *access, enum omb_table table, uint16_t address,
-			   uint16_t quantity, uint8_t *bits)
+static uint8_t forget_bits(const struct omnimodbus_access *access, enum omnimodbus_table table,
+			   uint16_t address, uint16_t quantity, uint8_t *bits)
 {
 	(void)access;
 	(void)table;
@@ -654,7 +656,7 @@ static uint8_t forget_bits(const struct omb_access *access, enum omb_table table
 	return 0U;
 }
 
-static uint8_t forget_registers(const struct omb_access *access, enum omb_table table,
+static uint8_t forget_registers(const struct omnimodbus_access *access, enum omnimodbus_table table,
 				uint16_t address, uint16_t quantity, uint16_t *registers)
 {
 	(void)access;
@@ -665,7 +667,7 @@ static uint8_t forget_registers(const struct omb_access *access, enum omb_table 
 	return 0U;
 }
 
-static size_t forget_server_id(const struct omb_access *access, uint8_t *data, size_t size)
+static size_t forget_server_id(const struct omnimodbus_access *access, uint8_t *data, size_t size)
 {
 	(void)access;
 	(void)data;
@@ -675,11 +677,11 @@ static size_t forget_server_id(const struct omb_access *access, uint8_t *data, s
 /* So that old memory never reaches a client. */
 static void a_buffer_that_a_callback_leaves_is_zero(void)
 {
-	static const uint8_t zeros[OMB_PDU_MAX];
+	static const uint8_t zeros[OMNIMODBUS_PDU_MAX];
 	const uint8_t report_id[] = {0x11};
 	/* Writes back what it read. */
 	const uint8_t mask[] = {0x16, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00};
-	struct omb_server_callbacks callbacks = fake_callbacks;
+	struct omnimodbus_server_callbacks callbacks = fake_callbacks;
 	uint8_t request[300];
 
 	callbacks.read_bits = forget_bits;
@@ -696,8 +698,8 @@ static void a_buffer_that_a_callback_leaves_is_zero(void)
 		CHECK_INT(handle_with(&callbacks, request, length), 252);
 		CHECK_BYTES(&reply[2], zeros, 250U);
 	}
-	CHECK_INT(handle_with(&callbacks, report_id, sizeof(report_id)), OMB_PDU_MAX);
-	CHECK_BYTES(&reply[2], zeros, OMB_PDU_MAX - 2U);
+	CHECK_INT(handle_with(&callbacks, report_id, sizeof(report_id)), OMNIMODBUS_PDU_MAX);
+	CHECK_BYTES(&reply[2], zeros, OMNIMODBUS_PDU_MAX - 2U);
 	CHECK_INT(handle(mask, sizeof(mask)), sizeof(mask));
 	CHECK_INT(server.registers[0][0], 0xFFFF);
 	CHECK_INT(handle_with(&callbacks, mask, sizeof(mask)), sizeof(mask));
@@ -735,15 +737,15 @@ static void every_callback_sees_the_unit_and_the_peer(void)
 struct own_function {
 	unsigned int calls;
 	uint8_t unit;
-	uint8_t request[OMB_PDU_MAX];
+	uint8_t request[OMNIMODBUS_PDU_MAX];
 	size_t request_length;
 	size_t reply_size;
 	/* Written into the reply, up to its size, and returned. */
-	uint8_t reply[OMB_PDU_MAX];
+	uint8_t reply[OMNIMODBUS_PDU_MAX];
 	size_t reply_length;
 };
 
-static size_t serve_own_function(const struct omb_access *access, const uint8_t *request,
+static size_t serve_own_function(const struct omnimodbus_access *access, const uint8_t *request,
 				 size_t request_length, uint8_t *data, size_t size)
 {
 	struct own_function *own = access->context;
@@ -759,13 +761,14 @@ static size_t serve_own_function(const struct omb_access *access, const uint8_t 
 
 static size_t handle_own(struct own_function *own, const uint8_t *request, size_t length)
 {
-	const struct omb_server_callbacks callbacks = {.other_function = serve_own_function};
-	const struct omb_access access = {.context = own, .unit = 9U};
+	const struct omnimodbus_server_callbacks callbacks = {.other_function = serve_own_function};
+	const struct omnimodbus_access access = {.context = own, .unit = 9U};
 
-	reply = guarded_space(&reply_block, OMB_PDU_MAX);
-	memset(reply, 0xEE, OMB_PDU_MAX);
-	return omb_server_reply(&callbacks, &access, guarded_copy(&request_block, request, length),
-				length, reply, OMB_PDU_MAX);
+	reply = guarded_space(&reply_block, OMNIMODBUS_PDU_MAX);
+	memset(reply, 0xEE, OMNIMODBUS_PDU_MAX);
+	return omnimodbus_server_reply(&callbacks, &access,
+				       guarded_copy(&request_block, request, length), length, reply,
+				       OMNIMODBUS_PDU_MAX);
 }
 
 static void the_application_serves_other_function_codes(void)
@@ -779,11 +782,11 @@ static void the_application_serves_other_function_codes(void)
 	CHECK_INT(own.unit, 9);
 	CHECK_INT(own.request_length, sizeof(request));
 	CHECK_BYTES(own.request, request, sizeof(request));
-	CHECK_INT(own.reply_size, OMB_PDU_MAX);
+	CHECK_INT(own.reply_size, OMNIMODBUS_PDU_MAX);
 
-	own.reply_length = OMB_PDU_MAX;
-	CHECK_INT(handle_own(&own, request, 1U), OMB_PDU_MAX);
-	CHECK_BYTES(reply, own.reply, OMB_PDU_MAX);
+	own.reply_length = OMNIMODBUS_PDU_MAX;
+	CHECK_INT(handle_own(&own, request, 1U), OMNIMODBUS_PDU_MAX);
+	CHECK_BYTES(reply, own.reply, OMNIMODBUS_PDU_MAX);
 }
 
 /* 0 and the codes from 0x80 are no function codes of a request (APS 4.1), and a code that the
@@ -832,8 +835,12 @@ static void a_wrong_reply_of_the_application_gives_exception_4(void)
 		size_t length;
 		uint8_t data[3];
 	} replies[] = {
-		{OMB_PDU_MAX + 1U, {0x41}}, {SIZE_MAX, {0x41}}, {3U, {0x42, 1, 2}},
-		{1U, {0xC1}},               {3U, {0xC1, 2, 0}}, {2U, {0xC2, 2}},
+		{OMNIMODBUS_PDU_MAX + 1U, {0x41}},
+		{SIZE_MAX, {0x41}},
+		{3U, {0x42, 1, 2}},
+		{1U, {0xC1}},
+		{3U, {0xC1, 2, 0}},
+		{2U, {0xC2, 2}},
 	};
 	const uint8_t request[] = {0x41};
 
@@ -847,7 +854,7 @@ static void a_wrong_reply_of_the_application_gives_exception_4(void)
 	}
 }
 
-static size_t forget_own_function(const struct omb_access *access, const uint8_t *request,
+static size_t forget_own_function(const struct omnimodbus_access *access, const uint8_t *request,
 				  size_t request_length, uint8_t *data, size_t size)
 {
 	(void)access;
@@ -858,23 +865,24 @@ static size_t forget_own_function(const struct omb_access *access, const uint8_t
 
 static void a_reply_that_the_application_leaves_is_zero(void)
 {
-	static const uint8_t zeros[OMB_PDU_MAX];
-	const struct omb_server_callbacks callbacks = {.other_function = forget_own_function};
+	static const uint8_t zeros[OMNIMODBUS_PDU_MAX];
+	const struct omnimodbus_server_callbacks callbacks = {.other_function =
+								      forget_own_function};
 	const uint8_t request[] = {0x41};
 
-	CHECK_INT(handle_with(&callbacks, request, 1U), OMB_PDU_MAX);
-	CHECK_BYTES(&reply[1], zeros, OMB_PDU_MAX - 1U);
+	CHECK_INT(handle_with(&callbacks, request, 1U), OMNIMODBUS_PDU_MAX);
+	CHECK_BYTES(&reply[1], zeros, OMNIMODBUS_PDU_MAX - 1U);
 }
 
 static void a_small_reply_buffer_stops_the_request(void)
 {
 	const uint8_t request[] = {0x06, 0x00, 0x29, 0x9B, 0x02};
-	const struct omb_access access = {.context = &server};
-	uint8_t small[OMB_PDU_MAX - 1U];
+	const struct omnimodbus_access access = {.context = &server};
+	uint8_t small[OMNIMODBUS_PDU_MAX - 1U];
 
 	reset();
-	CHECK_INT(omb_server_reply(&fake_callbacks, &access, request, sizeof(request), small,
-				   sizeof(small)),
+	CHECK_INT(omnimodbus_server_reply(&fake_callbacks, &access, request, sizeof(request), small,
+					  sizeof(small)),
 		  0);
 	CHECK_INT(server.writes, 0);
 }

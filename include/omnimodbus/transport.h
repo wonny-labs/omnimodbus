@@ -19,23 +19,23 @@
 extern "C" {
 #endif
 
-enum omb_framing {
-	OMB_FRAMING_TCP,
-	OMB_FRAMING_RTU,
+enum omnimodbus_framing {
+	OMNIMODBUS_FRAMING_TCP,
+	OMNIMODBUS_FRAMING_RTU,
 };
 
 /* A time that never comes: wait without a limit. */
-#define OMB_NEVER UINT64_MAX
+#define OMNIMODBUS_NEVER UINT64_MAX
 
-/* Events for omb_transport_ops.want(). */
-#define OMB_WANT_RECEIVE 0x01U /* received bytes or the end of the connection */
-#define OMB_WANT_SEND    0x02U /* send() would take bytes */
+/* Events for omnimodbus_transport_ops.want(). */
+#define OMNIMODBUS_WANT_RECEIVE 0x01U /* received bytes or the end of the connection */
+#define OMNIMODBUS_WANT_SEND    0x02U /* send() would take bytes */
 
-/* The channel of a TCP server for new clients. Only want() and close() get it: OMB_WANT_RECEIVE
- * waits for a new client, and close() stops listening. */
-#define OMB_LISTENER SIZE_MAX
+/* The channel of a TCP server for new clients. Only want() and close() get it:
+ * OMNIMODBUS_WANT_RECEIVE waits for a new client, and close() stops listening. */
+#define OMNIMODBUS_LISTENER SIZE_MAX
 
-struct omb_received {
+struct omnimodbus_received {
 	size_t count; /* may be 0 */
 	/* When the last of these bytes came in. If more bytes wait because size was too small, the
 	 * transport may give the time of the newest byte that it holds. */
@@ -47,46 +47,48 @@ struct omb_received {
  * tcp.h names an exception for TCP on Zephyr.
  *
  * A channel is one connection. A client and a serial line use channel 0; a TCP server uses the
- * channels from 0 to channel_count - 1, and OMB_LISTENER. All times are microseconds of one clock
- * that never goes back.
+ * channels from 0 to channel_count - 1, and OMNIMODBUS_LISTENER. All times are microseconds of one
+ * clock that never goes back.
  *
- * A function that returns OMB_ERROR_SYSTEM stores the reason in omb_transport.system_error. */
-struct omb_transport_ops {
+ * A function that returns OMNIMODBUS_ERROR_SYSTEM stores the reason in
+ * omnimodbus_transport.system_error. */
+struct omnimodbus_transport_ops {
 	uint64_t (*now_us)(void *context);
-	/* Starts to open, or continues: OMB_PENDING while it goes on. After any other error, and
-	 * after close(), the next call starts again. For a TCP server, this starts to listen;
-	 * OMB_ERROR_ARGUMENT if it listens already, and then nothing changes. */
-	enum omb_result (*open)(void *context);
+	/* Starts to open, or continues: OMNIMODBUS_PENDING while it goes on. After any other error,
+	 * and after close(), the next call starts again. For a TCP server, this starts to listen;
+	 * OMNIMODBUS_ERROR_ARGUMENT if it listens already, and then nothing changes. */
+	enum omnimodbus_result (*open)(void *context);
 
 	/* TCP server only; NULL otherwise. accept() takes one new client from the system and tells
 	 * its address. Then exactly one of the other two follows: assign() makes the client the
 	 * connection of a closed channel, and reject() closes it.
 	 *
-	 * The other results of accept(): OMB_PENDING when there is no new client, also when one gave
-	 * up in the meantime. OMB_ERROR_BUSY when the system has no descriptor or memory for it now;
-	 * the server then asks again after a pause. Any other error when no client can come any
-	 * more. */
-	enum omb_result (*accept)(void *context, struct omb_address *peer);
+	 * The other results of accept(): OMNIMODBUS_PENDING when there is no new client, also when
+	 * one gave up in the meantime. OMNIMODBUS_ERROR_BUSY when the system has no descriptor or
+	 * memory for it now; the server then asks again after a pause. Any other error when no
+	 * client can come any more. */
+	enum omnimodbus_result (*accept)(void *context, struct omnimodbus_address *peer);
 	void (*assign)(void *context, size_t channel);
 	void (*reject)(void *context);
 
-	/* Stores up to size bytes, at least 1. OMB_OK with a count of 0: nothing is there now.
-	 * OMB_ERROR_CLOSED: the peer closed, and all bytes before that were given out.
-	 * OMB_ERROR_SYSTEM: the port or socket is gone. Damaged bytes are neither. */
-	enum omb_result (*receive)(void *context, size_t channel, uint8_t *data, size_t size,
-				   struct omb_received *received);
+	/* Stores up to size bytes, at least 1. OMNIMODBUS_OK with a count of 0: nothing is there
+	 * now. OMNIMODBUS_ERROR_CLOSED: the peer closed, and all bytes before that were given out.
+	 * OMNIMODBUS_ERROR_SYSTEM: the port or socket is gone. Damaged bytes are neither. */
+	enum omnimodbus_result (*receive)(void *context, size_t channel, uint8_t *data, size_t size,
+					  struct omnimodbus_received *received);
 	/* Takes the first *count bytes, may be 0. The caller keeps them unchanged until sent() is
 	 * true. The errors are those of receive(). */
-	enum omb_result (*send)(void *context, size_t channel, const uint8_t *data, size_t length,
-				size_t *count);
+	enum omnimodbus_result (*send)(void *context, size_t channel, const uint8_t *data,
+				       size_t length, size_t *count);
 	/* TCP: always true. Serial line: the last stop bit has left and the line is released. This
 	 * may depend on the time only: the caller asks again, and needs no event for it. */
 	bool (*sent)(void *context, size_t channel);
 
-	/* What wait() waits for, until the next call: OMB_WANT_RECEIVE, OMB_WANT_SEND, both or 0.
-	 * While open() is pending, any value but 0 means what the transport needs to open. With 0,
-	 * as at the start and after close(), nothing ends the wait but its time, not even a closed
-	 * connection. The channel may be closed at the time of the call. */
+	/* What wait() waits for, until the next call: OMNIMODBUS_WANT_RECEIVE,
+	 * OMNIMODBUS_WANT_SEND, both or 0. While open() is pending, any value but 0 means what the
+	 * transport needs to open. With 0, as at the start and after close(), nothing ends the wait
+	 * but its time, not even a closed connection. The channel may be closed at the time of the
+	 * call. */
 	void (*want)(void *context, size_t channel, unsigned int events);
 	/* Waits until a wanted event is there or the time has come. It may return earlier. */
 	void (*wait)(void *context, uint64_t until_us);
@@ -94,10 +96,10 @@ struct omb_transport_ops {
 	void (*close)(void *context, size_t channel);
 };
 
-struct omb_transport {
-	const struct omb_transport_ops *ops;
+struct omnimodbus_transport {
+	const struct omnimodbus_transport_ops *ops;
 	void *context; /* for the functions above */
-	enum omb_framing framing;
+	enum omnimodbus_framing framing;
 	size_t channel_count;  /* TCP server: how many clients can be connected at the same time */
 	bool knows_arrival;    /* last_byte_us is exact, not the time of the call */
 	uint32_t character_us; /* RTU: one character, rounded up. Says when to ask sent() first */
@@ -105,28 +107,28 @@ struct omb_transport {
 	/* RTU: the longest delay that the system adds inside a frame, and at least silence_us. */
 	uint32_t piece_gap_us;
 	bool local_echo;  /* RTU: the line returns the sent bytes */
-	int system_error; /* errno value behind the last OMB_ERROR_SYSTEM */
+	int system_error; /* errno value behind the last OMNIMODBUS_ERROR_SYSTEM */
 };
 
 /* One sent or received frame, for a trace. */
-struct omb_trace_event {
+struct omnimodbus_trace_event {
 	uint64_t time_us;
 	size_t channel;
 	bool sent; /* else received */
-	/* OMB_OK, or why received bytes were dropped. OMB_ERROR_TIMEOUT on a whole TCP frame, or on
-	 * bytes that a serial line held before a request: they belong to no open request, such as a
-	 * late reply.
+	/* OMNIMODBUS_OK, or why received bytes were dropped. OMNIMODBUS_ERROR_TIMEOUT on a whole
+	 * TCP frame, or on bytes that a serial line held before a request: they belong to no open
+	 * request, such as a late reply.
 	 *
-	 * For the slave of a serial line: OMB_ERROR_UNIT_MISMATCH on frames that it does not answer,
-	 * because they are for or from another unit, or because more bytes followed at once.
-	 * OMB_ERROR_TIMEOUT on a request that is too old. OMB_ERROR_CHECKSUM also on bytes that do not
-	 * begin at the start of a frame.
+	 * For the slave of a serial line: OMNIMODBUS_ERROR_UNIT_MISMATCH on frames that it does not
+	 * answer, because they are for or from another unit, or because more bytes followed at
+	 * once. OMNIMODBUS_ERROR_TIMEOUT on a request that is too old. OMNIMODBUS_ERROR_CHECKSUM
+	 * also on bytes that do not begin at the start of a frame.
 	 *
-	 * OMB_OK on a received request means that the slave carries it out, not that it replies. A
-	 * reply has its own event, with sent set, when the driver has all of it. If none follows before
-	 * the next request, the request was a broadcast, or the reply was dropped because it came too
-	 * late, or the port failed. */
-	enum omb_result result;
+	 * OMNIMODBUS_OK on a received request means that the slave carries it out, not that it
+	 * replies. A reply has its own event, with sent set, when the driver has all of it. If none
+	 * follows before the next request, the request was a broadcast, or the reply was dropped
+	 * because it came too late, or the port failed. */
+	enum omnimodbus_result result;
 	/* The whole frame, or the part that came; for a slave also several frames that it drops
 	 * together. Valid only during the call. */
 	const uint8_t *data;
