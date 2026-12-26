@@ -7,7 +7,7 @@
 # the client example against it, on 127.0.0.1 and a free port, and the example of a serial master
 # against a test slave on a pseudo terminal, so it needs no serial port. Needs a C compiler, make and
 # CMake 3.20 or later. It installs nothing, needs no root, and writes only into the build folder,
-# apart from one temporary file. It ends the programs that it started.
+# apart from temporary files, which it removes. It ends the programs that it started.
 #
 # Usage: sh scripts/test-linux.sh [-s] [build folder]
 #   -s   without optimisation, also find memory errors and undefined behaviour (AddressSanitizer,
