@@ -2,8 +2,9 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * The serial line of a Modbus RTU master on Linux, for omb_client_open(). Modbus has no login and no
- * encryption, so everyone on the line can read and change the data.
+ * The serial line of a Modbus RTU master or slave on Linux, for omb_client_open() or
+ * omb_server_open(). Modbus has no login and no encryption, so everyone on the line can read and
+ * change the data.
  */
 #ifndef OMNIMODBUS_SERIAL_LINUX_H_
 #define OMNIMODBUS_SERIAL_LINUX_H_
@@ -61,16 +62,22 @@ struct omb_serial_settings {
 	 * shorter time has no effect. */
 	uint32_t silence_us;
 	/* The longest delay that the adapter or driver adds inside a frame: 20. Common USB adapters
-	 * hold bytes back for up to 16 ms. After such a pause, a reply that is not complete is
-	 * damaged. A time that is shorter than the silence has no effect. */
+	 * hold bytes back for up to 16 ms. After such a pause, a request or reply that is not complete
+	 * is damaged. A time that is shorter than the silence has no effect. */
 	uint32_t piece_gap_ms;
-	/* The line returns the sent bytes, as some RS-485 circuits do. The client then compares and
-	 * drops them. If this does not fit the line, requests fail with OMB_ERROR_LINE, or with
-	 * OMB_ERROR_TIMEOUT for codes 5 and 6; without it, an echo can pass for the reply to these two. */
+	/* The line returns the sent bytes, as some RS-485 circuits do. Client and server then compare
+	 * and drop them.
+	 *
+	 * If this does not fit the line, requests of a master fail with OMB_ERROR_LINE, or with
+	 * OMB_ERROR_TIMEOUT for codes 5 and 6; without it, an echo can pass for the reply to these two.
+	 * A slave with this on a line without echo can drop a request that follows its reply at once.
+	 * Without this on a line with echo, a slave takes its own reply to code 5, 6 or 22 for a new
+	 * request, and writes and replies again for ever. */
 	bool local_echo;
 };
 
-/* The object must stay in place while a client uses it. The members except transport are private. */
+/* The object must stay in place while a client or server uses it. The members except transport are
+ * private. */
 struct omb_serial {
 	struct omb_transport transport;
 	const char *device;
@@ -81,8 +88,9 @@ struct omb_serial {
 	uint8_t mark;           /* how much of the mark of a damaged character has come */
 };
 
-/* Prepares a serial port, such as "/dev/ttyUSB0"; omb_client_open() opens it, and the first request
- * reports a failure:
+/* Prepares a serial port, such as "/dev/ttyUSB0". For a master, omb_client_open() starts to open it,
+ * and the first request reports a failure. For a slave, omb_server_open() opens it and reports a
+ * failure:
  *
  * OMB_ERROR_SYSTEM: see serial->transport.system_error, for example ENOENT when there is no such
  *     device, EACCES when the user may not use it, or ENOTTY when it is no serial port.
@@ -90,17 +98,19 @@ struct omb_serial {
  *     cannot switch RS-485. For an adapter that switches by itself, use OMB_SERIAL_RS232. The pseudo
  *     terminals of Linux have no parity: use OMB_PARITY_NONE there.
  *
- * No slave can answer before the whole request has left at the baud rate, so earlier bytes are dropped.
- * A pseudo terminal or another line without real timing must not answer faster, or requests fail with
- * OMB_ERROR_TIMEOUT; a high baud rate helps there.
+ * No slave can answer before the whole request has left at the baud rate, so a master drops earlier
+ * bytes. A pseudo terminal or another line without real timing must not answer faster, or requests
+ * fail with OMB_ERROR_TIMEOUT; a high baud rate helps there. This also holds for the slave of this
+ * library, which answers after the silence. tests/pty_pair.c joins two pseudo terminals to a line with
+ * the time of a real one.
  *
- * device and serial must stay in place as long as a client uses them; the settings are copied, and
- * may be NULL for the defaults. The library does not notice another program on the same port, which
- * would take bytes away.
+ * device and serial must stay in place as long as a client or server uses them; the settings are
+ * copied, and may be NULL for the defaults. The library does not notice another program on the same
+ * port, which would take bytes away.
  *
- * Returns OMB_OK or OMB_ERROR_ARGUMENT; after that, omb_client_open() refuses the object. Nothing has
- * to be freed: the only resource is the open port, which omb_client_close() closes. Do not call this
- * function for an object that a client uses. */
+ * Returns OMB_OK or OMB_ERROR_ARGUMENT; after that, omb_client_open() and omb_server_open() refuse the
+ * object. Nothing has to be freed: the only resource is the open port, which omb_client_close() or
+ * omb_server_close() closes. Do not call this function for an object that a client or server uses. */
 enum omb_result omb_serial_linux(struct omb_serial *serial, const char *device,
 				 const struct omb_serial_settings *settings);
 

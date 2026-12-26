@@ -4,7 +4,7 @@ omnimodbus is a C library for Modbus, for developers of a Modbus client or serve
 
 There are two ways to use it:
 
-- **The client and the server**, on Linux: a client for TCP or as the master of a serial line (RTU), with one call for each request, and a TCP server for arrays or for your own functions. The serial slave and Zephyr follow in later releases.
+- **The client and the server**, on Linux: a client for TCP or as the master of a serial line (RTU), with one call for each request, and a server for TCP or as a slave on a serial line, for arrays or for your own functions. Zephyr follows in a later release.
 - **The codec**, for all other cases: it turns bytes into Modbus requests and replies, and back. Your code does the input and output. This part needs only a C99 compiler and `memcpy()`, `memcmp()` and `memset()`, and it also works as a Zephyr module.
 
 The library starts no thread and allocates no memory; only the lookup of a host name by the C library may use the heap. A call waits only if you use its blocking form. **Modbus has no login and no encryption**: everyone who reaches a server or a serial line can read and change the data. Use it only on a protected network, never directly on the internet. [`SECURITY.md`](SECURITY.md) says how to report a vulnerability.
@@ -12,9 +12,9 @@ The library starts no thread and allocates no memory; only the lookup of a host 
 | Header | Contents |
 |---|---|
 | [`client.h`](include/omnimodbus/client.h) | The client: blocking calls, and steps for your own event loop |
-| [`server.h`](include/omnimodbus/server.h) | The server for several clients: a blocking call, and steps for your own event loop. Also ready-made tables for data in arrays |
+| [`server.h`](include/omnimodbus/server.h) | The server, for several clients on TCP or as a slave on a serial line: a blocking call, and steps for your own event loop. Also ready-made tables for data in arrays |
 | [`tcp.h`](include/omnimodbus/tcp.h) | TCP connections for client and server, on POSIX sockets |
-| [`serial_linux.h`](include/omnimodbus/serial_linux.h) | The serial port of an RTU master on Linux, with RS-485 |
+| [`serial_linux.h`](include/omnimodbus/serial_linux.h) | The serial port of an RTU master or slave on Linux, with RS-485 |
 | [`transport.h`](include/omnimodbus/transport.h) | The interface between client or server and the connection. Implement it to use another medium |
 | [`pdu.h`](include/omnimodbus/pdu.h) | The protocol data unit (PDU), the part of a message that is the same on TCP and on a serial line: build a request, check a reply, answer a request. Also the results of all calls and their texts |
 | [`tcp_frame.h`](include/omnimodbus/tcp_frame.h) | Frames on TCP: write the header, and collect the frames from the received bytes of one connection |
@@ -40,7 +40,7 @@ sudo apt install build-essential cmake
 sh scripts/test-linux.sh
 ```
 
-The script builds everything in `build-linux/` and runs all tests, once without and once with optimisation. Then it runs the server example and the client example against each other on `127.0.0.1`, and the example of a serial master against a test slave. No serial port is needed: a pseudo terminal, which is a serial line inside the system, takes its place. The script needs no root and installs nothing. It says `All tests passed.` at the end; after a failure, it names the step and returns an error. With `-s`, it also looks for memory errors and undefined behaviour, and builds in `build-linux-sanitizers/`. If you install `libmodbus-dev` first, it also tests the TCP client, the TCP server and the serial master against libmodbus.
+The script builds everything in `build-linux/` and runs all tests, once without and once with optimisation. Then it runs the server example and the client example against each other on `127.0.0.1`, and the examples of a serial slave and a serial master on a simulated line. No serial port is needed: two pseudo terminals, which are serial ports inside the system, take its place. The script needs no root and installs nothing. It says `All tests passed.` at the end; after a failure, it names the step and returns an error. With `-s`, it also looks for memory errors and undefined behaviour, and builds in `build-linux-sanitizers/`. If you install `libmodbus-dev` first, it also tests the TCP client, the TCP server, the serial master and the serial slave against libmodbus.
 
 Then try the TCP examples by hand. Start the server in one terminal; Ctrl-C ends it:
 
@@ -58,19 +58,27 @@ The client writes the three values to the holding registers 10 to 12, reads them
 
 The server has 100 values in each table and listens only on the address that you give. With `127.0.0.1`, only programs on the same computer reach it. In WSL 2, run both programs inside WSL.
 
-For a serial line, start the test slave in one terminal. It is unit 1, has the holding registers 0 to 99, and prints its device, such as `/dev/pts/5`:
+For a serial line, use three terminals. The program in the first one is the line. It prints its two ends, for example `serial line between /dev/pts/5 and /dev/pts/6`:
 
 ```sh
-build-linux/Release/tests/omnimodbus_rtu_peer
+build-linux/Release/tests/omnimodbus_pty_pair
 ```
 
-Give this device to the master in a second terminal:
+Give one end to the slave, in the second terminal. It is unit 1 and has 100 values in each table:
 
 ```sh
-build-linux/Release/examples/omnimodbus_rtu_master -P none -a 10 /dev/pts/5 11 22 33
+build-linux/Release/examples/omnimodbus_rtu_slave -P none /dev/pts/5
 ```
 
-`-P none` switches the parity off, because pseudo terminals of Linux have none. For a real device, use its port, such as `/dev/ttyUSB0`, and the settings of the device: `-b` for the baud rate, `-P` for the parity, `-s` for the stop bits and `-u` for the unit. A user often needs a right for the port; on Ubuntu, the group `dialout` has it. This version was tested on pseudo terminals only, not yet with real serial ports or RS-485.
+Give the other end to the master, in the third terminal:
+
+```sh
+build-linux/Release/examples/omnimodbus_rtu_master -P none -a 10 /dev/pts/6 11 22 33
+```
+
+`-P none` switches the parity off, because pseudo terminals of Linux have none. The first program also delays the bytes as a real line does. Other programs that join two pseudo terminals, such as `socat`, do not. The slave then answers sooner than any real slave could, and the master drops the reply; `-b 115200` for both is enough for short requests, but not for long ones.
+
+For a real device, use its port, such as `/dev/ttyUSB0`, and the settings of the device: `-b` for the baud rate, `-P` for the parity, `-s` for the stop bits and `-u` for the unit. A user often needs a right for the port; on Ubuntu, the group `dialout` has it. This version was tested on pseudo terminals only, not yet with real serial ports or RS-485.
 
 ## Add it to a build
 
@@ -198,7 +206,7 @@ int main(void)
 - **After a damaged reply**, the call returns at once, but the next request goes out only when the time for the reply is over. Until then, the right reply could still come. Keep the client open: closing it forgets this wait.
 - **Echo:** some RS-485 circuits return the sent bytes. Set `local_echo` for them. Without it, the echo of code 5 or 6 can pass for the reply, although no device may have carried out the write.
 - **USB adapters** can hold bytes back for up to 16 ms, so a pause of up to 20 ms inside a reply is accepted. `piece_gap_ms` changes this.
-- **Lines without real timing,** such as pseudo terminals: a reply that comes before the request could have left at the set baud rate is dropped. If a simulated slave answers too fast, set a high baud rate.
+- **Lines without real timing,** such as pseudo terminals: a reply that comes before the request could have left at the set baud rate is dropped. If a simulated slave answers too fast, set a high baud rate, or use `tests/pty_pair.c`, which delays the bytes as a real line does.
 - **One master:** the library does not notice another program on the same port.
 
 For your own event loop, use `omb_serial_poll_entries()` with a `struct pollfd` in place of `omb_tcp_poll_entries()`.
@@ -259,6 +267,61 @@ int main(void)
 **Your own data functions.** Set `callbacks` to your own `struct omb_server_callbacks`; [the rules for callbacks](#callbacks) apply. They run in the thread that calls the server, and all clients wait while one runs.
 
 **Your own event loop.** `omb_server_step()` never waits. Use it with `omb_tcp_poll_entries()` and `omb_server_deadline()`, like the client above. The array for `poll()` then needs one entry for each slot. The deadline is often `OMB_NEVER`, when only a client can give the server something to do. A step of the server never returns `OMB_PENDING`: step again after each `poll()`.
+
+## Serial slave
+
+A slave is the same server on another transport. The tables, your own data functions and `begin` and `end` work as on TCP:
+
+```c
+#include <omnimodbus/serial_linux.h>
+#include <omnimodbus/server.h>
+#include <stdio.h>
+#include <string.h>
+
+static uint16_t registers[100];
+static struct omb_tables tables = {.holding_registers = {registers, 0, 100}};
+static struct omb_server_connection connection; /* one, because there is one line */
+
+int main(void)
+{
+	const struct omb_serial_settings line = {.baud = 9600, .parity = OMB_PARITY_EVEN};
+	const struct omb_server_settings settings = {
+		.callbacks = &omb_table_callbacks,
+		.context = &tables,
+		.connections = &connection,
+		.connection_count = 1,
+		.unit = 17,
+	};
+	struct omb_serial serial;
+	struct omb_server server = {0};
+	enum omb_result result = omb_serial_linux(&serial, "/dev/ttyUSB0", &line);
+
+	if (result == OMB_OK) {
+		result = omb_server_open(&server, &serial.transport, &settings);
+	}
+	while (result == OMB_OK) {
+		/* Your own work, for much less than half a second. */
+		result = omb_server_run(&server, 1000);
+	}
+	fprintf(stderr, "%s\n", omb_result_text(result));
+	if (result == OMB_ERROR_SYSTEM) {
+		/* For example that there is no such port. */
+		fprintf(stderr, "%s\n", strerror(serial.transport.system_error));
+	}
+	omb_server_close(&server);
+	return 1;
+}
+```
+
+[`examples/rtu_slave`](examples/rtu_slave) is a whole program with all four tables and a command line. The line settings, RS-485 and USB adapters are as for the [serial master](#serial-master).
+
+- **Unit:** needed, 1 to 247, and different for each slave on the line. The slave ignores requests to other units. It carries out writes to unit 0, the broadcast, and never replies to them. Your data functions see which unit a request has.
+- **Old requests are dropped.** A reply that comes too late would disturb the other units. So a reply begins at most 500 ms after the request, or not at all; `request_age_ms` changes this. Linux does not tell when a byte came in, so the slave counts from its last look at the line, and looks at least every 250 ms. If your program or a data function takes longer than about 200 ms, the slave can drop a request that is still in time. **A write whose data function took too long is carried out without a reply.**
+- **Damaged bytes** are dropped, together with everything up to the next pause of 20 ms. The slave also waits for such a pause after it opens the port.
+- **Echo:** set `local_echo` if the line returns the sent bytes. Without it, the slave takes its own reply to code 5, 6 or 22 for a new request, and writes again for ever.
+- **Failures:** `omb_server_open()` reports a port that does not open. If the port fails later, for example because the adapter was pulled out, or if the driver does not send a reply within 5 s, `omb_server_run()` returns an error. Then close the server and open it again.
+
+For your own event loop, use `omb_serial_poll_entries()`, and always step at the deadline: here it is never `OMB_NEVER`.
 
 ## TCP client with your own connection
 
@@ -441,7 +504,7 @@ cmake --build build-sanitizers
 ctest --test-dir build-sanitizers --output-on-failure
 ```
 
-If CMake finds libmodbus, the tests also run the TCP client, the TCP server and the serial master against it; for a copy in an unusual place, add `-DCMAKE_PREFIX_PATH=<its folder>`. The tests use the network only on `127.0.0.1` and `::1`, and pseudo terminals in place of serial ports.
+If CMake finds libmodbus, the tests also run the TCP client, the TCP server, the serial master and the serial slave against it; for a copy in an unusual place, add `-DCMAKE_PREFIX_PATH=<its folder>`. The tests use the network only on `127.0.0.1` and `::1`, and pseudo terminals in place of serial ports.
 
 The programs `omnimodbus_fuzz_*` are fuzz targets. The normal test run gives each a fixed row of random inputs. For real fuzzing, build them with libFuzzer, which needs Clang on Linux, and start one:
 

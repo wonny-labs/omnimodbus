@@ -270,7 +270,7 @@ while (result == OMB_OK) {
 omb_server_close(&server);
 ```
 
-A slave uses one connection, `omb_serial_linux()` or `omb_serial_zephyr()`, and sets `.unit`. A failure of one client never ends `omb_server_run()`; only a failure of the listening socket or of the serial port does.
+A slave uses one connection, `omb_serial_linux()` or `omb_serial_zephyr()`, and sets `.unit`, which has no default. `.request_age_ms` changes the limit of SER-10 (section 6). Both have no effect on TCP. A failure of one client never ends `omb_server_run()`; only a failure of the listening socket or of the serial port does.
 
 **Data functions.** Today's callbacks get only the application's context. They need the unit too (SRV-1), so the first argument becomes a structure. It can grow later without a change of every function (*project-specific*):
 
@@ -436,14 +436,19 @@ How the master keeps these rules (*project-specific*):
 - If the request itself does not leave in time, the port is closed: a part of it is still in the driver, and the next request would continue it.
 - After a broadcast, received bytes are dropped until the wait is over.
 
-**Too late to reply.** A slave whose program was busy elsewhere finds an old request. A reply now would collide with other traffic. The slave therefore drops a request whose last byte came in more than 500 ms (settable) ago. If the data functions themselves took longer, it carries out the request but does not reply. This is *project-specific* and requirement SER-10.
+How the slave keeps them (*project-specific*):
+
+- While its reply leaves, it does not look at the line, and received bytes wait in the system. On a line without real timing, they can already be the next request.
+- If the reply does not leave in time, the port is closed and `omb_server_run()` returns `OMB_ERROR_TIMEOUT`, because a part of the reply is still in the driver.
+
+**Too late to reply.** A slave whose program was busy elsewhere finds an old request. A reply now would collide with other traffic. The slave therefore drops a request whose last byte came in more than 500 ms (settable) ago. If the data functions themselves took longer, or the driver does not take the reply in time, the request is carried out but gets no reply. This is *project-specific* and requirement SER-10.
 
 - On Zephyr, the interrupt handler notes the time of each byte, so the age is exact.
-- Linux does not tell when a byte came in. There the slave asks to be stepped at least every 250 ms, also on a quiet line, and drops what it finds after a longer pause. `omb_server_run()` does this by itself; an own event loop gets it from the deadline. The price is four wake-ups each second.
+- Linux does not tell when a byte came in. There the age counts from the last look at the line that found nothing, so it is never too short, but up to one look too long. The slave asks to be stepped at least every half of the time, 250 ms, also on a quiet line. So a request is always in time if the program steps when asked and its data functions take less than about 200 ms. `omb_server_run()` steps by itself; an own event loop gets the time from the deadline. The price is four wake-ups each second.
 
 **Echo.** Some RS-485 circuits return the sent bytes. The reply to code 6 equals its request, so a slave would write again and reply to itself for ever. With the setting `local_echo`, the state machine compares what comes in after sending with what it sent, byte by byte, and drops it when it is the same (SER-7).
 
-- The master compares since step 6, the slave from step 7 on. An echo that does not come after a broadcast is no error, because the broadcast was sent.
+- An echo that does not come after a broadcast is no error, because the broadcast was sent. A slave waits for its echo until a pause of `piece_gap`, and then receives again.
 - At the first different byte, a master ends the request with `OMB_ERROR_LINE` and stays quiet as after a damaged reply; a slave is out of step. This shows a collision or a broken line.
 - If the setting is on but the line does not echo, a normal reply is taken for a wrong echo or, for codes 5 and 6, for the echo itself; then the time for the reply runs out. The master then reports an error for every request, so the wrong setting is found at the first try.
 - On Zephyr, `local_echo` together with a GPIO for the receiver enable is an argument error: the receiver is off while the slave sends, so no echo can come.
@@ -525,7 +530,7 @@ The build leaves out roles and transports by source file: `OMNIMODBUS_CLIENT`, `
 
 ## 9. When something goes wrong
 
-The promise: no input from outside makes a step wait or stops another connection, and an exception to a write means that the data is unchanged. One case is outside the promise: code 23, when the application's read function first allows a read and then refuses the same read after the write. The write then stays although the client gets an exception. The ready-made tables never do this. The client and the server on TCP, and the master on a serial line, have code and tests on the simulated transport. The cases of the slave and those on Zephyr have no code yet and were gone through **by hand**; each becomes a test with its step.
+The promise: no input from outside makes a step wait or stops another connection, and an exception to a write means that the data is unchanged. One case is outside the promise: code 23, when the application's read function first allows a read and then refuses the same read after the write. The write then stays although the client gets an exception. The ready-made tables never do this. The client and the server have code and tests on the simulated transport, on TCP and on a serial line. The cases on Zephyr have no code yet and were gone through **by hand**; each becomes a test with its step.
 
 | Case | What happens |
 |---|---|
@@ -559,7 +564,7 @@ The promise: no input from outside makes a step wait or stops another connection
 | Unit | Simulated transport and clock: short reads and writes, delays, closed connections, errors from every operation | Host; each step |
 | Same tests on Zephyr | Zephyr's simulator and its emulated UART. It offers the interrupt-driven API, but calls the handler from a work queue: there are no real interrupts and no baud timing. This is a known limit until the bench run, and the release notes say so | 3.7 and the newest release |
 | Fuzzing | Message decoder, request and reply check, row of RTU frames, and whole connections with random times. libFuzzer gets only bug fixes today, so the targets keep to its plain entry function, which other fuzzers also accept | Linux with Clang |
-| Interop | Against the libmodbus package and pymodbus, each in its own process. Our helper programs use only the public documentation of libmodbus and are not installed. The serial tests use a pair of pseudo terminals, which show no timing and no parity | Linux |
+| Interop | Against the libmodbus package and pymodbus, each in its own process. Our helper programs use only the public documentation of libmodbus and are not installed. The serial tests use a pair of pseudo terminals, which have no parity. The program that joins them adds the time of a real line | Linux |
 | Build checks | Names, heap calls, writable data, vendor headers, sizes, stack, licence lines | Linux and Zephyr |
 | Bench | RS-485 direction, silence, adapters | Hardware, before 1.0 |
 
@@ -567,7 +572,7 @@ The promise: no input from outside makes a step wait or stops another connection
 
 Eight programs in `examples/`: `tcp_server`, `tcp_client`, `rtu_master` and `rtu_slave`, each for Linux and for Zephyr (EXA-1, EXA-2). The Modbus part is the same source on both; only opening the port differs.
 
-- **Linux:** address, port, device, baud rate and unit come from the command line. The README shows how to run a pair on one PC: TCP over `127.0.0.1`, and serial over two pseudo terminals.
+- **Linux:** address, port, device, baud rate and unit come from the command line. The README shows how to run a pair on one PC: TCP over `127.0.0.1`, and serial over two pseudo terminals, which the program `tests/pty_pair.c` joins to a line.
 - **Zephyr:** the same values come from Kconfig and the devicetree. Each example runs in Zephyr's simulator against the Linux example of the other role, with numeric addresses. An overlay shows the wiring of a real RS-485 board.
 - The test run starts each pair and compares the values, so an example cannot go stale.
 
@@ -593,7 +598,12 @@ These hold for all code and are checked in every step: PLT-1, PLT-3, PLT-4, PLT-
 | 12 | Codes 8, 7, 11 and 12 with the counters of the line | 7 | FC-3, FC-4 | 400 + 500 |
 | 13 | Bench runs, long fuzzing, second interop partner. **Release 1.0** | all | SER-1, SER-6, API-7, QUA-8, QUA-9 | small |
 
-**Open for step 7:** the master drops bytes that come before its request can have left at the set baud rate (section 6). A pseudo terminal has no such time, so our own slave will answer faster than that, and the serial pair of examples (EXA-1) will fail with time-outs. Step 7 must settle this. The test slave of step 6 avoids it only because it waits as long as a real line needs.
+**The serial examples on one PC:** the master drops bytes that come before its request can have left at the set baud rate (section 6). A pseudo terminal passes bytes on at once, so our slave answers earlier than that, and the examples (EXA-1) would fail with time-outs. The program that joins the two pseudo terminals therefore holds each frame for the time of a real line (*project-specific workaround*, in the tests only). Rejected:
+
+- The slave waits for the line time of the request before it replies: every reply on a real line would come later, for the sake of a test.
+- The transport recognises a pseudo terminal and is less strict: the examples would then not run the code that runs on a real line.
+- The master keeps early bytes: an echo that nobody expects would pass for the reply to codes 5 and 6.
+- `socat` as the pair: it has to be installed, and it has no such time either.
 
 SER-1, SER-6 and API-7 wait for the bench, because pseudo terminals have neither a baud rate nor parity nor a direction signal. The baud rates of SER-1 need two real adapters, or one adapter and one board.
 
