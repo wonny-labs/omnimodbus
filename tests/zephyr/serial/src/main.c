@@ -1,0 +1,740 @@
+/*
+ * Copyright 2026 The omnimodbus authors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * The serial transport on a UART with the time of a real line. The far end is the test.
+ */
+#include "station.h"
+#include <errno.h>
+#include <string.h>
+#include <zephyr/drivers/gpio/gpio_emul.h>
+#include <zephyr/kernel.h>
+#include <zephyr/ztest.h>
+
+#define PAUSE_US 5000U /* longer than the silence between two frames */
+
+struct omnimodbus_serial serial;
+struct omnimodbus_server server;
+struct omnimodbus_client client;
+uint16_t registers[130];
+
+extern const size_t size_of_serial;
+size_t size_of_serial_in_cpp(void);
+const size_t size_of_serial = sizeof(struct omnimodbus_serial);
+
+static struct omnimodbus_server_connection connection;
+static struct omnimodbus_tables tables = {
+	.holding_registers = {registers, 0U, ARRAY_SIZE(registers)}};
+static uint32_t request_age_ms;
+
+#define PIN(name) GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), name##_gpios)
+
+const struct omnimodbus_serial_settings line_settings = {.baud = LINE_BAUD};
+static const struct omnimodbus_serial_settings with_pins = {
+	.baud = LINE_BAUD, .driver_enable = PIN(driver_enable), .receiver_enable = PIN(receiver_enable)};
+static const struct omnimodbus_serial_settings with_echo = {.baud = LINE_BAUD, .local_echo = true};
+
+uint64_t now_us(void)
+{
+	return k_ticks_to_us_floor64((uint64_t)k_uptime_ticks());
+}
+
+void open_slave(const struct omnimodbus_serial_settings *settings)
+{
+	const struct omnimodbus_server_settings all = {
+		.callbacks = &omnimodbus_table_callbacks,
+		.context = &tables,
+		.connections = &connection,
+		.connection_count = 1U,
+		.unit = UNIT,
+		.request_age_ms = request_age_ms,
+	};
+
+	zassert_equal(omnimodbus_serial_zephyr(&serial, line_uart, settings), OMNIMODBUS_OK);
+	zassert_equal(omnimodbus_server_open(&server, &serial.transport, &all), OMNIMODBUS_OK,
+		      "errno %d", serial.transport.system_error);
+	serve(10U);
+}
+
+void open_master(const struct omnimodbus_serial_settings *settings)
+{
+	const struct omnimodbus_client_settings all = {.reply_ms = 300U};
+
+	zassert_equal(omnimodbus_serial_zephyr(&serial, line_uart, settings), OMNIMODBUS_OK);
+	zassert_equal(omnimodbus_client_open(&client, &serial.transport, &all), OMNIMODBUS_OK);
+}
+
+void serve(uint32_t ms)
+{
+	const uint64_t end_us = now_us() + (uint64_t)ms * MS;
+	unsigned int steps = 0U;
+
+	while (now_us() < end_us) {
+		zassert_equal(omnimodbus_server_run(&server,
+						    (uint32_t)((end_us - now_us()) / MS) + 1U),
+			      OMNIMODBUS_OK, "errno %d", serial.transport.system_error);
+		steps++;
+		zassert_true(steps < 1000U, "the slave always has something to do");
+	}
+}
+
+size_t finish(uint8_t *frame, uint8_t unit, size_t pdu_length)
+{
+	return omnimodbus_rtu_frame_finish(frame, OMNIMODBUS_RTU_FRAME_MAX, unit,
+					   OMNIMODBUS_RTU_UNIT_MAX, pdu_length);
+}
+
+static size_t make_request(uint8_t *frame, uint8_t unit, uint8_t function, uint16_t address,
+			   uint16_t value)
+{
+	frame[1] = function;
+	frame[2] = (uint8_t)(address >> 8);
+	frame[3] = (uint8_t)address;
+	frame[4] = (uint8_t)(value >> 8);
+	frame[5] = (uint8_t)value;
+	return finish(frame, unit, 5U);
+}
+
+void put_request(uint8_t unit, uint8_t function, uint16_t address, uint16_t value)
+{
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
+	const size_t length = make_request(frame, unit, function, address, value);
+
+	line_put(frame, length, PAUSE_US, 0);
+}
+
+void check_sent(uint8_t unit, const uint8_t *pdu, size_t pdu_length)
+{
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
+	size_t length;
+
+	memcpy(&frame[1], pdu, pdu_length);
+	length = finish(frame, unit, pdu_length);
+	zassert_equal(line_sent_count, length, "%zu bytes sent", line_sent_count);
+	for (size_t i = 0U; i < length; i++) {
+		zassert_equal(line_sent[i].byte, frame[i], "byte %zu is %02x", i, line_sent[i].byte);
+	}
+	line_sent_count = 0U;
+}
+
+/* The slave still answers a good request. */
+static void check_answers(void)
+{
+	static const uint8_t reply[] = {3U, 2U, 0x12U, 0x34U};
+
+	line_sent_count = 0U;
+	registers[7] = 0x1234U;
+	put_request(UNIT, 3U, 7U, 1U);
+	line_flush();
+	serve(30U);
+	check_sent(UNIT, reply, sizeof(reply));
+}
+
+static bool driver_is_on(void)
+{
+	return gpio_emul_output_get_dt(&with_pins.driver_enable) == 1;
+}
+
+static bool receiver_is_on(void)
+{
+	return gpio_emul_output_get_dt(&with_pins.receiver_enable) == 0;
+}
+
+static void before(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	line_reset();
+	memset(registers, 0, sizeof(registers));
+	request_age_ms = 0U;
+}
+
+static void after(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	omnimodbus_client_close(&client);
+	omnimodbus_server_close(&server);
+}
+
+ZTEST_SUITE(serial, NULL, NULL, before, after, NULL);
+
+/* The object and the port */
+
+ZTEST(serial, test_header_in_cpp)
+{
+	zassert_equal(size_of_serial_in_cpp(), size_of_serial);
+}
+
+static enum omnimodbus_result prepare(const struct omnimodbus_serial_settings settings)
+{
+	return omnimodbus_serial_zephyr(&serial, line_uart, &settings);
+}
+
+ZTEST(serial, test_wrong_arguments)
+{
+	zassert_equal(omnimodbus_serial_zephyr(NULL, line_uart, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	zassert_equal(omnimodbus_serial_zephyr(&serial, NULL, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	zassert_equal(prepare((struct omnimodbus_serial_settings){.stop_bits = 3U}),
+		      OMNIMODBUS_ERROR_ARGUMENT);
+	zassert_equal(prepare((struct omnimodbus_serial_settings){.parity = 3}),
+		      OMNIMODBUS_ERROR_ARGUMENT);
+	zassert_equal(prepare((struct omnimodbus_serial_settings){.mode = 2}),
+		      OMNIMODBUS_ERROR_ARGUMENT);
+	zassert_equal(prepare((struct omnimodbus_serial_settings){.piece_gap_ms = UINT32_MAX}),
+		      OMNIMODBUS_ERROR_ARGUMENT);
+	zassert_equal(prepare((struct omnimodbus_serial_settings){.silence_us = UINT32_MAX}),
+		      OMNIMODBUS_ERROR_ARGUMENT);
+	/* No echo comes while the receiver is off. */
+	zassert_equal(prepare((struct omnimodbus_serial_settings){
+			      .receiver_enable = PIN(receiver_enable), .local_echo = true}),
+		      OMNIMODBUS_ERROR_ARGUMENT);
+	/* Either the driver switches the transceiver or the library. */
+	zassert_equal(prepare((struct omnimodbus_serial_settings){
+			      .mode = OMNIMODBUS_SERIAL_RS485, .driver_enable = PIN(driver_enable)}),
+		      OMNIMODBUS_ERROR_ARGUMENT);
+	zassert_is_null(serial.transport.ops);
+	zassert_equal(omnimodbus_client_open(&client, &serial.transport, NULL),
+		      OMNIMODBUS_ERROR_ARGUMENT);
+}
+
+ZTEST(serial, test_times_of_the_line)
+{
+	zassert_equal(omnimodbus_serial_zephyr(&serial, line_uart, NULL), OMNIMODBUS_OK);
+	zassert_equal(serial.transport.framing, OMNIMODBUS_FRAMING_RTU);
+	zassert_equal(serial.transport.channel_count, 1U);
+	zassert_true(serial.transport.knows_arrival);
+	/* 11 bits at 19200 baud, and 3.5 times that. One tick of 100 us more. */
+	zassert_equal(serial.transport.character_us, 573U);
+	zassert_equal(serial.transport.silence_us, 2200U);
+	zassert_equal(serial.transport.piece_gap_us, 2200U);
+
+	zassert_equal(prepare((struct omnimodbus_serial_settings){.baud = 115200U}), OMNIMODBUS_OK);
+	zassert_equal(serial.transport.silence_us, 1900U); /* 1750 */
+	zassert_equal(prepare((struct omnimodbus_serial_settings){
+			      .baud = 115200U, .silence_us = 3000U, .piece_gap_ms = 20U}),
+		      OMNIMODBUS_OK);
+	zassert_equal(serial.transport.silence_us, 3100U);
+	zassert_equal(serial.transport.piece_gap_us, 20100U);
+}
+
+static enum omnimodbus_result open_with(const struct omnimodbus_serial_settings settings)
+{
+	enum omnimodbus_result result;
+
+	zassert_equal(prepare(settings), OMNIMODBUS_OK);
+	result = serial.transport.ops->open(serial.transport.context);
+	serial.transport.ops->close(serial.transport.context, 0U);
+	zassert_true(line_is_released());
+	return result;
+}
+
+static void check_settings(uint32_t baud, uint8_t parity, uint8_t stop_bits, uint8_t flow_ctrl)
+{
+	zassert_equal(line_driver.settings.baudrate, baud);
+	zassert_equal(line_driver.settings.parity, parity);
+	zassert_equal(line_driver.settings.stop_bits, stop_bits);
+	zassert_equal(line_driver.settings.data_bits, UART_CFG_DATA_BITS_8);
+	zassert_equal(line_driver.settings.flow_ctrl, flow_ctrl);
+}
+
+ZTEST(serial, test_open_sets_the_line)
+{
+	zassert_equal(open_with((struct omnimodbus_serial_settings){0}), OMNIMODBUS_OK);
+	check_settings(19200U, UART_CFG_PARITY_EVEN, UART_CFG_STOP_BITS_1, UART_CFG_FLOW_CTRL_NONE);
+	zassert_equal(open_with((struct omnimodbus_serial_settings){
+			      .baud = 9600U, .parity = OMNIMODBUS_PARITY_ODD}),
+		      OMNIMODBUS_OK);
+	check_settings(9600U, UART_CFG_PARITY_ODD, UART_CFG_STOP_BITS_1, UART_CFG_FLOW_CTRL_NONE);
+	zassert_equal(open_with((struct omnimodbus_serial_settings){
+			      .baud = 115200U,
+			      .parity = OMNIMODBUS_PARITY_NONE,
+			      .stop_bits = 2U,
+			      .mode = OMNIMODBUS_SERIAL_RS485}),
+		      OMNIMODBUS_OK);
+	check_settings(115200U, UART_CFG_PARITY_NONE, UART_CFG_STOP_BITS_2,
+		       UART_CFG_FLOW_CTRL_RS485);
+}
+
+ZTEST(serial, test_driver_refuses_the_settings)
+{
+	const struct omnimodbus_serial_settings all = {0};
+
+	line_driver.configure_result = -ENOTSUP;
+	zassert_equal(open_with(all), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	line_driver.configure_result = -EINVAL;
+	zassert_equal(open_with(all), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	line_driver.configure_result = -EIO;
+	zassert_equal(open_with(all), OMNIMODBUS_ERROR_SYSTEM);
+	zassert_equal(serial.transport.system_error, EIO);
+}
+
+ZTEST(serial, test_driver_without_configure)
+{
+	const struct omnimodbus_serial_settings rs485 = {.mode = OMNIMODBUS_SERIAL_RS485};
+
+	line_driver.can_configure = false;
+	line_driver.settings = (struct uart_config){.baudrate = 19200U,
+						    .parity = UART_CFG_PARITY_EVEN,
+						    .stop_bits = UART_CFG_STOP_BITS_1,
+						    .data_bits = UART_CFG_DATA_BITS_8,
+						    .flow_ctrl = UART_CFG_FLOW_CTRL_NONE};
+	/* The devicetree has set the line as it must be. */
+	zassert_equal(open_with((struct omnimodbus_serial_settings){0}), OMNIMODBUS_OK);
+	zassert_equal(open_with((struct omnimodbus_serial_settings){.baud = 9600U}),
+		      OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	zassert_equal(open_with(rs485), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	/* Nobody can tell, but RS-485 needs the driver. */
+	line_driver.can_tell_settings = false;
+	zassert_equal(open_with((struct omnimodbus_serial_settings){0}), OMNIMODBUS_OK);
+	zassert_equal(open_with(rs485), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+}
+
+ZTEST(serial, test_open_twice)
+{
+	open_slave(&line_settings);
+	zassert_equal(serial.transport.ops->open(serial.transport.context),
+		      OMNIMODBUS_ERROR_ARGUMENT);
+	check_answers();
+}
+
+/* Receiving */
+
+ZTEST(serial, test_slave_answers)
+{
+	static const uint8_t reply[] = {3U, 4U, 0x00U, 0x0BU, 0x00U, 0x16U};
+	uint64_t silence_us;
+
+	registers[10] = 11U;
+	registers[11] = 22U;
+	open_slave(&line_settings);
+	put_request(UNIT, 3U, 10U, 2U);
+	serve(50U);
+	/* 3.5 characters after the request (SER-2), and at most 4 ticks later. */
+	silence_us = line_sent[0].start_us - line_put_end_us();
+	zassert_between_inclusive(silence_us, 3850U, 4300U, "%u us", (uint32_t)silence_us);
+	check_sent(UNIT, reply, sizeof(reply));
+}
+
+/* A write request in two parts. The time runs from the end of one character to the end of the next.
+ * Returns whether the slave has carried it out. */
+static bool takes_after_gap(uint32_t gap_us)
+{
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
+	const size_t length = make_request(frame, UNIT, 6U, 1U, 77U);
+
+	registers[1] = 0U;
+	line_put(frame, 3U, 20U * MS, 0);
+	line_put(&frame[3], length - 3U, gap_us - LINE_CHARACTER_US, 0);
+	serve(80U);
+	return registers[1] == 77U;
+}
+
+ZTEST(serial, test_silence_ends_a_frame)
+{
+	const struct omnimodbus_serial_settings longer = {.baud = LINE_BAUD, .silence_us = 9000U};
+
+	open_slave(&line_settings);
+	zassert_true(takes_after_gap(LINE_CHARACTER_US));
+	zassert_true(takes_after_gap(3800U));
+	zassert_false(takes_after_gap(4200U));
+	omnimodbus_server_close(&server);
+
+	open_slave(&longer);
+	zassert_true(takes_after_gap(8900U));
+	zassert_false(takes_after_gap(9300U));
+}
+
+ZTEST(serial, test_no_answer_to_bad_frames)
+{
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
+	const size_t length = make_request(frame, UNIT, 6U, 1U, 77U);
+
+	open_slave(&line_settings);
+	/* Another unit. */
+	put_request(OTHER, 6U, 1U, 77U);
+	serve(50U);
+	zassert_equal(line_sent_count, 0U);
+	/* A parity error, although the checksum fits. */
+	line_put(frame, length, PAUSE_US, UART_ERROR_PARITY);
+	serve(50U);
+	line_put(frame, 4U, PAUSE_US, UART_ERROR_FRAMING);
+	line_put(&frame[4], length - 4U, 0U, 0);
+	serve(50U);
+	zassert_equal(line_sent_count, 0U);
+	/* A wrong checksum. */
+	frame[length - 1U] ^= 1U;
+	line_put(frame, length, PAUSE_US, 0);
+	serve(50U);
+	zassert_equal(line_sent_count, 0U);
+	zassert_equal(registers[1], 0U);
+	check_answers();
+}
+
+ZTEST(serial, test_driver_without_error_check)
+{
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
+	const size_t length = make_request(frame, UNIT, 6U, 1U, 77U);
+
+	line_driver.can_check_errors = false;
+	open_slave(&line_settings);
+	check_answers();
+	frame[4] ^= 1U;
+	line_put(frame, length, PAUSE_US, UART_ERROR_PARITY);
+	serve(50U);
+	zassert_equal(registers[1], 0U);
+	check_answers();
+}
+
+ZTEST(serial, test_broadcast)
+{
+	open_slave(&line_settings);
+	put_request(OMNIMODBUS_RTU_BROADCAST, 6U, 1U, 77U);
+	serve(50U);
+	zassert_equal(registers[1], 77U);
+	zassert_equal(line_sent_count, 0U);
+	check_answers();
+}
+
+/* More bytes than the ring holds, without a pause of the thread. */
+static size_t put_long_frames(void)
+{
+	static uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
+	size_t length;
+
+	memset(frame, 0x55, sizeof(frame));
+	frame[1] = 3U;
+	frame[2] = 250U;
+	length = finish(frame, OTHER, 252U);
+	zassert_equal(length, 255U);
+	line_put(frame, length, PAUSE_US, 0);
+
+	frame[1] = 16U;
+	frame[2] = 0U;
+	frame[3] = 20U;
+	frame[4] = 0U;
+	frame[5] = 100U;
+	frame[6] = 200U;
+	for (size_t i = 0U; i < 200U; i++) {
+		frame[7U + i] = (uint8_t)i;
+	}
+	length = finish(frame, UNIT, 206U);
+	zassert_equal(length, 209U);
+	line_put(frame, length, 4500U - LINE_CHARACTER_US, 0);
+	return 464U;
+}
+
+ZTEST(serial, test_two_long_frames)
+{
+	static const uint8_t reply[] = {16U, 0U, 20U, 0U, 100U};
+
+	open_slave(&line_settings);
+	(void)put_long_frames();
+	serve(600U);
+	zassert_equal(registers[20], 0x0001U);
+	zassert_equal(registers[119], 0xC6C7U);
+	check_sent(UNIT, reply, sizeof(reply));
+}
+
+ZTEST(serial, test_thread_is_late)
+{
+	open_slave(&line_settings);
+	(void)put_long_frames();
+	line_flush();
+	k_msleep(10);
+	serve(50U);
+	zassert_equal(line_sent_count, 0U);
+	zassert_equal(registers[20], 0U);
+	check_answers();
+}
+
+ZTEST(serial, test_request_is_too_old)
+{
+	open_slave(&line_settings);
+	put_request(UNIT, 6U, 1U, 77U);
+	line_flush();
+	k_msleep(510);
+	serve(50U);
+	zassert_equal(registers[1], 0U);
+	put_request(UNIT, 6U, 1U, 77U);
+	line_flush();
+	k_msleep(480);
+	serve(50U);
+	zassert_equal(registers[1], 77U);
+	zassert_equal(line_sent_count, 8U);
+}
+
+/* Sending */
+
+/* Runs the slave until it has sent so many bytes, without sleeping. */
+static void serve_until_sent(size_t count)
+{
+	const uint64_t end_us = now_us() + 500U * MS;
+
+	while (line_sent_count < count) {
+		zassert_true(now_us() < end_us, "%zu bytes sent", line_sent_count);
+		zassert_equal(omnimodbus_server_step(&server), OMNIMODBUS_OK);
+		k_busy_wait(20U);
+	}
+}
+
+/* The time from the last stop bit to the release of the line. */
+static uint32_t release_after(size_t count)
+{
+	serve_until_sent(count);
+	while (driver_is_on()) {
+		zassert_true(now_us() < line_sent[count - 1U].end_us + 100U * MS);
+		k_busy_wait(20U);
+	}
+	return (uint32_t)(now_us() - line_sent[count - 1U].end_us);
+}
+
+ZTEST(serial, test_pins_of_the_transceiver)
+{
+	static const uint8_t reply[] = {6U, 0U, 1U, 0U, 77U};
+	uint32_t release_us;
+
+	open_slave(&with_pins);
+	zassert_false(driver_is_on());
+	zassert_true(receiver_is_on());
+	put_request(UNIT, 6U, 1U, 77U);
+	/* Noise while the slave sends. The receiver is off, so it does not matter. */
+	line_put(reply, 1U, 8U * MS, 0);
+	release_us = release_after(8U);
+	zassert_true(release_us <= LINE_CHARACTER_US + 300U, "%u us", release_us);
+	zassert_true(receiver_is_on());
+	for (size_t i = 0U; i < 8U; i++) {
+		zassert_true(line_sent[i].driver_on, "byte %zu", i);
+		zassert_false(line_sent[i].receiver_on, "byte %zu", i);
+	}
+	check_sent(UNIT, reply, sizeof(reply));
+	check_answers();
+	omnimodbus_server_close(&server);
+	zassert_false(driver_is_on());
+}
+
+ZTEST(serial, test_long_reply_with_small_fifo)
+{
+	uint8_t reply[2U + 250U] = {3U, 250U};
+	uint32_t release_us;
+
+	for (size_t i = 0U; i < 125U; i++) {
+		registers[i] = (uint16_t)(i * 259U);
+		reply[2U + 2U * i] = (uint8_t)(registers[i] >> 8);
+		reply[3U + 2U * i] = (uint8_t)registers[i];
+	}
+	line_driver.fifo = 1U;
+	open_slave(&with_pins);
+	put_request(UNIT, 3U, 0U, 125U);
+	release_us = release_after(255U);
+	zassert_true(release_us <= LINE_CHARACTER_US + 300U, "%u us", release_us);
+	zassert_true(line_sent[254].driver_on);
+	check_sent(UNIT, reply, sizeof(reply));
+	line_driver.fifo = 16U;
+	check_answers();
+}
+
+ZTEST(serial, test_uart_ends_later_than_calculated)
+{
+	uint32_t release_us;
+
+	line_driver.busy_us = 5U * MS;
+	open_slave(&with_pins);
+	put_request(UNIT, 6U, 1U, 77U);
+	release_us = release_after(8U);
+	zassert_between_inclusive(release_us, 5000U, 5000U + LINE_CHARACTER_US + 300U, "%u us",
+				  release_us);
+	check_answers();
+}
+
+ZTEST(serial, test_driver_cannot_tell_the_end)
+{
+	uint32_t release_us;
+
+	line_driver.can_complete = false;
+	open_slave(&with_pins);
+	put_request(UNIT, 6U, 1U, 77U);
+	release_us = release_after(8U);
+	/* Two characters after the calculated end. */
+	zassert_between_inclusive(release_us, 2U * LINE_CHARACTER_US - 200U,
+				  2U * LINE_CHARACTER_US + 400U, "%u us", release_us);
+	check_answers();
+}
+
+/* Some drivers call the handler in uart_irq_tx_enable(), so the library may hold no lock there. */
+ZTEST(serial, test_driver_calls_the_handler_at_once)
+{
+	line_driver.calls_at_once = true;
+	line_driver.busy_us = 5U * MS;
+	open_slave(&with_pins);
+	check_answers();
+	check_answers();
+}
+
+/* The slave must give up the line and report the fault. */
+static void check_fault(void)
+{
+	const uint64_t start_us = now_us();
+	enum omnimodbus_result result;
+
+	put_request(UNIT, 6U, 1U, 77U);
+	do {
+		result = omnimodbus_server_run(&server, 10U);
+		zassert_true(now_us() < start_us + 200U * MS);
+	} while (result == OMNIMODBUS_OK);
+	zassert_equal(result, OMNIMODBUS_ERROR_SYSTEM);
+	zassert_equal(serial.transport.system_error, EIO);
+	zassert_false(driver_is_on());
+	zassert_true(line_is_released());
+}
+
+ZTEST(serial, test_uart_does_not_send)
+{
+	line_driver.stuck = true;
+	open_slave(&with_pins);
+	check_fault();
+}
+
+ZTEST(serial, test_uart_never_interrupts)
+{
+	line_driver.no_send_interrupt = true;
+	open_slave(&with_pins);
+	check_fault();
+}
+
+ZTEST(serial, test_close_while_sending)
+{
+	uint64_t start_us;
+
+	open_slave(&with_pins);
+	put_request(UNIT, 3U, 0U, 100U);
+	serve_until_sent(30U);
+	zassert_true(driver_is_on());
+	start_us = now_us();
+	omnimodbus_server_close(&server);
+	zassert_true(now_us() - start_us <= MS, "close waits");
+	zassert_false(driver_is_on());
+	zassert_true(line_is_released());
+	/* Nothing may use the object now. */
+	memset(&serial, 0xA5, sizeof(serial));
+	k_msleep(300);
+	line_sent_count = 0U;
+	open_slave(&with_pins);
+	check_answers();
+}
+
+ZTEST(serial, test_echo)
+{
+	static const uint8_t reply[] = {6U, 0U, 1U, 0U, 77U};
+
+	line_echo(true);
+	open_slave(&with_echo);
+	put_request(UNIT, 6U, 1U, 77U);
+	serve(200U);
+	/* The echo equals a request to write again. */
+	check_sent(UNIT, reply, sizeof(reply));
+	check_answers();
+}
+
+/* The master */
+
+/* Reads one register. The far end sends the bytes when it has the request. */
+static enum omnimodbus_result ask(const uint8_t *bytes, size_t length, uint32_t pause_us, int errors,
+				  uint16_t *value)
+{
+	const struct omnimodbus_request read = {.unit = UNIT,
+						.function = OMNIMODBUS_READ_HOLDING_REGISTERS,
+						.address = 5U,
+						.quantity = 1U,
+						.registers = value};
+	enum omnimodbus_result result = omnimodbus_client_start(&client, &read);
+	bool replied = false;
+
+	zassert_equal(result, OMNIMODBUS_OK);
+	line_sent_count = 0U;
+	while ((result = omnimodbus_client_step(&client)) == OMNIMODBUS_PENDING) {
+		uint64_t until_us = omnimodbus_client_deadline(&client);
+
+		if (!replied) {
+			until_us = MIN(until_us, now_us() + MS);
+			if (line_sent_count == 8U) {
+				replied = true;
+				if (length > 0U) {
+					line_put(bytes, length, pause_us, errors);
+				}
+			}
+		}
+		serial.transport.ops->wait(serial.transport.context, until_us);
+	}
+	return result;
+}
+
+static size_t make_reply(uint8_t *frame, uint16_t value)
+{
+	frame[1] = 3U;
+	frame[2] = 2U;
+	frame[3] = (uint8_t)(value >> 8);
+	frame[4] = (uint8_t)value;
+	return finish(frame, UNIT, 4U);
+}
+
+ZTEST(serial, test_master_reads)
+{
+	static const uint8_t request[] = {3U, 0U, 5U, 0U, 1U};
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
+	const size_t length = make_reply(frame, 4711U);
+	uint16_t value = 0U;
+
+	open_master(&with_pins);
+	zassert_equal(ask(frame, length, PAUSE_US, 0, &value), OMNIMODBUS_OK);
+	zassert_equal(value, 4711U);
+	check_sent(UNIT, request, sizeof(request));
+	/* And again, after the silence that must be between two frames. */
+	(void)make_reply(frame, 12U);
+	zassert_equal(ask(frame, length, PAUSE_US, 0, &value), OMNIMODBUS_OK);
+	zassert_equal(value, 12U);
+	zassert_true(line_sent[0].start_us > now_us() - 500U * MS);
+}
+
+ZTEST(serial, test_master_without_reply)
+{
+	uint16_t value;
+	const uint64_t start_us = now_us();
+
+	open_master(&line_settings);
+	zassert_equal(ask(NULL, 0U, 0U, 0, &value), OMNIMODBUS_ERROR_TIMEOUT);
+	zassert_between_inclusive((uint32_t)(now_us() - start_us), 300U * MS, 330U * MS);
+}
+
+ZTEST(serial, test_master_gets_a_damaged_reply)
+{
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
+	const size_t length = make_reply(frame, 4711U);
+	uint16_t value;
+
+	open_master(&line_settings);
+	zassert_equal(ask(frame, length, PAUSE_US, UART_ERROR_PARITY, &value),
+		      OMNIMODBUS_ERROR_LINE);
+	zassert_equal(ask(frame, length, PAUSE_US, 0, &value), OMNIMODBUS_OK);
+}
+
+ZTEST(serial, test_noise_after_a_good_reply)
+{
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
+	const size_t length = make_reply(frame, 4711U);
+	uint16_t value = 0U;
+
+	open_master(&line_settings);
+	frame[length] = 0U;
+	zassert_equal(ask(frame, length + 1U, PAUSE_US, UART_BREAK, &value), OMNIMODBUS_OK);
+	zassert_equal(value, 4711U);
+}
+
+ZTEST(serial, test_master_opens_a_port_that_is_not_there)
+{
+	uint16_t value;
+
+	line_driver.configure_result = -EIO;
+	open_master(&line_settings);
+	zassert_equal(omnimodbus_read_holding_registers(&client, UNIT, 5U, 1U, &value),
+		      OMNIMODBUS_ERROR_SYSTEM);
+	zassert_equal(serial.transport.system_error, EIO);
+}

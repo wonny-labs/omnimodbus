@@ -41,4 +41,37 @@ config OMNIMODBUS_TCP
 comment "The TCP transport needs CONFIG_ZVFS_POLL_MAX of 2 or more"
 	depends on NET_SOCKETS && ZVFS_POLL_MAX < 2
 
+config OMNIMODBUS_SERIAL
+	bool "Serial line transport"
+	default y
+	depends on UART_INTERRUPT_DRIVEN
+	help
+	  Connects a master or a slave to a serial line (Modbus RTU) through Zephyr's
+	  interrupt-driven UART API: omnimodbus/serial_zephyr.h. It can switch an RS-485 transceiver
+	  with GPIOs, or let the UART driver do it. The silence between two frames is 1.75 ms above
+	  19200 baud, so SYS_CLOCK_TICKS_PER_SEC should be 2000 or more. Leave
+	  UART_USE_RUNTIME_CONFIGURE on, or the devicetree alone sets the line.
+
+if OMNIMODBUS_SERIAL
+
+config OMNIMODBUS_SERIAL_BUFFER_SIZE
+	int "Receive buffer of a serial line, in bytes"
+	default 112
+	range 16 4096
+	help
+	  Holds the bytes that come in while the program does something else. The thread is woken
+	  when half of it is full; the other half is the time that it has to react: 56 bytes take
+	  4.8 ms at 115200 baud and 32 ms at 19200 baud. A longer pause needs a larger buffer, or
+	  frames are lost. With the default, one serial line needs less than 1 KiB in all.
+
+config OMNIMODBUS_SERIAL_POLL
+	bool "Serial line in the poll call of the program"
+	depends on ZVFS_EVENTFD
+	help
+	  For a program with its own event loop: omnimodbus_serial_poll_entries() gives an entry for
+	  zsock_poll(). It is an event descriptor, so ZVFS_EVENTFD_MAX must be at least the number of
+	  serial lines. The other calls of the library work without this option.
+
+endif # OMNIMODBUS_SERIAL
+
 endif # OMNIMODBUS
