@@ -70,7 +70,11 @@ if(UNIX)
     add_test(NAME omnimodbus.example_tcp_client
       COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_example_tcp_client.sh
         $<TARGET_FILE:omnimodbus_tcp_peer> $<TARGET_FILE:omnimodbus_tcp_client>)
-    set_tests_properties(omnimodbus.example_tcp_client PROPERTIES TIMEOUT 60)
+    add_test(NAME omnimodbus.example_tcp_server
+      COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_example_tcp_server.sh
+        $<TARGET_FILE:omnimodbus_tcp_server> $<TARGET_FILE:omnimodbus_tcp_client>)
+    set_tests_properties(omnimodbus.example_tcp_client omnimodbus.example_tcp_server
+      PROPERTIES TIMEOUT 60)
   endif()
 
   # Interop against libmodbus, if it is installed. Only the server program links it (LGPL).

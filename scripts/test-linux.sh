@@ -3,9 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Builds the library on Linux, also in WSL 2, and runs all tests, first without and then with
-# optimisation, because a compiler finds other faults then. After that it shows the client example
-# against a small test server on 127.0.0.1. Needs a C compiler, make and CMake 3.20 or later. It
-# installs nothing, needs no root, and writes only into the build folder.
+# optimisation, because a compiler finds other faults then. After that it runs the server example and
+# the client example against it, on 127.0.0.1 and a free port. Needs a C compiler, make and CMake
+# 3.20 or later. It installs nothing, needs no root, and writes only into the build folder, apart from
+# one temporary file. It ends the server that it started.
 #
 # Usage: sh scripts/test-linux.sh [-s] [build folder]
 #   -s   without optimisation, also find memory errors and undefined behaviour (AddressSanitizer,
@@ -55,19 +56,13 @@ build_and_test() {
 build_and_test Debug "$sanitizers"
 build_and_test Release ""
 
-title "running the client example"
-server=$build/Release/tests/omnimodbus_tcp_peer
+title "running the client example against the server example"
+server=$build/Release/examples/omnimodbus_tcp_server
 client=$build/Release/examples/omnimodbus_tcp_client
-echo "It writes 11, 22 and 33 to the holding registers 10 to 12 and reads them back:"
-echo "$server $client -p '{port}' -a 10 127.0.0.1 11 22 33"
-out=$("$server" "$client" -p '{port}' -a 10 127.0.0.1 11 22 33)
-echo "$out"
-[ "$out" = "10: 11
-11: 22
-12: 33" ]
+sh "$root/tests/test_example_tcp_server.sh" "$server" "$client"
 
 echo
 echo "All tests passed."
 echo "To try it by hand, start the server in one terminal and the client in another:"
-echo "  $server -p 1502"
+echo "  $server -p 1502 127.0.0.1"
 echo "  $client -p 1502 -a 10 127.0.0.1 11 22 33"

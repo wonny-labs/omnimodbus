@@ -453,6 +453,7 @@ static void without_a_descriptor_the_clients_go_on_and_new_ones_come_later(void)
 {
 	struct rlimit limit;
 	struct rlimit low;
+	unsigned int waits = 0U;
 	uint64_t start;
 	int peers[3];
 
@@ -464,11 +465,12 @@ static void without_a_descriptor_the_clients_go_on_and_new_ones_come_later(void)
 	peers[1] = connect_here();
 	low.rlim_cur = (rlim_t)lowest_free_descriptor();
 	loopback_require(setrlimit(RLIMIT_NOFILE, &low) == 0, "setrlimit");
-	CHECK_INT(omb_server_step(&station.server), OMB_OK);
-	/* The client that waits does not end the waits of the server. */
-	start = now_us();
-	CHECK_INT(omb_server_run(&station.server, 60), OMB_OK);
-	CHECK(now_us() - start >= 60U * MS);
+	/* The client that waits does not end each wait of the server: it looks again after 100 ms and
+	 * then after 200 ms. */
+	for (start = now_us(); now_us() - start < 300U * MS; waits++) {
+		CHECK_INT(omb_server_run(&station.server, 1000), OMB_OK);
+	}
+	CHECK(waits <= 5U);
 	check_exchange(peers[0]);
 	loopback_require(setrlimit(RLIMIT_NOFILE, &limit) == 0, "setrlimit");
 
@@ -568,7 +570,7 @@ static void one_thread_runs_four_clients_and_four_servers(void)
 			  OMB_OK);
 		masters[i].done = 0U;
 	}
-	while (finished < PAIRS && check_failures == failures_before) {
+	while (check_failures == failures_before) {
 		omb_pollfd entries[PAIRS * (SLOTS + 1U)];
 		const size_t size = sizeof(entries) / sizeof(entries[0]);
 		uint64_t deadline = OMB_NEVER;
@@ -610,6 +612,9 @@ static void one_thread_runs_four_clients_and_four_servers(void)
 						      size - count);
 			count += omb_tcp_poll_entries(&stations[i].tcp, &entries[count],
 						      size - count);
+		}
+		if (finished == PAIRS) {
+			break;
 		}
 		now = now_us();
 		timeout = deadline <= now ? 0 : (int)((deadline - now) / 1000U + 1U);

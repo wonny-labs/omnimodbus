@@ -1,0 +1,39 @@
+/*
+ * Copyright 2026 The omnimodbus authors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * The Modbus part of the server example.
+ */
+#include "server.h"
+
+#define COUNT 100U
+
+static uint8_t coils[OMB_BITS_TO_BYTES(COUNT)];
+static uint8_t discrete_inputs[OMB_BITS_TO_BYTES(COUNT)];
+static uint16_t holding_registers[COUNT];
+static uint16_t input_registers[COUNT];
+
+/* For each table: the array, the address of its first member, the number of members. */
+static struct omb_tables tables = {
+	.coils = {coils, 0, COUNT},
+	.discrete_inputs = {discrete_inputs, 0, COUNT},
+	.holding_registers = {holding_registers, 0, COUNT},
+	.input_registers = {input_registers, 0, COUNT},
+};
+static struct omb_server_connection connections[CLIENTS];
+
+enum omb_result open_server(struct omb_server *server, struct omb_transport *transport)
+{
+	const struct omb_server_settings settings = {
+		.callbacks = &omb_table_callbacks,
+		.context = &tables,
+		.connections = connections,
+		.connection_count = CLIENTS,
+	};
+
+	for (uint16_t i = 0U; i < COUNT; i++) {
+		holding_registers[i] = (uint16_t)(10U * i);
+		input_registers[i] = (uint16_t)(10U * i);
+	}
+	return omb_server_open(server, transport, &settings);
+}
