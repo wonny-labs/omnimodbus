@@ -4,7 +4,7 @@ omnimodbus is a C library for Modbus, for developers of a Modbus client or serve
 
 There are two ways to use it:
 
-- **The client and the server**, on Linux: a client for TCP or as the master of a serial line (RTU), with one call for each request, and a server for TCP or as a slave on a serial line, for arrays or for your own functions. Zephyr follows in a later release.
+- **The client and the server**: a client for TCP or as the master of a serial line (RTU), with one call for each request, and a server for TCP or as a slave on a serial line, for arrays or for your own functions. TCP runs on Linux and Zephyr. The serial line runs on Linux; Zephyr follows in a later release.
 - **The codec**, for all other cases: it turns bytes into Modbus requests and replies, and back. Your code does the input and output. This part needs only a C99 compiler and `memcpy()`, `memcmp()` and `memset()`, and it also works as a Zephyr module.
 
 The library starts no thread and allocates no memory; only the lookup of a host name by the C library may use the heap. A call waits only if you use its blocking form. **Modbus has no login and no encryption**: everyone who reaches a server or a serial line can read and change the data. Use it only on a protected network, never directly on the internet. [`SECURITY.md`](SECURITY.md) says how to report a vulnerability.
@@ -13,7 +13,7 @@ The library starts no thread and allocates no memory; only the lookup of a host 
 |---|---|
 | [`client.h`](include/omnimodbus/client.h) | The client: blocking calls, and steps for your own event loop |
 | [`server.h`](include/omnimodbus/server.h) | The server, for several clients on TCP or as a slave on a serial line: a blocking call, and steps for your own event loop. Also ready-made tables for data in arrays |
-| [`tcp.h`](include/omnimodbus/tcp.h) | TCP connections for client and server, on POSIX sockets |
+| [`tcp.h`](include/omnimodbus/tcp.h) | TCP connections for client and server, on the sockets of POSIX or Zephyr |
 | [`serial_linux.h`](include/omnimodbus/serial_linux.h) | The serial port of an RTU master or slave on Linux, with RS-485 |
 | [`transport.h`](include/omnimodbus/transport.h) | The interface between client or server and the connection. Implement it to use another medium |
 | [`pdu.h`](include/omnimodbus/pdu.h) | The protocol data unit (PDU), the part of a message that is the same on TCP and on a serial line: build a request, check a reply, answer a request. Also the results of all calls and their texts |
@@ -91,7 +91,70 @@ target_link_libraries(my_program PRIVATE omnimodbus::omnimodbus)
 
 **Zephyr.** Add the folder as a module, in the west manifest or with `-DZEPHYR_EXTRA_MODULES=<absolute path>`, and set `CONFIG_OMNIMODBUS=y`. The library does not use Zephyr's own Modbus stack (`CONFIG_MODBUS`); the two have different names, so that one image can hold both.
 
-In a Zephyr build, only the codec is there so far.
+**Leave parts out.** The codec is always there. All other parts are there too, unless you switch them off:
+
+| Part | CMake | Zephyr |
+|---|---|---|
+| Client, also the serial master | `-DOMNIMODBUS_CLIENT=OFF` | `CONFIG_OMNIMODBUS_CLIENT=n` |
+| Server, also the serial slave | `-DOMNIMODBUS_SERVER=OFF` | `CONFIG_OMNIMODBUS_SERVER=n` |
+| TCP connections | `-DOMNIMODBUS_TCP=OFF` | `CONFIG_OMNIMODBUS_TCP=n`; it also needs `CONFIG_NET_SOCKETS` |
+| Serial port of Linux | `-DOMNIMODBUS_SERIAL=OFF` | not available yet |
+
+The tests and examples for Linux need all parts.
+
+## Zephyr
+
+The client and the server for TCP work as on Linux, with the same calls. They use Zephyr's own socket calls, so your program does not need `CONFIG_POSIX_API`. **TCP needs Zephyr 4.4 or later**; an older version gives an error in the build. It is tested with Zephyr 4.5.0, in Zephyr's simulator and on an emulated Arm Cortex-M3, but not yet on a real board.
+
+### Try the examples
+
+You need Linux and a Zephyr environment in which Zephyr's own examples build, with `ZEPHYR_BASE` set. First build the examples for Linux, as in [Try it on Linux](#try-it-on-linux). Then build the server for the simulator and start it, in the folder of the library; Ctrl-C ends it:
+
+```sh
+cmake -G Ninja -S examples/tcp_server/zephyr -B build-zephyr-server \
+      -DBOARD=native_sim/native/64 -DZEPHYR_EXTRA_MODULES="$PWD" \
+      -DCONFIG_EXAMPLE_PORT=1502
+cmake --build build-zephyr-server
+build-zephyr-server/zephyr/zephyr.exe
+```
+
+Use the client for Linux in a second terminal:
+
+```sh
+build-linux/Release/examples/omnimodbus_tcp_client -p 1502 -a 10 127.0.0.1 11 22 33
+```
+
+For the other direction, start the server for Linux in place of the one for Zephyr, and then the client for Zephyr. It writes 1234 to register 5 and reads three registers from there. Its program does not end by itself; press Ctrl-C:
+
+```sh
+cmake -G Ninja -S examples/tcp_client/zephyr -B build-zephyr-client \
+      -DBOARD=native_sim/native/64 -DZEPHYR_EXTRA_MODULES="$PWD" \
+      -DCONFIG_EXAMPLE_PORT=1502 -DCONFIG_EXAMPLE_REGISTER=5 \
+      -DCONFIG_EXAMPLE_VALUE=1234 -DCONFIG_EXAMPLE_QUANTITY=3
+cmake --build build-zephyr-client
+build-zephyr-client/zephyr/zephyr.exe
+```
+
+In the simulator, the examples use the network of the computer, so `127.0.0.1` is this computer.
+
+For a board with Ethernet, give its name as `BOARD`. In `prj.conf`, change the address of the board, `CONFIG_NET_CONFIG_MY_IPV4_ADDR`. The client also needs the address of the server, `CONFIG_EXAMPLE_ADDRESS`. The files `Kconfig` in both folders describe all settings. The server listens only on the address of the board. **Everyone who reaches it can change the values.**
+
+### Settings for your own program
+
+Zephyr's defaults are too small for a server with several clients. For `n` clients at the same time:
+
+| Setting | At least | If it is too small |
+|---|---|---|
+| `CONFIG_ZVFS_POLL_MAX` | `n` + 1; for a client 2 | `omb_server_open()` returns `OMB_ERROR_SYSTEM` with `ENOMEM`; for a client, the build fails |
+| `CONFIG_NET_MAX_CONTEXTS`, `CONFIG_NET_MAX_CONN` | `n` + 2 | A new client gets no connection. One is for listening and one for a client that the server refuses. Add some, because a closed connection keeps its place for a short time (`CONFIG_NET_TCP_TIME_WAIT_DELAY`) |
+
+If other parts of the program use sockets, add theirs, too. With your own event loop, `CONFIG_ZVFS_POLL_MAX` counts all entries of one `zsock_poll()` call, and an entry that waits for sending and receiving counts twice.
+
+**One call can wait a short time on Zephyr.** When the network has no free buffer, Zephyr waits for one inside its send call, also for a library function that otherwise never waits, such as `omb_server_step()`. Set `CONFIG_NET_TCP_PKT_ALLOC_TIMEOUT=10`: this is the time for one attempt in milliseconds, and 10 is the shortest. The default is 100. The library then tries again until the time limit of the request or reply.
+
+- **Host names** need `CONFIG_DNS_RESOLVER` and the address of a name server. The lookup in `omb_tcp_client()` ends after about 5 s. Without the resolver, or with offloaded sockets such as those of the simulator, use addresses in numbers.
+- **Address with an interface**, such as `fe80::1%1`: the part after `%` is the number or the exact name of the interface.
+- **Lost peers:** `CONFIG_NET_TCP_KEEPALIVE=y` lets the network find a peer that has gone without a word. The library then switches this on for each connection.
 
 ## TCP client
 
@@ -515,7 +578,15 @@ cmake --build build-fuzz
 build-fuzz/tests/omnimodbus_fuzz_tcp_client -max_total_time=60
 ```
 
-The names of the tests start with `omnimodbus.`. `tests/zephyr` only builds the library with Zephyr, alone and together with Zephyr's own Modbus stack. Run it with twister, Zephyr's test runner.
+The names of the tests start with `omnimodbus.`.
+
+**Zephyr.** On Linux, in a Zephyr environment, this builds and runs the tests and the examples for Zephyr:
+
+```sh
+sh scripts/test-zephyr.sh
+```
+
+It tests TCP on Zephyr's own network, in the simulator and on an emulated Arm Cortex-M3. It also runs the examples for Zephyr and Linux against each other on `127.0.0.1`. The tests and examples also have the files that twister, Zephyr's test runner, needs.
 
 ## Licence
 

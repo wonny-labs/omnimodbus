@@ -1,0 +1,21 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+
+menu "Example"
+
+config EXAMPLE_ADDRESS
+	string "Address on which the server listens"
+	default NET_CONFIG_MY_IPV4_ADDR if NET_CONFIG_SETTINGS
+	help
+	  IPv4 or IPv6 address of this device; 0.0.0.0 for all its networks, for example with an
+	  address from DHCP. Modbus has no login, so everyone who reaches the address can change the
+	  values.
+
+config EXAMPLE_PORT
+	int "Port, or 0 for any"
+	range 0 65535
+	default 502
+
+endmenu
+
+source "Kconfig.zephyr"

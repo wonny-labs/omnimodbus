@@ -1,0 +1,44 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+
+menu "Example"
+
+config EXAMPLE_ADDRESS
+	string "Address of the server"
+	default "192.0.2.2"
+	help
+	  IPv4 or IPv6 address. A host name also needs DNS_RESOLVER and the address of a name server.
+
+config EXAMPLE_PORT
+	int "Port of the server"
+	range 1 65535
+	default 502
+
+config EXAMPLE_UNIT
+	int "Unit"
+	range 0 255
+	default 255
+	help
+	  255 for a device that is connected directly by TCP. Behind a gateway, the unit of the
+	  device there.
+
+config EXAMPLE_REGISTER
+	int "First holding register"
+	range 0 65535
+	default 0
+
+config EXAMPLE_QUANTITY
+	int "How many registers are read"
+	range 1 125
+	default 4
+
+config EXAMPLE_VALUE
+	int "Value that is first written to the first register, or -1"
+	range -1 65535
+	default -1
+	help
+	  With -1, the client only reads.
+
+endmenu
+
+source "Kconfig.zephyr"
