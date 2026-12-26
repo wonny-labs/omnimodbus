@@ -10,6 +10,15 @@
 #include <zephyr/modbus/modbus.h>
 #endif
 
+/* The one header for all. It comes first, and it has a part only when Kconfig has that part. */
+#include <omnimodbus.h>
+
+#if defined(CONFIG_OMNIMODBUS_CLIENT) != defined(OMNIMODBUS_CLIENT_H_) ||                          \
+	defined(CONFIG_OMNIMODBUS_SERVER) != defined(OMNIMODBUS_SERVER_H_) ||                      \
+	defined(CONFIG_OMNIMODBUS_TCP) != defined(OMNIMODBUS_TCP_H_)
+#error "omnimodbus.h does not follow Kconfig"
+#endif
+
 #include <omnimodbus/client.h>
 #include <omnimodbus/convert.h>
 #include <omnimodbus/pdu.h>

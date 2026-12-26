@@ -21,7 +21,7 @@ The library starts no thread and allocates no memory; only the lookup of a host 
 | [`rtu_frame.h`](include/omnimodbus/rtu_frame.h) | Frames on a serial line in RTU (remote terminal unit) mode, for master and slave: add the unit and the checksum, check a received reply, and find the request in the received bytes |
 | [`convert.h`](include/omnimodbus/convert.h) | Numbers of 32 and 64 bits and `float` in registers, in the four usual byte orders, and single bits |
 
-The headers hold the full contract of each function. ASCII mode is not supported.
+The headers hold the full contract of each function. `#include <omnimodbus.h>` brings in every header that your system has; a CMake build that leaves a part out then fails at link time only if you use that part. ASCII mode is not supported.
 
 ## Function codes
 

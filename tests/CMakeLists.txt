@@ -15,7 +15,7 @@ target_compile_options(omnimodbus PRIVATE -Wconversion -Wshadow)
 
 # Target names are global in CMake, so these must not clash with the targets of a parent project.
 set(tests client convert random result rtu_client rtu_frame rtu_random rtu_server
-  server tables tcp_client tcp_client_calls tcp_frame tcp_server)
+  server tables tcp_client tcp_client_calls tcp_frame tcp_server umbrella)
 if(UNIX)
   # The two with sockets use the loopback interface only. server_lock has a second thread.
   # serial_port and serial_server have a pseudo terminal.
@@ -67,6 +67,12 @@ if(CMAKE_CXX_COMPILER)
     CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   add_test(NAME omnimodbus.headers_cpp COMMAND omnimodbus_test_headers)
   set_tests_properties(omnimodbus.headers_cpp PROPERTIES TIMEOUT 60)
+  # omnimodbus.h in C++; the list of tests above has it in C.
+  add_executable(omnimodbus_test_umbrella_cpp test_umbrella.cpp)
+  target_link_libraries(omnimodbus_test_umbrella_cpp PRIVATE omnimodbus)
+  set_target_properties(omnimodbus_test_umbrella_cpp PROPERTIES CXX_STANDARD 11
+    CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+  add_test(NAME omnimodbus.umbrella_cpp COMMAND omnimodbus_test_umbrella_cpp)
 else()
   message(STATUS "C++ test of the headers: left out, because there is no C++ compiler")
 endif()
