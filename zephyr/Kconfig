@@ -77,6 +77,9 @@ config OMNIMODBUS_SERIAL_ERROR_CHECK
 	  that function, so a byte that waits is lost, and frames with it. Therefore the default is n
 	  when one of them is in the program. Set it to n for another driver that does the same.
 
+	  Keep it on with the LPSCI, RV32M1 LPUART and RX SCI drivers: only uart_err_check() clears
+	  their error flags, and after an overrun they can stop receiving for good.
+
 config OMNIMODBUS_SERIAL_POLL
 	bool "Serial line in the poll call of the program"
 	depends on ZVFS_EVENTFD
