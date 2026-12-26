@@ -565,6 +565,8 @@ static enum omnimodbus_result step_sending(struct omnimodbus_client *client, uin
 	if (client->sent == client->frame_length) {
 		trace(client, true, OMNIMODBUS_OK, client->frame, client->frame_length);
 		client->phase = LEAVING;
+		client->echo_open = client->transport->local_echo;
+		client->echo_wrong = false;
 		client->deadline_us = now_us + time_on_line(client);
 		client->limit_us =
 			after(client->deadline_us, client->settings.reply_ms, REPLY_MS);
@@ -573,6 +575,48 @@ static enum omnimodbus_result step_sending(struct omnimodbus_client *client, uin
 	/* The server has a part of the request, and the next one would continue it. */
 	return now_us < client->deadline_us ? OMNIMODBUS_PENDING
 					    : fail_and_close(client, OMNIMODBUS_ERROR_TIMEOUT);
+}
+
+/* How many bytes the echo or the reply still needs, or could have. */
+static size_t missing_on_line(const struct omnimodbus_client *client)
+{
+	const struct omnimodbus_tcp_decoder *message = &client->decoder;
+	size_t missing;
+
+	if (client->echo_open) {
+		return client->frame_length - message->length;
+	}
+	missing = omnimodbus_rtu_reply_missing(message->buffer, message->length);
+	return missing == OMNIMODBUS_RTU_LENGTH_UNKNOWN ? OMNIMODBUS_RTU_FRAME_MAX - message->length
+							: missing;
+}
+
+/* Receives up to the end of the echo or of the reply, but no byte of what follows. *missing is 0
+ * at this end. OMNIMODBUS_ERROR_LINE: a damaged character or a wrong echo. */
+static enum omnimodbus_result receive_on_line(struct omnimodbus_client *client, size_t *missing)
+{
+	const struct omnimodbus_transport *transport = client->transport;
+	struct omnimodbus_tcp_decoder *message = &client->decoder;
+
+	while ((*missing = missing_on_line(client)) > 0U) {
+		struct omnimodbus_received received = {0};
+		enum omnimodbus_result result = transport->ops->receive(
+			transport->context, CHANNEL, &message->buffer[message->length], *missing,
+			&received);
+
+		if (result != OMNIMODBUS_OK || (received.count == 0U && !received.damaged)) {
+			return result;
+		}
+		message->length += received.count;
+		client->in_message = true;
+		client->last_byte_us = received.last_byte_us;
+		if (received.damaged ||
+		    (client->echo_open &&
+		     memcmp(message->buffer, client->frame, message->length) != 0)) {
+			return OMNIMODBUS_ERROR_LINE;
+		}
+	}
+	return OMNIMODBUS_OK;
 }
 
 /* Whether the request has left. On a serial line without an echo, what came before that is no reply,
@@ -608,12 +652,29 @@ static enum omnimodbus_result has_left(struct omnimodbus_client *client, bool *l
 	return OMNIMODBUS_OK;
 }
 
+/* The echo is taken while the request still leaves, because the port may hold less than a frame. What
+ * comes behind the echo stays in the system. After an error, the request must leave first. */
+static enum omnimodbus_result take_echo(struct omnimodbus_client *client)
+{
+	size_t missing;
+	enum omnimodbus_result result;
+
+	if (!client->echo_open || client->echo_wrong) {
+		return OMNIMODBUS_OK;
+	}
+	result = receive_on_line(client, &missing);
+	client->echo_wrong = result == OMNIMODBUS_ERROR_LINE;
+	return client->echo_wrong ? OMNIMODBUS_OK : result;
+}
+
 static enum omnimodbus_result step_leaving(struct omnimodbus_client *client, uint64_t now_us)
 {
-	const struct omnimodbus_transport *transport = client->transport;
 	bool left;
-	enum omnimodbus_result result = has_left(client, &left);
+	enum omnimodbus_result result = take_echo(client);
 
+	if (result == OMNIMODBUS_OK) {
+		result = has_left(client, &left);
+	}
 	if (result != OMNIMODBUS_OK) {
 		return fail_and_close(client, result);
 	}
@@ -630,7 +691,6 @@ static enum omnimodbus_result step_leaving(struct omnimodbus_client *client, uin
 	client->phase = RECEIVING;
 	if (is_serial(client)) {
 		client->last_byte_us = now_us;
-		client->echo_open = transport->local_echo;
 	}
 	client->reply_deadline_us =
 		is_broadcast(client) ? after(now_us, client->settings.broadcast_ms, BROADCAST_MS)
@@ -711,48 +771,6 @@ static enum omnimodbus_result fail_on_line(struct omnimodbus_client *client,
 	return fail(client, result);
 }
 
-/* How many bytes the echo or the reply still needs, or could have. */
-static size_t missing_on_line(const struct omnimodbus_client *client)
-{
-	const struct omnimodbus_tcp_decoder *message = &client->decoder;
-	size_t missing;
-
-	if (client->echo_open) {
-		return client->frame_length - message->length;
-	}
-	missing = omnimodbus_rtu_reply_missing(message->buffer, message->length);
-	return missing == OMNIMODBUS_RTU_LENGTH_UNKNOWN ? OMNIMODBUS_RTU_FRAME_MAX - message->length
-							: missing;
-}
-
-/* Receives up to the end of the echo or of the reply, but no byte of what follows. *missing is 0
- * at this end. OMNIMODBUS_ERROR_LINE: a damaged character or a wrong echo. */
-static enum omnimodbus_result receive_on_line(struct omnimodbus_client *client, size_t *missing)
-{
-	const struct omnimodbus_transport *transport = client->transport;
-	struct omnimodbus_tcp_decoder *message = &client->decoder;
-
-	while ((*missing = missing_on_line(client)) > 0U) {
-		struct omnimodbus_received received = {0};
-		enum omnimodbus_result result = transport->ops->receive(
-			transport->context, CHANNEL, &message->buffer[message->length], *missing,
-			&received);
-
-		if (result != OMNIMODBUS_OK || (received.count == 0U && !received.damaged)) {
-			return result;
-		}
-		message->length += received.count;
-		client->in_message = true;
-		client->last_byte_us = received.last_byte_us;
-		if (received.damaged ||
-		    (client->echo_open &&
-		     memcmp(message->buffer, client->frame, message->length) != 0)) {
-			return OMNIMODBUS_ERROR_LINE;
-		}
-	}
-	return OMNIMODBUS_OK;
-}
-
 /* A frame has ended. */
 static enum omnimodbus_result take_from_line(struct omnimodbus_client *client, uint64_t now_us)
 {
@@ -817,7 +835,8 @@ static enum omnimodbus_result step_receiving_line(struct omnimodbus_client *clie
 	if (!client->echo_open && is_broadcast(client)) {
 		return step_after_broadcast(client, now_us);
 	}
-	result = receive_on_line(client, &missing);
+	result = client->echo_open && client->echo_wrong ? OMNIMODBUS_ERROR_LINE
+							 : receive_on_line(client, &missing);
 	if (result == OMNIMODBUS_ERROR_LINE) {
 		return fail_on_line(client, result);
 	}
@@ -881,8 +900,11 @@ static unsigned int events_of(const struct omnimodbus_client *client)
 		return is_serial(client) ? OMNIMODBUS_WANT_RECEIVE
 					 : OMNIMODBUS_WANT_RECEIVE | OMNIMODBUS_WANT_SEND;
 	case LEAVING:
-		/* An echo stays in the system until the request has left. */
-		return client->transport->local_echo ? 0U : OMNIMODBUS_WANT_RECEIVE;
+		/* What comes behind the echo stays in the system until the request has left. */
+		return client->echo_open &&
+				       (client->echo_wrong || missing_on_line(client) == 0U)
+			       ? 0U
+			       : OMNIMODBUS_WANT_RECEIVE;
 	case RECEIVING:
 		return OMNIMODBUS_WANT_RECEIVE;
 	default:

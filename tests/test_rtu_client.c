@@ -942,11 +942,53 @@ static void the_echo_is_no_reply(void)
 	omnimodbus_client_close(&client);
 }
 
+/* As the port on Zephyr does. */
+static void a_port_that_holds_less_than_the_echo(void)
+{
+	static const uint16_t registers[OMNIMODBUS_WRITE_REGISTERS_MAX] = {7, 8};
+	uint16_t values[OMNIMODBUS_READ_REGISTERS_MAX] = {0};
+
+	begin_with_echo();
+	sim.holds = 112U;
+	CHECK_INT(omnimodbus_write_registers(&client, UNIT, 200, OMNIMODBUS_WRITE_REGISTERS_MAX,
+					     registers),
+		  OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_write_registers(&client, 0, 200, OMNIMODBUS_WRITE_REGISTERS_MAX,
+					     registers),
+		  OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_read_holding_registers(&client, UNIT, 200, 50, values), OMNIMODBUS_OK);
+	CHECK_INT(values[1], 8);
+	/* The driver says late that the request has left, and the reply has begun. */
+	sim.sent_late_us = 30U * MS;
+	CHECK_INT(omnimodbus_write_registers(&client, UNIT, 200, OMNIMODBUS_WRITE_REGISTERS_MAX,
+					     registers),
+		  OMNIMODBUS_OK);
+	a_good_request_follows();
+	CHECK(sim.waits < 10U * OMNIMODBUS_RTU_FRAME_MAX);
+	omnimodbus_client_close(&client);
+}
+
 static void damage_the_echo(struct sim *peer, const uint8_t *frame, size_t length)
 {
 	peer->bytes[peer->count - length + 4U] ^= 0x10U;
 	peer->on_request = answer;
 	answer(peer, frame, length);
+}
+
+/* The echo is wrong long before the request has left, so it is not taken any more. */
+static void a_long_wrong_echo_is_an_error_of_the_line(void)
+{
+	static const uint16_t registers[OMNIMODBUS_WRITE_REGISTERS_MAX] = {1};
+
+	begin_with_echo();
+	sim.holds = 112U;
+	sim.on_request = damage_the_echo;
+	CHECK_INT(omnimodbus_write_registers(&client, UNIT, 200, OMNIMODBUS_WRITE_REGISTERS_MAX,
+					     registers),
+		  OMNIMODBUS_ERROR_LINE);
+	CHECK(sim.now_us >= sim.line_free_us);
+	a_good_request_follows();
+	omnimodbus_client_close(&client);
 }
 
 static void a_wrong_echo_is_an_error_of_the_line(void)
@@ -1157,7 +1199,9 @@ int main(void)
 	RUN(bytes_at_the_start_of_the_wait_are_dropped_too);
 	RUN(a_reply_to_a_broadcast_is_dropped);
 	RUN(the_echo_is_no_reply);
+	RUN(a_port_that_holds_less_than_the_echo);
 	RUN(a_wrong_echo_is_an_error_of_the_line);
+	RUN(a_long_wrong_echo_is_an_error_of_the_line);
 	RUN(a_line_without_the_echo_that_is_set_fails_at_the_first_try);
 	RUN(a_port_that_is_gone_is_opened_again_if_set);
 	RUN(the_first_request_reports_why_the_port_does_not_open);

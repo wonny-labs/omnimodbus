@@ -102,6 +102,7 @@ struct omnimodbus_client {
 	uint64_t quiet_until_us; /* nothing is sent before, after a damaged reply */
 	bool unsettled; /* more of the last bytes may still come */
 	bool echo_open; /* the echo of the request has not ended */
+	bool echo_wrong; /* it is damaged or not equal to the request */
 	bool other_unit; /* another unit has replied to the open request */
 };
 
