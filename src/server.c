@@ -596,6 +596,9 @@ static enum omnimodbus_result step_replying_line(const struct omnimodbus_server 
 		}
 		if (received.count > 0U || received.damaged) {
 			trace_line(server, OMNIMODBUS_ERROR_UNIT_MISMATCH, received.count);
+			/* If no reply follows, the rest of a frame can still come. */
+			connection->out_of_step = true;
+			connection->last_byte_us = received.last_byte_us;
 			connection->deadline_us = AT_ONCE; /* there can be more */
 			return OMNIMODBUS_OK;
 		}
@@ -606,6 +609,7 @@ static enum omnimodbus_result step_replying_line(const struct omnimodbus_server 
 		return end_line(server, result);
 	}
 	if (count > 0U) {
+		connection->out_of_step = false; /* the echo comes next */
 		connection->sent += count;
 		connection->left_us = later(connection->left_us, time_us) +
 				      (uint64_t)count * transport->character_us;
