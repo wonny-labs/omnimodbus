@@ -32,13 +32,25 @@ endif()
 
 # Fuzz targets. Without a fuzzer, each runs a fixed row of random inputs.
 option(OMNIMODBUS_LIBFUZZER "Build the fuzz targets with libFuzzer; needs Clang" OFF)
+set(fuzzed_library omnimodbus)
 if(OMNIMODBUS_LIBFUZZER)
-  target_compile_options(omnimodbus PUBLIC -g -fsanitize=fuzzer-no-link)
+  # Code compiled for libFuzzer needs its runtime, which has a main() of its own. So the fuzz
+  # targets get a copy of the library, and all other programs stay without the fuzzer.
+  set(fuzzed_library omnimodbus_fuzzed)
+  get_target_property(sources omnimodbus SOURCES)
+  list(TRANSFORM sources PREPEND "${omnimodbus_SOURCE_DIR}/")
+  add_library(omnimodbus_fuzzed STATIC ${sources})
+  target_include_directories(omnimodbus_fuzzed PUBLIC ${omnimodbus_SOURCE_DIR}/include)
+  target_compile_features(omnimodbus_fuzzed PUBLIC c_std_99)
+  target_compile_options(omnimodbus_fuzzed PUBLIC
+    $<TARGET_PROPERTY:omnimodbus,INTERFACE_COMPILE_OPTIONS> -g -fsanitize=fuzzer-no-link)
+  target_link_options(omnimodbus_fuzzed PUBLIC
+    $<TARGET_PROPERTY:omnimodbus,INTERFACE_LINK_OPTIONS>)
 endif()
 foreach(name IN ITEMS reply_check request rtu_requests tcp_client tcp_decoder)
   set(target omnimodbus_fuzz_${name})
   add_executable(${target} fuzz/fuzz_${name}.c)
-  target_link_libraries(${target} PRIVATE omnimodbus)
+  target_link_libraries(${target} PRIVATE ${fuzzed_library})
   if(OMNIMODBUS_LIBFUZZER)
     target_link_options(${target} PRIVATE -fsanitize=fuzzer)
     add_test(NAME omnimodbus.fuzz_${name} COMMAND ${target} -runs=100000)

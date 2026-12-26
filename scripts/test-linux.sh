@@ -2,12 +2,14 @@
 # Copyright 2026 The omnimodbus authors
 # SPDX-License-Identifier: Apache-2.0
 #
-# Builds the library on Linux, also in WSL 2, runs all tests, and then shows the client example
+# Builds the library on Linux, also in WSL 2, and runs all tests, first without and then with
+# optimisation, because a compiler finds other faults then. After that it shows the client example
 # against a small test server on 127.0.0.1. Needs a C compiler, make and CMake 3.20 or later. It
 # installs nothing, needs no root, and writes only into the build folder.
 #
 # Usage: sh scripts/test-linux.sh [-s] [build folder]
-#   -s   also find memory errors and undefined behaviour (AddressSanitizer, UBSan)
+#   -s   without optimisation, also find memory errors and undefined behaviour (AddressSanitizer,
+#        UBSan)
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -39,19 +41,23 @@ cmake --version | head -n 1
 
 jobs=$(getconf _NPROCESSORS_ONLN)
 
-title "configuring $build"
-cmake -S "$root" -B "$build" -G "Unix Makefiles" -DOMNIMODBUS_BUILD_TESTS=ON \
-	-DOMNIMODBUS_BUILD_EXAMPLES=ON -DOMNIMODBUS_SANITIZERS="$sanitizers"
-
-title "building"
-cmake --build "$build" --parallel "$jobs"
-
-title "running the tests"
-(cd "$build" && ctest --output-on-failure --parallel "$jobs")
+# build_and_test <build type> <sanitizers>, in a folder of its own for each build type
+build_and_test() {
+	title "$1${2:+ with sanitizers}: configuring $build/$1"
+	cmake -S "$root" -B "$build/$1" -G "Unix Makefiles" -DCMAKE_BUILD_TYPE="$1" \
+		-DOMNIMODBUS_BUILD_TESTS=ON -DOMNIMODBUS_BUILD_EXAMPLES=ON \
+		-DOMNIMODBUS_SANITIZERS="$2"
+	title "$1: building"
+	cmake --build "$build/$1" --parallel "$jobs"
+	title "$1: running the tests"
+	(cd "$build/$1" && ctest --output-on-failure --parallel "$jobs")
+}
+build_and_test Debug "$sanitizers"
+build_and_test Release ""
 
 title "running the client example"
-server=$build/tests/omnimodbus_tcp_peer
-client=$build/examples/omnimodbus_tcp_client
+server=$build/Release/tests/omnimodbus_tcp_peer
+client=$build/Release/examples/omnimodbus_tcp_client
 echo "It writes 11, 22 and 33 to the holding registers 10 to 12 and reads them back:"
 echo "$server $client -p '{port}' -a 10 127.0.0.1 11 22 33"
 out=$("$server" "$client" -p '{port}' -a 10 127.0.0.1 11 22 33)

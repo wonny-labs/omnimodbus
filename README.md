@@ -27,7 +27,7 @@ The headers hold the full contract of each function. ASCII mode is not supported
 |---|---|---|
 | 1, 2, 3, 4 (read), 5, 6 (write one), 15, 16 (write several) | yes | yes |
 | 17 (report server ID), 22 (mask write register), 23 (read and write registers) | yes | yes |
-| Any other from 1 to 127 | no | by your callback `other_function`; without it, answered with exception 1 |
+| Any other from 1 to 127 | `omb_raw_request()` sends any request PDU; you check the data in the reply | by your callback `other_function`; without it, answered with exception 1 |
 
 ## Try it on Linux
 
@@ -38,13 +38,13 @@ sudo apt install build-essential cmake
 sh scripts/test-linux.sh
 ```
 
-The script builds everything into `build-linux/`, runs all tests, and shows the client example against a small test server on `127.0.0.1`. It needs no root and installs nothing. It says `All tests passed.` at the end; after a failure, it names the step and returns an error. With `-s`, it also looks for memory errors and undefined behaviour. If you install `libmodbus-dev` first, it also tests the client against libmodbus.
+The script builds everything in `build-linux/` and runs all tests, once without and once with optimisation. Then it shows the client example against a small test server on `127.0.0.1`. It needs no root and installs nothing. It says `All tests passed.` at the end; after a failure, it names the step and returns an error. With `-s`, it also looks for memory errors and undefined behaviour, and builds in `build-linux-sanitizers/`. If you install `libmodbus-dev` first, it also tests the client against libmodbus.
 
 Then try the client by hand, with the test server in a second terminal:
 
 ```sh
-build-linux/tests/omnimodbus_tcp_peer -p 1502
-build-linux/examples/omnimodbus_tcp_client -p 1502 -a 10 127.0.0.1 11 22 33
+build-linux/Release/tests/omnimodbus_tcp_peer -p 1502
+build-linux/Release/examples/omnimodbus_tcp_client -p 1502 -a 10 127.0.0.1 11 22 33
 ```
 
 The client writes the three values to the holding registers 10 to 12, reads them back and prints them. Without values, it only reads. With the address of a real device and without `-p`, it uses port 502. **Values change the registers of the device.**
