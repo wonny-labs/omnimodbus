@@ -1,0 +1,13 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+prefix=${pcfiledir}/@omnimodbus_pc_prefix@
+libdir=${pcfiledir}/..
+includedir=${pcfiledir}/@omnimodbus_pc_includedir@
+
+Name: omnimodbus
+Description: Modbus client and server for TCP and serial lines
+URL: https://github.com/wonny-labs/omnimodbus
+License: Apache-2.0
+Version: @omnimodbus_VERSION@
+Cflags: -I${includedir}
+Libs: -L${libdir} -lomnimodbus

@@ -42,7 +42,8 @@ option(OMNIMODBUS_INSTALL "Install the library and its CMake package" ${omnimodb
 # "address,undefined" for both. A value and not a switch, because a host may lack a working one.
 set(OMNIMODBUS_SANITIZERS "" CACHE STRING "Sanitizers for library and tests, as for -fsanitize=")
 
-add_library(omnimodbus STATIC
+# Static, or shared with -DBUILD_SHARED_LIBS=ON.
+add_library(omnimodbus
   src/convert.c
   src/pdu.c
   src/result.c
@@ -64,6 +65,9 @@ if(OMNIMODBUS_SERIAL)
   target_sources(omnimodbus PRIVATE src/serial_linux.c src/serial_linux_baud.c)
 endif()
 add_library(omnimodbus::omnimodbus ALIAS omnimodbus)
+# A program allocates the structures of the library itself, so another version can break it without an
+# error. Until 1.0, a program therefore runs only with the version that it was built with.
+set_target_properties(omnimodbus PROPERTIES SOVERSION ${omnimodbus_version_text})
 target_include_directories(omnimodbus PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_compile_features(omnimodbus PUBLIC c_std_99)
 
@@ -73,6 +77,7 @@ if(OMNIMODBUS_INSTALL)
   set(omnimodbus_package_dir ${CMAKE_INSTALL_LIBDIR}/cmake/omnimodbus)
   install(TARGETS omnimodbus EXPORT omnimodbus-targets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
   install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     PATTERN serial_zephyr.h EXCLUDE)
@@ -86,6 +91,15 @@ if(OMNIMODBUS_INSTALL)
   install(FILES ${CMAKE_CURRENT_BINARY_DIR}/omnimodbus-config.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/omnimodbus-config-version.cmake
     DESTINATION ${omnimodbus_package_dir})
+  # For pkg-config. Its paths start at the file itself, because the package can be moved, and because
+  # the prefix of cmake --install is not known here.
+  set(omnimodbus_pc_dir ${CMAKE_INSTALL_FULL_LIBDIR}/pkgconfig)
+  file(RELATIVE_PATH omnimodbus_pc_prefix ${omnimodbus_pc_dir} ${CMAKE_INSTALL_PREFIX})
+  file(RELATIVE_PATH omnimodbus_pc_includedir ${omnimodbus_pc_dir} ${CMAKE_INSTALL_FULL_INCLUDEDIR})
+  configure_file(cmake/omnimodbus.pc.in omnimodbus.pc @ONLY)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/omnimodbus.pc
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+  install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/omnimodbus)
 endif()
 
 if(OMNIMODBUS_BUILD_EXAMPLES)
