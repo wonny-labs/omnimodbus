@@ -10,6 +10,8 @@
  * although the socket is non-blocking: each time for about CONFIG_NET_TCP_PKT_ALLOC_TIMEOUT, which is
  * 100 ms by default and 10 ms at the shortest. In one call of the library, the waits of all its
  * connections add up, and those of all addresses that a client tries.
+ *
+ * Cited below: MTG is "MODBUS Messaging on TCP/IP Implementation Guide V1.0b".
  */
 #ifndef OMB_TCP_H_
 #define OMB_TCP_H_
@@ -46,8 +48,8 @@ typedef struct zsock_pollfd omb_pollfd;
 typedef struct pollfd omb_pollfd;
 #endif
 
-/* The object must stay in place while a client or server uses it. The members except transport are
- * private. */
+/* Prepare it where it is used, and do not copy or move it after that: it has pointers to itself.
+ * The members except transport are private. */
 struct omb_tcp {
 	struct omb_transport transport;
 	struct omb_peer_address addresses[OMB_TCP_ADDRESSES]; /* a server uses the first */
@@ -65,8 +67,9 @@ struct omb_tcp {
 
 /* Prepares a connection to a server and stores its address; omb_client_open() connects. host
  * is an IPv4 or IPv6 address, or a name. A name is looked up here, once, and this function waits
- * for the answer. If it has several addresses, a connection tries them in turn. On Zephyr, the
- * lookup ends after about 5 s and needs CONFIG_DNS_RESOLVER; without it, only addresses work.
+ * for the answer. If it has several addresses, a connection tries them in turn, see
+ * omb_client_settings.connect_ms. On Zephyr, the lookup ends after about 5 s and needs
+ * CONFIG_DNS_RESOLVER; without it, only addresses work.
  *
  * Returns OMB_OK, OMB_ERROR_ARGUMENT, OMB_ERROR_HOST when the name has no
  * address, or OMB_ERROR_SYSTEM; see tcp->transport.system_error. After an error,

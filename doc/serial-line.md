@@ -14,6 +14,7 @@ A master is the same client on another transport. All calls, the settings and th
 #include <omnimodbus/client.h>
 #include <omnimodbus/serial_linux.h>
 #include <stdio.h>
+#include <string.h>
 
 int main(void)
 {
@@ -34,6 +35,10 @@ int main(void)
 		printf("%u %u\n", values[0], values[1]);
 	} else {
 		fprintf(stderr, "%s\n", omb_result_text(result));
+	}
+	if (result == OMB_ERROR_SYSTEM) {
+		/* For example that there is no such port. */
+		fprintf(stderr, "%s\n", strerror(serial.transport.system_error));
 	}
 	omb_client_close(&client);
 	return result == OMB_OK ? 0 : 1;

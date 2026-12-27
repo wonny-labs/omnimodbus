@@ -50,6 +50,8 @@ int main(void)
 
 [`examples/tcp_server`](../examples/tcp_server) is a whole program with all four tables and a command line. [Add OmniModbus to a build](build.md) comes before that.
 
+**Do not copy or move `struct omb_tcp`, `struct omb_server`, the connections or the entries** from `omb_tcp_server_init()` to `omb_server_close()`. The library keeps pointers to them. Declare them where they stay, and give your functions pointers to them. The settings are copied, but not what they point to.
+
 ## Address and port
 
 - **Address:** the server listens only on the address that you write out, in numbers. `"127.0.0.1"` is for clients on the same computer, `"0.0.0.0"` for all IPv4 networks of the computer. An IPv6 server, for example on `"::"`, takes no IPv4 clients; open two servers for both.
@@ -62,7 +64,62 @@ With `omb_table_callbacks`, the data are up to four arrays in a `struct omb_tabl
 - **Each array has a start address,** so the data can begin at 1000, for example, without a gap in memory.
 - **What does not exist is refused:** exception 2 for an address outside an array, exception 1 for a table that you leave out.
 - **Your program reads and writes the arrays** between two calls of the server. If another thread does so, it needs [a lock](event-loop.md#threads).
-- **The tables answer every unit.** The *unit* is the address of a device, also called slave ID, and each request has one.
+- **The tables answer every unit.** The *unit* is the address of a device, also called slave ID, and each request has one. On a serial line, the slave ignores other units before that. On TCP, the address of the server says already which device is meant, so the unit has no meaning, unless your program stands for several devices.
+
+### Serve only some units
+
+This server with ready-made tables answers only unit 1 and `OMB_UNIT_TCP`, the unit for a device that is connected directly. Some clients send 0 for such a device; add it if yours do. Any other unit gets exception 0x0B, as from a gateway that has no such device:
+
+```c
+#include <omnimodbus/server.h>
+#include <omnimodbus/tcp.h>
+
+static bool is_ours(const struct omb_access *access)
+{
+	return access->unit == 1 || access->unit == OMB_UNIT_TCP;
+}
+
+static enum omb_result read_bits(const struct omb_access *access, enum omb_table table,
+				 uint16_t address, uint16_t quantity, uint8_t *bits)
+{
+	return is_ours(access) ? omb_table_callbacks.read_bits(access, table, address, quantity,
+							       bits)
+			       : OMB_GATEWAY_TARGET_FAILED;
+}
+
+static enum omb_result read_registers(const struct omb_access *access, enum omb_table table,
+				      uint16_t address, uint16_t quantity, uint16_t *registers)
+{
+	return is_ours(access) ? omb_table_callbacks.read_registers(access, table, address,
+								    quantity, registers)
+			       : OMB_GATEWAY_TARGET_FAILED;
+}
+
+static enum omb_result write_coils(const struct omb_access *access, uint16_t address,
+				   uint16_t quantity, const uint8_t *bits)
+{
+	return is_ours(access) ? omb_table_callbacks.write_coils(access, address, quantity, bits)
+			       : OMB_GATEWAY_TARGET_FAILED;
+}
+
+static enum omb_result write_registers(const struct omb_access *access, uint16_t address,
+				       uint16_t quantity, const uint16_t *registers)
+{
+	return is_ours(access) ? omb_table_callbacks.write_registers(access, address, quantity,
+								     registers)
+			       : OMB_GATEWAY_TARGET_FAILED;
+}
+
+/* In the server settings: .callbacks = &callbacks_for_our_units, .context = &tables */
+const struct omb_server_callbacks callbacks_for_our_units = {
+	.read_bits = read_bits,
+	.read_registers = read_registers,
+	.write_coils = write_coils,
+	.write_registers = write_registers,
+};
+```
+
+The library checks the quantity first, so a wrong one gets exception 3 also for another unit. A function code without a callback gets exception 1 for every unit. **To give each unit its own data,** use a structure with the tables of all units as `.context`. Your function then copies the `struct omb_access`, sets `context` of the copy to the tables of this unit, and passes on the copy.
 
 ## Your own data functions
 

@@ -74,6 +74,7 @@ This program reads two holding registers, 100 and 101, from a device:
 ```c
 #include <omnimodbus.h>
 #include <stdio.h>
+#include <string.h>
 
 int main(void)
 {
@@ -92,6 +93,10 @@ int main(void)
 		printf("%u %u\n", values[0], values[1]);
 	} else {
 		fprintf(stderr, "%s\n", omb_result_text(result));
+	}
+	if (result == OMB_ERROR_SYSTEM) {
+		/* For example that nobody listens at this address. */
+		fprintf(stderr, "%s\n", strerror(tcp.transport.system_error));
 	}
 	omb_client_close(&client);
 	return result == OMB_OK ? 0 : 1;

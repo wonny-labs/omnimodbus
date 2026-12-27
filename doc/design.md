@@ -78,6 +78,8 @@ A blocking call is: start, then step and wait in turn until the result is there.
 
 ## 4. Public API
 
+**Names (*project-specific*).** A call that only prepares an object ends with `_init`; opening is always `omb_client_open()` or `omb_server_open()`. What works on a PDU without a connection begins with `omb_pdu_`, on both sides. A setting for a delay says between what: `byte_gap_ms` is the longest pause that the other side may make, and `piece_gap_ms` a delay that the adapter adds.
+
 Sketches leave out the include guards and the `extern "C"` block that every header has. Until 1.0, every header may change with a release, and the release notes list it. Only the numbers of `enum omb_result` stay, because applications may store them.
 
 ### Transport

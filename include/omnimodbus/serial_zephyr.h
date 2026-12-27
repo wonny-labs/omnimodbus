@@ -6,6 +6,8 @@
  * omb_server_open(). It needs CONFIG_OMNIMODBUS_SERIAL and a UART driver with the
  * interrupt-driven API. Modbus has no login and no encryption, so everyone on the line can read and
  * change the data.
+ *
+ * Cited below: MSL is "MODBUS over Serial Line V1.02".
  */
 #ifndef OMB_SERIAL_ZEPHYR_H_
 #define OMB_SERIAL_ZEPHYR_H_
@@ -79,10 +81,10 @@ struct omb_serial_settings {
 	bool local_echo;
 };
 
-/* The object must stay in place while a client or server uses it; best make it static. On a chip with
- * several cores, an interrupt that began before the port was closed can still read it for a moment
- * after that, so do not free it or prepare it again at once. The members except transport are
- * private. */
+/* Prepare it where it is used, and do not copy or move it after that: it has a pointer to itself,
+ * and interrupts use it. Best make it static. On a chip with several cores, an interrupt that began
+ * before the port was closed can still read it for a moment after that, so do not free it or
+ * prepare it again at once. The members except transport are private. */
 struct omb_serial {
 	struct omb_transport transport;
 	const struct device *uart;

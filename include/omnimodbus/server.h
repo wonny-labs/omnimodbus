@@ -18,6 +18,8 @@
  *
  * One server belongs to one thread at a time. It allocates nothing. The calls may change with each
  * 0.x release.
+ *
+ * Cited below: MSL is "MODBUS over Serial Line V1.02".
  */
 #ifndef OMB_SERVER_H_
 #define OMB_SERVER_H_
@@ -154,7 +156,8 @@ struct omb_server_settings {
 	void *trace_context;
 };
 
-/* The members are private. */
+/* The members are private. Do not copy or move an open server: two copies would use the same
+ * connections. */
 struct omb_server {
 	struct omb_transport *transport; /* NULL: not open */
 	struct omb_server_settings settings;
@@ -253,7 +256,8 @@ struct omb_tables {
 /* The callbacks for these arrays. The context in the settings is the struct omb_tables, and
  * must not be NULL. They serve every unit, and codes 1 to 6, 15, 16, 22 and 23. To add a code, copy
  * the structure and set another member of the copy; its function gets the struct omb_tables
- * as its context, too. */
+ * as its context, too. To serve only some units, write callbacks that look at access->unit and then
+ * call these. */
 extern const struct omb_server_callbacks omb_table_callbacks;
 
 #ifdef __cplusplus

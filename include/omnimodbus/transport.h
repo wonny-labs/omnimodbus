@@ -5,6 +5,8 @@
  * How a client or server reaches its connection or serial line. tcp.h, serial_linux.h and
  * serial_zephyr.h supply such transports. Implement this interface only to use another system or
  * medium; every call of client.h and server.h then works on it. It may change with each 0.x release.
+ *
+ * Cited below: MSL is "MODBUS over Serial Line V1.02".
  */
 #ifndef OMB_TRANSPORT_H_
 #define OMB_TRANSPORT_H_

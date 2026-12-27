@@ -14,6 +14,9 @@
  *
  * On a serial line, the client is the only master. It keeps the line silent for 3.5 characters
  * before each request, and drops what came before it.
+ *
+ * Cited below: APS is "MODBUS Application Protocol Specification V1.1b3", and MSL is "MODBUS over
+ * Serial Line V1.02".
  */
 #ifndef OMB_CLIENT_H_
 #define OMB_CLIENT_H_
@@ -34,7 +37,11 @@ extern "C" {
 /* Initialise it with zeros and by member name: 0 always means the default. Times are in
  * milliseconds. */
 struct omb_client_settings {
-	/* TCP: for one attempt to connect: 5000. It starts when a request needs the connection. */
+	/* TCP: for one attempt to connect: 5000. It starts when a request needs the connection. It
+	 * is for all addresses of a host name together. After an address that refuses the
+	 * connection, the next one is tried at once. But one that does not answer uses up the time:
+	 * the request ends with OMB_ERROR_TIMEOUT, and only the next attempt begins with the next
+	 * address. */
 	uint32_t connect_ms;
 	/* From the end of the request to the first byte of its reply: 1000. The server also has this
 	 * time to take the request. On a serial line, choose it longer than the slowest device needs:
@@ -75,7 +82,8 @@ union omb_client_input {
 	uint8_t line[OMB_RTU_FRAME_MAX]; /* serial line */
 };
 
-/* The members are private. */
+/* The members are private. Do not copy or move an open client: two copies would use the same
+ * connection, and each would know only its own requests. */
 struct omb_client {
 	struct omb_transport *transport; /* NULL: not open */
 	struct omb_client_settings settings;
@@ -218,7 +226,7 @@ enum omb_result omb_mask_write_register(struct omb_client *client,
 					uint8_t unit, uint16_t address,
 					uint16_t and_mask, uint16_t or_mask);
 
-/* Code 23: the server writes first and then reads. */
+/* Code 23, "Read/Write Multiple Registers" in APS 6.17: the server writes first and then reads. */
 enum omb_result omb_write_read_registers(struct omb_client *client,
 					 uint8_t unit, uint16_t write_address,
 					 uint16_t write_quantity,

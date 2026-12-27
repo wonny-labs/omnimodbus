@@ -52,6 +52,8 @@ Set them in `struct omb_client_settings`; 0 means the default.
 
 On TCP, a reply that comes after its time does no harm: the client drops it.
 
+**A host name with several addresses** has one `connect_ms` for all of them, up to four. If an address refuses the connection, the client tries the next one at once. If an address does not answer, it uses up the time, and the request ends with `OMB_ERROR_TIMEOUT`. The next attempt then begins with the next address. So try again after a time-out: with `reconnect`, by the next request; otherwise close the client and open it again.
+
 ## Connect again
 
 Without a setting, the client stays closed after its connection is lost. `omb_client_is_connected()` tells after a failed request whether that is so. Close the client and open it again. If `omb_client_open()` fails, the client is closed: wait a moment and open it once more.

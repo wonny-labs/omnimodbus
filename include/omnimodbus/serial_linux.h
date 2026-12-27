@@ -5,6 +5,8 @@
  * The serial line of a Modbus RTU master or slave on Linux, for omb_client_open() or
  * omb_server_open(). Modbus has no login and no encryption, so everyone on the line can read
  * and change the data.
+ *
+ * Cited below: MSL is "MODBUS over Serial Line V1.02".
  */
 #ifndef OMB_SERIAL_LINUX_H_
 #define OMB_SERIAL_LINUX_H_
@@ -69,17 +71,18 @@ struct omb_serial_settings {
 	 * those that the driver has. A driver that shortens a delay is not supported, because the
 	 * end of a request could be cut off. With OMB_DIRECTION_LIBRARY, 0 is no delay, and a delay
 	 * can take some milliseconds more. If the driver cannot tell when the transmitter is empty,
-	 * as with some USB adapters, set rts_after_ms so that the last characters are not cut off. */
+	 * as with some USB adapters, set rts_after_ms so that the last characters are not cut
+	 * off. */
 	enum omb_rts_level rts_on_send;
 	uint32_t rts_before_ms;
 	uint32_t rts_after_ms;
-	/* Only for OMB_DIRECTION_LIBRARY: switches the transceiver in place of RTS, for example with
-	 * a GPIO. sending is true before the port sends. It is false after that, when the port opens,
-	 * and when it closes while it sends. Returns 0, or an errno value, which ends the request or
-	 * the server with OMB_ERROR_SYSTEM. If it cannot switch to receiving, it is called again
-	 * at once and when the port closes. If that fails too, the library can do no more: the program
-	 * must release the line. It must not wait, and must not call the client or server.
-	 * rts_on_send has then no effect. */
+	/* Only for OMB_DIRECTION_LIBRARY: switches the transceiver in place of RTS, for example
+	 * with a GPIO. sending is true before the port sends. It is false after that, when the port
+	 * opens, and when it closes while it sends. Returns 0, or an errno value, which ends the
+	 * request or the server with OMB_ERROR_SYSTEM. If it cannot switch to receiving, it is
+	 * called again at once and when the port closes. If that fails too, the library can do no
+	 * more: the program must release the line. It must not wait, and must not call the client
+	 * or server. rts_on_send has then no effect. */
 	int (*set_direction)(void *context, bool sending);
 	void *direction_context;
 
@@ -110,8 +113,8 @@ struct omb_serial_settings {
 	bool ignores_baud;
 };
 
-/* The object must stay in place while a client or server uses it. The members except transport are
- * private. */
+/* Prepare it where it is used, and do not copy or move it after that: it has a pointer to itself.
+ * The members except transport are private. */
 struct omb_serial {
 	struct omb_transport transport;
 	char device[OMB_SERIAL_DEVICE_SIZE];
