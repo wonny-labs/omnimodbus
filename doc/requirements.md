@@ -74,7 +74,7 @@ What a user of the library can do, and where it is required. The README [says wh
 | 5, 6 or 7 data bits | Later | RTU needs 8. ASCII uses 7 and brings this setting with it |
 | Own event loop: read what to wait for, and supply an own connection | 1.0 | API-4, PLT-5 |
 | Ask who is connected, and get a notice of a lost client | 1.0 | API-11 |
-| A call that stops a waiting server from another thread or a signal handler | Not planned | The program ends its own loop: the wait of the server has a limit that the caller sets. The [design](design.md#3-execution-model) has the alternatives. Proposed on 2026-12-27; the owner has not decided yet |
+| A call that stops a waiting server from another thread or a signal handler | Not planned | The program ends its own loop: the wait of the server has a limit that the caller sets. The [design](design.md#3-execution-model) has the alternatives. Decided by the owner on 2026-12-27 |
 | Length of the frame header for the caller | Not planned | The caller never handles a frame header |
 | Texts for errors | 1.0 | API-2 |
 | Trace of the sent and received bytes | 1.0 | API-8 |
