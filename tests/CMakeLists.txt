@@ -31,7 +31,7 @@ foreach(name IN LISTS tests)
   add_test(NAME omnimodbus.${name} COMMAND omnimodbus_test_${name})
 endforeach()
 target_compile_definitions(omnimodbus_test_version PRIVATE
-  OMNIMODBUS_TEST_VERSION="${omnimodbus_version_text}")
+  OMB_TEST_VERSION="${omnimodbus_version_text}")
 if(UNIX)
   find_package(Threads REQUIRED)
   target_link_libraries(omnimodbus_test_server_lock PRIVATE Threads::Threads)

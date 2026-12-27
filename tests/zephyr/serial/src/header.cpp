@@ -13,5 +13,5 @@ size_t size_of_serial_in_cpp(void);
 
 size_t size_of_serial_in_cpp(void)
 {
-	return sizeof(struct omnimodbus_serial);
+	return sizeof(struct omb_serial);
 }

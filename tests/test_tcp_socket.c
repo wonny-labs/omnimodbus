@@ -15,8 +15,8 @@
 #include <omnimodbus/client.h>
 #include <omnimodbus/tcp.h>
 
-static struct omnimodbus_tcp tcp;
-static struct omnimodbus_client client;
+static struct omb_tcp tcp;
+static struct omb_client client;
 static uint16_t value;
 
 static uint64_t now_us(void)
@@ -26,27 +26,27 @@ static uint64_t now_us(void)
 
 static void start_read(uint16_t address)
 {
-	const struct omnimodbus_request request = {.unit = OMNIMODBUS_UNIT_TCP,
-						   .function = OMNIMODBUS_READ_HOLDING_REGISTERS,
-						   .address = address,
-						   .quantity = 1,
-						   .registers = &value};
+	const struct omb_request request = {.unit = OMB_UNIT_TCP,
+					    .function = OMB_READ_HOLDING_REGISTERS,
+					    .address = address,
+					    .quantity = 1,
+					    .registers = &value};
 
 	value = 0x7777U;
-	CHECK_INT(omnimodbus_client_start(&client, &request), OMNIMODBUS_OK);
+	CHECK_INT(omb_client_start(&client, &request), OMB_OK);
 }
 
 /* An event loop of the application: steps until the result is there, or until the listener or peer
  * has something to receive. Uses poll(), not the wait of the transport (API-4). */
-static enum omnimodbus_result run_until(int other)
+static enum omb_result run_until(int other)
 {
-	enum omnimodbus_result result;
+	enum omb_result result;
 
-	while ((result = omnimodbus_client_step(&client)) == OMNIMODBUS_PENDING) {
+	while ((result = omb_client_step(&client)) == OMB_PENDING) {
 		struct pollfd entries[2] = {{.fd = other, .events = POLLIN}};
-		uint64_t deadline = omnimodbus_client_deadline(&client);
+		uint64_t deadline = omb_client_deadline(&client);
 		uint64_t now = now_us();
-		size_t count = omnimodbus_tcp_poll_entries(&tcp, &entries[1], 1U);
+		size_t count = omb_tcp_poll_entries(&tcp, &entries[1], 1U);
 		int timeout = deadline > now ? (int)((deadline - now) / 1000U + 1U) : 0;
 
 		CHECK(count <= 1U);
@@ -76,53 +76,53 @@ static void exchange(int listener, int *peer, uint16_t address)
 {
 	start_read(address);
 	if (*peer < 0) {
-		CHECK_INT(run_until(listener), OMNIMODBUS_PENDING);
+		CHECK_INT(run_until(listener), OMB_PENDING);
 		*peer = loopback_accept(listener);
 	}
-	CHECK_INT(run_until(*peer), OMNIMODBUS_PENDING);
+	CHECK_INT(run_until(*peer), OMB_PENDING);
 	answer(*peer);
-	CHECK_INT(run_until(-1), OMNIMODBUS_OK);
+	CHECK_INT(run_until(-1), OMB_OK);
 	CHECK_INT(value, address);
 }
 
 static void open_client(const char *host, uint16_t port,
-			const struct omnimodbus_client_settings *settings)
+			const struct omb_client_settings *settings)
 {
-	CHECK_INT(omnimodbus_tcp_client(&tcp, host, port), OMNIMODBUS_OK);
-	client = (struct omnimodbus_client){0};
-	CHECK_INT(omnimodbus_client_open(&client, &tcp.transport, settings), OMNIMODBUS_OK);
+	CHECK_INT(omb_tcp_client(&tcp, host, port), OMB_OK);
+	client = (struct omb_client){0};
+	CHECK_INT(omb_client_open(&client, &tcp.transport, settings), OMB_OK);
 }
 
 static void wrong_arguments_are_refused(void)
 {
 	char name[301];
 
-	CHECK_INT(omnimodbus_tcp_client(NULL, "127.0.0.1", 502), OMNIMODBUS_ERROR_ARGUMENT);
-	CHECK_INT(omnimodbus_tcp_client(&tcp, NULL, 502), OMNIMODBUS_ERROR_ARGUMENT);
-	CHECK_INT(omnimodbus_tcp_client(&tcp, "", 502), OMNIMODBUS_ERROR_ARGUMENT);
-	CHECK_INT(omnimodbus_tcp_client(&tcp, "127.0.0.1", 0), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omb_tcp_client(NULL, "127.0.0.1", 502), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_tcp_client(&tcp, NULL, 502), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_tcp_client(&tcp, "", 502), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_tcp_client(&tcp, "127.0.0.1", 0), OMB_ERROR_ARGUMENT);
 	/* Longer than a host name can be, so that no server is asked. */
 	memset(name, 'a', sizeof(name) - 1U);
 	name[sizeof(name) - 1U] = '\0';
-	CHECK_INT(omnimodbus_tcp_client(&tcp, name, 502), OMNIMODBUS_ERROR_HOST);
+	CHECK_INT(omb_tcp_client(&tcp, name, 502), OMB_ERROR_HOST);
 }
 
 /* A program that does not look at the result gets an error again, not a crash. */
 static void a_failed_preparation_cannot_be_opened(void)
 {
 	char name[301];
-	omnimodbus_pollfd entry;
+	omb_pollfd entry;
 
 	memset(name, 'a', sizeof(name) - 1U);
 	name[sizeof(name) - 1U] = '\0';
 	for (unsigned int i = 0U; i < 2U; i++) {
-		CHECK_INT(omnimodbus_tcp_client(&tcp, "127.0.0.1", 502), OMNIMODBUS_OK);
-		CHECK(omnimodbus_tcp_client(&tcp, i == 0U ? name : "", 502) != OMNIMODBUS_OK);
+		CHECK_INT(omb_tcp_client(&tcp, "127.0.0.1", 502), OMB_OK);
+		CHECK(omb_tcp_client(&tcp, i == 0U ? name : "", 502) != OMB_OK);
 		CHECK(tcp.transport.ops == NULL);
-		CHECK_INT(omnimodbus_tcp_poll_entries(&tcp, &entry, 1), 0);
-		client = (struct omnimodbus_client){0};
-		CHECK_INT(omnimodbus_client_open(&client, &tcp.transport, NULL),
-			  OMNIMODBUS_ERROR_ARGUMENT);
+		CHECK_INT(omb_tcp_poll_entries(&tcp, &entry, 1), 0);
+		client = (struct omb_client){0};
+		CHECK_INT(omb_client_open(&client, &tcp.transport, NULL),
+			  OMB_ERROR_ARGUMENT);
 	}
 }
 
@@ -132,16 +132,16 @@ static void an_idle_client_gives_the_event_loop_nothing_to_do(void)
 	uint16_t port = 0U;
 	int listener = loopback_listen(AF_INET, &port, 4);
 	int peer = -1;
-	omnimodbus_pollfd entry;
+	omb_pollfd entry;
 
 	open_client("127.0.0.1", port, NULL);
 	CHECK(tcp.connecting);
-	CHECK_INT(omnimodbus_tcp_poll_entries(&tcp, &entry, 1), 0);
-	CHECK(omnimodbus_client_deadline(&client) == OMNIMODBUS_NEVER);
+	CHECK_INT(omb_tcp_poll_entries(&tcp, &entry, 1), 0);
+	CHECK(omb_client_deadline(&client) == OMB_NEVER);
 	/* A request then waits for the connection. */
 	exchange(listener, &peer, 7);
-	CHECK_INT(omnimodbus_tcp_poll_entries(&tcp, &entry, 1), 0);
-	omnimodbus_client_close(&client);
+	CHECK_INT(omb_tcp_poll_entries(&tcp, &entry, 1), 0);
+	omb_client_close(&client);
 	(void)close(peer);
 	(void)close(listener);
 }
@@ -171,7 +171,7 @@ static void connects_by_address_and_by_name(void)
 		open_client(servers[i].host, port, NULL);
 		exchange(listener, &peer, 0x0102);
 		exchange(listener, &peer, 0x0304);
-		omnimodbus_client_close(&client);
+		omb_client_close(&client);
 		(void)close(peer);
 		(void)close(listener);
 	}
@@ -189,18 +189,18 @@ static uint16_t free_port(void)
 /* Some systems report a refusal on the loopback interface at once, and others a moment later. */
 static void check_refused(const char *host, uint16_t port)
 {
-	enum omnimodbus_result result;
+	enum omb_result result;
 
-	CHECK_INT(omnimodbus_tcp_client(&tcp, host, port), OMNIMODBUS_OK);
-	client = (struct omnimodbus_client){0};
-	result = omnimodbus_client_open(&client, &tcp.transport, NULL);
-	if (result == OMNIMODBUS_OK) {
+	CHECK_INT(omb_tcp_client(&tcp, host, port), OMB_OK);
+	client = (struct omb_client){0};
+	result = omb_client_open(&client, &tcp.transport, NULL);
+	if (result == OMB_OK) {
 		start_read(1);
 		result = run_until(-1);
 	}
-	CHECK_INT(result, OMNIMODBUS_ERROR_SYSTEM);
+	CHECK_INT(result, OMB_ERROR_SYSTEM);
 	CHECK_INT(tcp.transport.system_error, ECONNREFUSED);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 }
 
 static void a_refused_connection_tells_the_reason(void)
@@ -215,7 +215,7 @@ static void the_client_connects_again_after_the_server_closed(void)
 	int peer = -1;
 
 	open_client("127.0.0.1", port,
-		    &(const struct omnimodbus_client_settings){.reconnect = true});
+		    &(const struct omb_client_settings){.reconnect = true});
 	exchange(listener, &peer, 1);
 	(void)close(peer);
 	peer = -1;
@@ -226,13 +226,13 @@ static void the_client_connects_again_after_the_server_closed(void)
 	(void)close(listener);
 	(void)poll(NULL, 0, 20);
 	start_read(3);
-	CHECK_INT(run_until(-1), OMNIMODBUS_ERROR_SYSTEM);
+	CHECK_INT(run_until(-1), OMB_ERROR_SYSTEM);
 	CHECK_INT(tcp.transport.system_error, ECONNREFUSED);
 
 	listener = loopback_listen(AF_INET, &port, 4);
 	peer = -1;
 	exchange(listener, &peer, 4);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 	(void)close(peer);
 	(void)close(listener);
 }
@@ -243,14 +243,14 @@ static int open_transport(void)
 	uint16_t port = 0U;
 	int listener = loopback_listen(AF_INET, &port, 4);
 	int peer;
-	enum omnimodbus_result result;
+	enum omb_result result;
 
-	CHECK_INT(omnimodbus_tcp_client(&tcp, "127.0.0.1", port), OMNIMODBUS_OK);
-	tcp.transport.ops->want(&tcp, 0, OMNIMODBUS_WANT_RECEIVE);
-	while ((result = tcp.transport.ops->open(&tcp)) == OMNIMODBUS_PENDING) {
+	CHECK_INT(omb_tcp_client(&tcp, "127.0.0.1", port), OMB_OK);
+	tcp.transport.ops->want(&tcp, 0, OMB_WANT_RECEIVE);
+	while ((result = tcp.transport.ops->open(&tcp)) == OMB_PENDING) {
 		tcp.transport.ops->wait(&tcp, now_us() + 1000000U);
 	}
-	CHECK_INT(result, OMNIMODBUS_OK);
+	CHECK_INT(result, OMB_OK);
 	peer = loopback_accept(listener);
 	(void)close(listener);
 	return peer;
@@ -262,19 +262,19 @@ static void a_reset_connection_is_a_closed_one(void)
 	const struct linger reset = {.l_onoff = 1, .l_linger = 0};
 	int peer = open_transport();
 	uint8_t bytes[8] = {0};
-	struct omnimodbus_received received;
+	struct omb_received received;
 	size_t count;
-	enum omnimodbus_result result = OMNIMODBUS_OK;
+	enum omb_result result = OMB_OK;
 
 	(void)setsockopt(peer, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset));
 	(void)close(peer);
 	(void)poll(NULL, 0, 20);
 	CHECK_INT(tcp.transport.ops->receive(&tcp, 0, bytes, sizeof(bytes), &received),
-		  OMNIMODBUS_ERROR_CLOSED);
-	for (int i = 0; i < 10 && result == OMNIMODBUS_OK; i++) {
+		  OMB_ERROR_CLOSED);
+	for (int i = 0; i < 10 && result == OMB_OK; i++) {
 		result = tcp.transport.ops->send(&tcp, 0, bytes, sizeof(bytes), &count);
 	}
-	CHECK_INT(result, OMNIMODBUS_ERROR_CLOSED);
+	CHECK_INT(result, OMB_ERROR_CLOSED);
 	tcp.transport.ops->close(&tcp, 0);
 	tcp.transport.ops->close(&tcp, 0);
 }
@@ -283,17 +283,17 @@ static void a_full_or_empty_socket_does_not_wait(void)
 {
 	int peer = open_transport();
 	uint8_t bytes[4096] = {0};
-	struct omnimodbus_received received = {.count = 99};
+	struct omb_received received = {.count = 99};
 	size_t count = 1U;
 	size_t sent = 0U;
 
 	CHECK_INT(tcp.transport.ops->receive(&tcp, 0, bytes, sizeof(bytes), &received),
-		  OMNIMODBUS_OK);
+		  OMB_OK);
 	CHECK_INT(received.count, 0);
 	/* The peer reads nothing, so the buffers of the system fill up. */
 	while (count > 0U && sent < 100000000U) {
 		CHECK_INT(tcp.transport.ops->send(&tcp, 0, bytes, sizeof(bytes), &count),
-			  OMNIMODBUS_OK);
+			  OMB_OK);
 		sent += count;
 	}
 	CHECK_INT(count, 0);
@@ -313,42 +313,42 @@ static uint64_t time_of_wait(uint64_t limit_us)
 static void a_wait_ends_with_the_event_or_the_time(void)
 {
 	int peer = open_transport();
-	omnimodbus_pollfd entry;
+	omb_pollfd entry;
 
-	tcp.transport.ops->want(&tcp, 0, OMNIMODBUS_WANT_RECEIVE);
+	tcp.transport.ops->want(&tcp, 0, OMB_WANT_RECEIVE);
 	CHECK(time_of_wait(30000U) >= 30000U);
 	CHECK(time_of_wait(500U) >= 500U); /* less than one millisecond of poll() */
 	loopback_require(send(peer, "x", 1, 0) == 1, "send");
 	CHECK(time_of_wait(5000000U) < 4000000U);
-	CHECK_INT(omnimodbus_tcp_poll_entries(&tcp, &entry, 1), 1);
+	CHECK_INT(omb_tcp_poll_entries(&tcp, &entry, 1), 1);
 	CHECK_INT(entry.events, POLLIN);
-	CHECK_INT(omnimodbus_tcp_poll_entries(&tcp, NULL, 0), 1);
+	CHECK_INT(omb_tcp_poll_entries(&tcp, NULL, 0), 1);
 
-	tcp.transport.ops->want(&tcp, 0, OMNIMODBUS_WANT_RECEIVE | OMNIMODBUS_WANT_SEND);
-	CHECK_INT(omnimodbus_tcp_poll_entries(&tcp, &entry, 1), 1);
+	tcp.transport.ops->want(&tcp, 0, OMB_WANT_RECEIVE | OMB_WANT_SEND);
+	CHECK_INT(omb_tcp_poll_entries(&tcp, &entry, 1), 1);
 	CHECK_INT(entry.events, POLLIN | POLLOUT);
 	CHECK(time_of_wait(5000000U) < 4000000U);
 
 	/* poll() reports a closed peer also without a wanted event, so there must be no entry. */
 	tcp.transport.ops->want(&tcp, 0, 0U);
 	(void)close(peer);
-	CHECK_INT(omnimodbus_tcp_poll_entries(&tcp, &entry, 1), 0);
+	CHECK_INT(omb_tcp_poll_entries(&tcp, &entry, 1), 0);
 	CHECK(time_of_wait(30000U) >= 30000U);
-	tcp.transport.ops->want(&tcp, 0, OMNIMODBUS_WANT_RECEIVE);
+	tcp.transport.ops->want(&tcp, 0, OMB_WANT_RECEIVE);
 	tcp.transport.ops->close(&tcp, 0);
-	CHECK_INT(omnimodbus_tcp_poll_entries(&tcp, &entry, 1), 0);
+	CHECK_INT(omb_tcp_poll_entries(&tcp, &entry, 1), 0);
 }
 
 /* MTG 4.3.2 for the last two. */
 static void the_socket_has_its_options(void)
 {
 	int peer = open_transport();
-	omnimodbus_pollfd entry = {.fd = -1};
+	omb_pollfd entry = {.fd = -1};
 	int option = 0;
 	socklen_t length = sizeof(option);
 
-	tcp.transport.ops->want(&tcp, 0, OMNIMODBUS_WANT_RECEIVE);
-	CHECK_INT(omnimodbus_tcp_poll_entries(&tcp, &entry, 1), 1);
+	tcp.transport.ops->want(&tcp, 0, OMB_WANT_RECEIVE);
+	CHECK_INT(omb_tcp_poll_entries(&tcp, &entry, 1), 1);
 	CHECK((fcntl(entry.fd, F_GETFL) & O_NONBLOCK) != 0);
 	CHECK((fcntl(entry.fd, F_GETFD) & FD_CLOEXEC) != 0);
 	CHECK_INT(getsockopt(entry.fd, IPPROTO_TCP, TCP_NODELAY, &option, &length), 0);
@@ -380,13 +380,13 @@ static void no_socket_is_left_open(void)
 
 		open_client("127.0.0.1", port, NULL);
 		exchange(listener, &peer, 1);
-		omnimodbus_client_close(&client);
+		omb_client_close(&client);
 		(void)close(peer);
 		/* Fails at once: a link-local address needs its interface. */
-		CHECK_INT(omnimodbus_tcp_client(&tcp, "fe80::1", port), OMNIMODBUS_OK);
-		client = (struct omnimodbus_client){0};
-		CHECK_INT(omnimodbus_client_open(&client, &tcp.transport, NULL),
-			  OMNIMODBUS_ERROR_SYSTEM);
+		CHECK_INT(omb_tcp_client(&tcp, "fe80::1", port), OMB_OK);
+		client = (struct omb_client){0};
+		CHECK_INT(omb_client_open(&client, &tcp.transport, NULL),
+			  OMB_ERROR_SYSTEM);
 		/* Refused on both addresses. */
 		check_refused("localhost", refused);
 	}
@@ -404,11 +404,11 @@ static void a_second_open_is_refused_and_the_client_goes_on(void)
 
 	open_client("127.0.0.1", port, NULL);
 	CHECK(tcp.connecting);
-	CHECK_INT(omnimodbus_client_open(&client, &tcp.transport, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omb_client_open(&client, &tcp.transport, NULL), OMB_ERROR_ARGUMENT);
 	exchange(listener, &peer, 1);
-	CHECK_INT(omnimodbus_client_open(&client, &tcp.transport, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK_INT(omb_client_open(&client, &tcp.transport, NULL), OMB_ERROR_ARGUMENT);
 	exchange(listener, &peer, 2);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 	(void)close(peer);
 	CHECK_INT(lowest_free_descriptor(), before);
 	(void)close(listener);
@@ -418,14 +418,14 @@ static void a_second_open_is_refused_and_the_client_goes_on(void)
  * not end it. */
 static void check_that_others_are_refused(void)
 {
-	const struct omnimodbus_client_settings settings[] = {{0}, {.reconnect = true}};
+	const struct omb_client_settings settings[] = {{0}, {.reconnect = true}};
 
 	for (unsigned int i = 0U; i < 2U; i++) {
-		struct omnimodbus_client other = {0};
+		struct omb_client other = {0};
 
-		CHECK_INT(omnimodbus_client_open(&other, &tcp.transport, &settings[i]),
-			  OMNIMODBUS_ERROR_ARGUMENT);
-		omnimodbus_client_close(&other);
+		CHECK_INT(omb_client_open(&other, &tcp.transport, &settings[i]),
+			  OMB_ERROR_ARGUMENT);
+		omb_client_close(&other);
 	}
 }
 
@@ -437,7 +437,7 @@ static void a_second_client_on_an_open_transport_gets_an_error(void)
 	int peer = -1;
 
 	open_client("127.0.0.1", port,
-		    &(const struct omnimodbus_client_settings){.reconnect = true});
+		    &(const struct omb_client_settings){.reconnect = true});
 	CHECK(tcp.connecting);
 	check_that_others_are_refused();
 	exchange(listener, &peer, 1);
@@ -445,13 +445,13 @@ static void a_second_client_on_an_open_transport_gets_an_error(void)
 	exchange(listener, &peer, 2);
 	/* Lost, and not connected again yet. */
 	start_read(3);
-	CHECK_INT(run_until(peer), OMNIMODBUS_PENDING);
+	CHECK_INT(run_until(peer), OMB_PENDING);
 	(void)close(peer);
 	peer = -1;
-	CHECK_INT(run_until(-1), OMNIMODBUS_ERROR_CLOSED);
+	CHECK_INT(run_until(-1), OMB_ERROR_CLOSED);
 	check_that_others_are_refused();
 	exchange(listener, &peer, 4);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 	(void)close(peer);
 	CHECK_INT(lowest_free_descriptor(), before);
 	(void)close(listener);
@@ -462,22 +462,22 @@ static void an_attempt_that_was_given_up_moves_on_to_the_next_address(void)
 {
 	uint16_t ports[2] = {0U, 0U};
 	int listeners[2];
-	enum omnimodbus_result result;
+	enum omb_result result;
 
 	for (unsigned int i = 0U; i < 2U; i++) {
 		listeners[i] = loopback_listen(AF_INET, &ports[i], 4);
 	}
-	CHECK_INT(omnimodbus_tcp_client(&tcp, "127.0.0.1", ports[0]), OMNIMODBUS_OK);
+	CHECK_INT(omb_tcp_client(&tcp, "127.0.0.1", ports[0]), OMB_OK);
 	tcp.addresses[1] = tcp.addresses[0];
 	tcp.addresses[1].port = ports[1];
 	tcp.address_count = 2U;
-	CHECK_INT(tcp.transport.ops->open(&tcp), OMNIMODBUS_PENDING);
+	CHECK_INT(tcp.transport.ops->open(&tcp), OMB_PENDING);
 	tcp.transport.ops->close(&tcp, 0);
-	tcp.transport.ops->want(&tcp, 0, OMNIMODBUS_WANT_SEND);
-	while ((result = tcp.transport.ops->open(&tcp)) == OMNIMODBUS_PENDING) {
+	tcp.transport.ops->want(&tcp, 0, OMB_WANT_SEND);
+	while ((result = tcp.transport.ops->open(&tcp)) == OMB_PENDING) {
 		tcp.transport.ops->wait(&tcp, now_us() + 1000000U);
 	}
-	CHECK_INT(result, OMNIMODBUS_OK);
+	CHECK_INT(result, OMB_OK);
 	(void)close(loopback_accept(listeners[1]));
 	tcp.transport.ops->close(&tcp, 0);
 	(void)close(listeners[0]);
@@ -514,21 +514,21 @@ static void a_silent_address_ends_in_time_and_the_next_try_takes_the_other(void)
 	if (!silent) {
 		printf("       (skipped: this system answers for a full queue)\n");
 	} else {
-		CHECK_INT(omnimodbus_tcp_client(&tcp, "127.0.0.1", port), OMNIMODBUS_OK);
+		CHECK_INT(omb_tcp_client(&tcp, "127.0.0.1", port), OMB_OK);
 		tcp.addresses[1] = tcp.addresses[0];
 		tcp.addresses[1].port = good_port;
 		tcp.address_count = 2U;
-		client = (struct omnimodbus_client){0};
-		CHECK_INT(omnimodbus_client_open(&client, &tcp.transport,
-						 &(const struct omnimodbus_client_settings){
-							 .connect_ms = 60, .reconnect = true}),
-			  OMNIMODBUS_OK);
+		client = (struct omb_client){0};
+		CHECK_INT(omb_client_open(&client, &tcp.transport,
+					  &(const struct omb_client_settings){
+						  .connect_ms = 60, .reconnect = true}),
+			  OMB_OK);
 		start_read(1);
 		start = now_us();
-		CHECK_INT(run_until(-1), OMNIMODBUS_ERROR_TIMEOUT);
+		CHECK_INT(run_until(-1), OMB_ERROR_TIMEOUT);
 		CHECK(now_us() - start >= 60000U && now_us() - start < 5000000U);
 		exchange(listener, &peer, 2);
-		omnimodbus_client_close(&client);
+		omb_client_close(&client);
 		(void)close(peer);
 	}
 	while (count > 0) {

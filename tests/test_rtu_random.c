@@ -59,21 +59,21 @@ static void second_crc(const uint8_t *data, size_t length, uint8_t crc[2])
 	}
 }
 
-static enum omnimodbus_result expected_result(const uint8_t *frame, size_t length, uint8_t unit)
+static enum omb_result expected_result(const uint8_t *frame, size_t length, uint8_t unit)
 {
 	uint8_t crc[2];
 
 	if (length > 256U) {
-		return OMNIMODBUS_ERROR_FRAME_TOO_LONG;
+		return OMB_ERROR_FRAME_TOO_LONG;
 	}
 	if (length < 4U) {
-		return OMNIMODBUS_ERROR_MALFORMED;
+		return OMB_ERROR_MALFORMED;
 	}
 	second_crc(frame, length - 2U, crc);
 	if (frame[length - 2U] != crc[0] || frame[length - 1U] != crc[1]) {
-		return OMNIMODBUS_ERROR_CHECKSUM;
+		return OMB_ERROR_CHECKSUM;
 	}
-	return unit != 0U && frame[0] == unit ? OMNIMODBUS_OK : OMNIMODBUS_ERROR_UNIT_MISMATCH;
+	return unit != 0U && frame[0] == unit ? OMB_OK : OMB_ERROR_UNIT_MISMATCH;
 }
 
 /* Half of the inputs are random bytes, the others a valid frame with 0 to 3 flipped bits. */
@@ -100,7 +100,7 @@ static uint8_t random_unit(const uint8_t *frame)
 	uint32_t choice = random_below(8U);
 
 	if (choice == 0U) {
-		return OMNIMODBUS_RTU_BROADCAST;
+		return OMB_RTU_BROADCAST;
 	}
 	return choice == 1U ? (uint8_t)random_below(256U) : frame[0];
 }
@@ -118,15 +118,15 @@ static void random_frames_agree_with_a_second_reading(void)
 		const uint8_t *copy = guarded_copy(&frame_block, frame, length);
 		const uint8_t *pdu = frame;
 		size_t pdu_length = 999U;
-		enum omnimodbus_result result =
-			omnimodbus_rtu_reply_check(copy, length, unit, &pdu, &pdu_length);
+		enum omb_result result =
+			omb_rtu_reply_check(copy, length, unit, &pdu, &pdu_length);
 
 		CHECK_INT(result, expected_result(frame, length, unit));
-		CHECK(pdu == (result == OMNIMODBUS_OK ? &copy[1] : NULL));
-		CHECK_INT(pdu_length, result == OMNIMODBUS_OK ? length - 3U : 0U);
-		accepted += result == OMNIMODBUS_OK ? 1U : 0U;
-		other_units += result == OMNIMODBUS_ERROR_UNIT_MISMATCH ? 1U : 0U;
-		crc_errors += result == OMNIMODBUS_ERROR_CHECKSUM ? 1U : 0U;
+		CHECK(pdu == (result == OMB_OK ? &copy[1] : NULL));
+		CHECK_INT(pdu_length, result == OMB_OK ? length - 3U : 0U);
+		accepted += result == OMB_OK ? 1U : 0U;
+		other_units += result == OMB_ERROR_UNIT_MISMATCH ? 1U : 0U;
+		crc_errors += result == OMB_ERROR_CHECKSUM ? 1U : 0U;
 		if (check_failures > 0) {
 			printf("  input %lu, unit %u, %zu bytes:", i, (unsigned int)unit, length);
 			for (size_t j = 0U; j < length; j++) {
@@ -155,17 +155,17 @@ static void finish_then_check_gives_the_pdu_back(void)
 			size_t pdu_length;
 
 			memcpy(&frame[1], sent, length);
-			CHECK_INT(omnimodbus_rtu_frame_finish(frame, size - 1U, (uint8_t)unit,
-							      UNIT_MAX, length),
+			CHECK_INT(omb_rtu_frame_finish(frame, size - 1U, (uint8_t)unit,
+						       UNIT_MAX, length),
 				  0);
 			frame = guarded_space(&frame_block, size);
 			memcpy(&frame[1], sent, length);
-			CHECK_INT(omnimodbus_rtu_frame_finish(frame, size, (uint8_t)unit, UNIT_MAX,
-							      length),
+			CHECK_INT(omb_rtu_frame_finish(frame, size, (uint8_t)unit, UNIT_MAX,
+						       length),
 				  size);
-			CHECK_INT(omnimodbus_rtu_reply_check(frame, size, (uint8_t)unit, &pdu,
-							     &pdu_length),
-				  OMNIMODBUS_OK);
+			CHECK_INT(omb_rtu_reply_check(frame, size, (uint8_t)unit, &pdu,
+						      &pdu_length),
+				  OMB_OK);
 			CHECK(pdu == &frame[1]);
 			CHECK_INT(pdu_length, length);
 			CHECK_BYTES(&frame[1], sent, length);
@@ -303,7 +303,7 @@ static size_t frame_full_of_writes(uint8_t *frame, uint8_t function)
 	}
 	second_crc(frame, 6U, &frame[6]);
 	for (size_t i = 8U; i + 8U <= length - 2U; i += 8U) {
-		frame[i] = random_below(2U) == 0U ? OWN_UNIT : OMNIMODBUS_RTU_BROADCAST;
+		frame[i] = random_below(2U) == 0U ? OWN_UNIT : OMB_RTU_BROADCAST;
 		frame[i + 1U] = 0x06U;
 		second_crc(&frame[i], 6U, &frame[i + 6U]);
 	}
@@ -321,34 +321,34 @@ static size_t slave_reads(const uint8_t *line, size_t length)
 
 	for (;;) {
 		size_t piece = 1U + random_below(piece_max);
-		enum omnimodbus_rtu_line silence = end == length            ? OMNIMODBUS_RTU_PAUSED
-						   : random_below(2U) == 0U ? OMNIMODBUS_RTU_SILENT
-									    : OMNIMODBUS_RTU_ACTIVE;
-		struct omnimodbus_rtu_request request;
+		enum omb_rtu_line silence = end == length            ? OMB_RTU_PAUSED
+					    : random_below(2U) == 0U ? OMB_RTU_SILENT
+								     : OMB_RTU_ACTIVE;
+		struct omb_rtu_request request;
 		const uint8_t *copy;
 		size_t used;
-		enum omnimodbus_result result;
+		enum omb_result result;
 
-		if (silence != OMNIMODBUS_RTU_PAUSED) {
+		if (silence != OMB_RTU_PAUSED) {
 			end += piece < length - end ? piece : length - end;
 		}
 		copy = guarded_copy(&frame_block, &line[start], end - start);
-		result = omnimodbus_rtu_next_request(copy, end - start, silence, OWN_UNIT, &used,
-						     &request);
+		result = omb_rtu_next_request(copy, end - start, silence, OWN_UNIT, &used,
+					      &request);
 		CHECK(used <= end - start);
-		if (result == OMNIMODBUS_OK) {
+		if (result == OMB_OK) {
 			size_t offset = start + (size_t)(request.pdu - copy) - 1U;
 
-			CHECK(silence != OMNIMODBUS_RTU_ACTIVE);
+			CHECK(silence != OMB_RTU_ACTIVE);
 			CHECK_INT(request.unit, line[offset]);
 			CHECK_INT(offset + FRAME_SIZE(request.pdu_length), length);
 			return offset;
 		}
-		if (silence == OMNIMODBUS_RTU_PAUSED || result != OMNIMODBUS_PENDING) {
+		if (silence == OMB_RTU_PAUSED || result != OMB_PENDING) {
 			return length;
 		}
 		start += used;
-		CHECK(end - start <= OMNIMODBUS_RTU_FRAME_MAX);
+		CHECK(end - start <= OMB_RTU_FRAME_MAX);
 	}
 }
 

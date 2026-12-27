@@ -6,24 +6,24 @@ For a developer whose client or master must go on when a device is slow, away or
 
 ## What the result says
 
-Every request returns an `enum omnimodbus_result`, and so do `omnimodbus_tcp_client()` and `omnimodbus_client_open()`. `omnimodbus_result_text()` has a text for it. Before you send a write again, read [Was the write carried out?](#was-the-write-carried-out)
+Every request returns an `enum omb_result`, and so do `omb_tcp_client()` and `omb_client_open()`. `omb_result_text()` has a text for it. Before you send a write again, read [Was the write carried out?](#was-the-write-carried-out)
 
 | Result | Meaning | What to do |
 |---|---|---|
-| `OMNIMODBUS_OK` | Done | – |
-| 1 to 3: `OMNIMODBUS_ILLEGAL_FUNCTION`, `OMNIMODBUS_ILLEGAL_DATA_ADDRESS`, `OMNIMODBUS_ILLEGAL_DATA_VALUE` | The device refuses the request | Compare the request with the manual of the device. The same request usually fails again |
-| 4: `OMNIMODBUS_SERVER_DEVICE_FAILURE` | The device failed while it worked on the request. It may have carried out a part of a write | Read the value back before you send a write again |
-| 5: `OMNIMODBUS_ACKNOWLEDGE` | The server is still working on the request | Do not send a write again. Read the value back later |
-| 0x0B: `OMNIMODBUS_GATEWAY_TARGET_FAILED` | A gateway got no reply from the device. The device may have carried out a write all the same | Read the value back before you send a write again |
-| 6: `OMNIMODBUS_SERVER_DEVICE_BUSY`, 8: `OMNIMODBUS_MEMORY_PARITY_ERROR`, 0x0A: `OMNIMODBUS_GATEWAY_PATH_UNAVAILABLE` | The device or a gateway cannot carry out the request now | Try again later |
+| `OMB_OK` | Done | – |
+| 1 to 3: `OMB_ILLEGAL_FUNCTION`, `OMB_ILLEGAL_DATA_ADDRESS`, `OMB_ILLEGAL_DATA_VALUE` | The device refuses the request | Compare the request with the manual of the device. The same request usually fails again |
+| 4: `OMB_SERVER_DEVICE_FAILURE` | The device failed while it worked on the request. It may have carried out a part of a write | Read the value back before you send a write again |
+| 5: `OMB_ACKNOWLEDGE` | The server is still working on the request | Do not send a write again. Read the value back later |
+| 0x0B: `OMB_GATEWAY_TARGET_FAILED` | A gateway got no reply from the device. The device may have carried out a write all the same | Read the value back before you send a write again |
+| 6: `OMB_SERVER_DEVICE_BUSY`, 8: `OMB_MEMORY_PARITY_ERROR`, 0x0A: `OMB_GATEWAY_PATH_UNAVAILABLE` | The device or a gateway cannot carry out the request now | Try again later |
 | Any other from 7 to 0xFF | The specification does not define this code. Only the manual of the device says what it means | Look there, and read the value back before you send a write again |
-| `OMNIMODBUS_ERROR_ARGUMENT`, `OMNIMODBUS_ERROR_BUSY` | The call is wrong, and nothing was sent | Correct the program |
-| `OMNIMODBUS_ERROR_TIMEOUT` | No reply in time, or no connection | Go on with the next call. If the connection was closed, that call says so. On a serial line, a late reply can pass for the reply to the next request, so [`reply_ms`](#time-limits) must be long enough |
-| `OMNIMODBUS_ERROR_CLOSED` | There is no connection any more | [Connect again](#connect-again) |
-| `OMNIMODBUS_ERROR_SYSTEM` | A call of the system failed, for example because nobody listens | Read the `errno` value in `tcp.transport.system_error`, or `serial.transport.system_error`; then connect again |
-| `OMNIMODBUS_ERROR_NOT_SUPPORTED` | The driver of the serial port cannot do what the settings ask for | Change the [settings of the line](serial-line.md#master) |
-| `OMNIMODBUS_ERROR_CHECKSUM`, `OMNIMODBUS_ERROR_LINE` | Serial line: the reply is damaged | Try again. If it happens often, check the settings of the line, the wiring and `local_echo` |
-| `OMNIMODBUS_ERROR_HOST` | `omnimodbus_tcp_client()` did not find the host name | Check the name and the name server, or give the address in numbers. On Zephyr, a name needs [`CONFIG_DNS_RESOLVER`](zephyr.md#tcp) |
+| `OMB_ERROR_ARGUMENT`, `OMB_ERROR_BUSY` | The call is wrong, and nothing was sent | Correct the program |
+| `OMB_ERROR_TIMEOUT` | No reply in time, or no connection | Go on with the next call. If the connection was closed, that call says so. On a serial line, a late reply can pass for the reply to the next request, so [`reply_ms`](#time-limits) must be long enough |
+| `OMB_ERROR_CLOSED` | There is no connection any more | [Connect again](#connect-again) |
+| `OMB_ERROR_SYSTEM` | A call of the system failed, for example because nobody listens | Read the `errno` value in `tcp.transport.system_error`, or `serial.transport.system_error`; then connect again |
+| `OMB_ERROR_NOT_SUPPORTED` | The driver of the serial port cannot do what the settings ask for | Change the [settings of the line](serial-line.md#master) |
+| `OMB_ERROR_CHECKSUM`, `OMB_ERROR_LINE` | Serial line: the reply is damaged | Try again. If it happens often, check the settings of the line, the wiring and `local_echo` |
+| `OMB_ERROR_HOST` | `omb_tcp_client()` did not find the host name | Check the name and the name server, or give the address in numbers. On Zephyr, a name needs [`CONFIG_DNS_RESOLVER`](zephyr.md#tcp) |
 | Any other | The reply is wrong | Try again. If it happens always, look at the frames with a [trace](#look-at-the-frames) |
 
 The [API reference](api.md#results) lists all results.
@@ -32,7 +32,7 @@ The [API reference](api.md#results) lists all results.
 
 **An error does not tell,** because the reply may have been lost.
 
-- **Not carried out:** after `OMNIMODBUS_ERROR_ARGUMENT`, `OMNIMODBUS_ERROR_BUSY`, and the exceptions 1, 2, 3, 6, 8 and 0x0A.
+- **Not carried out:** after `OMB_ERROR_ARGUMENT`, `OMB_ERROR_BUSY`, and the exceptions 1, 2, 3, 6, 8 and 0x0A.
 - **Still being carried out:** after exception 5. Read the value back later.
 - **In all other cases,** also after any other exception, read the value back before you decide.
 
@@ -40,7 +40,7 @@ So the client repeats no request unless you set `retries`. Set it only if a writ
 
 ## Time limits
 
-Set them in `struct omnimodbus_client_settings`; 0 means the default.
+Set them in `struct omb_client_settings`; 0 means the default.
 
 | Setting | Default | Choose it |
 |---|---|---|
@@ -52,21 +52,21 @@ On TCP, a reply that comes after its time does no harm: the client drops it.
 
 ## Connect again
 
-Without a setting, the client stays closed after its connection is lost. Close it and open it again. If `omnimodbus_client_open()` fails, the client is closed: wait a moment and open it once more.
+Without a setting, the client stays closed after its connection is lost. Close it and open it again. If `omb_client_open()` fails, the client is closed: wait a moment and open it once more.
 
 Or set `reconnect`. Then each request that finds the connection closed tries once to connect. The library never tries by itself between two requests, so your program sets the pace: wait a moment before the next request if one fails. A request to a device that is away can then take the time of `connect_ms`.
 
-With `reconnect`, `omnimodbus_client_open()` returns `OMNIMODBUS_OK` also for an error that lasts, such as a wrong name of a serial port. Each request then reports it, so look at the result of the first one.
+With `reconnect`, `omb_client_open()` returns `OMB_OK` also for an error that lasts, such as a wrong name of a serial port. Each request then reports it, so look at the result of the first one.
 
 ```c
-const struct omnimodbus_client_settings settings = {
+const struct omb_client_settings settings = {
 	.connect_ms = 2000,
 	.reply_ms = 500,
 	.reconnect = true,
 };
 ```
 
-Give the settings to `omnimodbus_client_open()`.
+Give the settings to `omb_client_open()`.
 
 ## Look at the frames
 

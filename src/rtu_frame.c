@@ -7,7 +7,7 @@
 #include <omnimodbus/rtu_frame.h>
 
 /* The shortest frame has a PDU of one byte. */
-#define FRAME_MIN (OMNIMODBUS_RTU_HEADER_LENGTH + 1U + OMNIMODBUS_RTU_CRC_LENGTH)
+#define FRAME_MIN (OMB_RTU_HEADER_LENGTH + 1U + OMB_RTU_CRC_LENGTH)
 
 /* MSL 2.5.1.2 and 6.2.2. Without a table: a frame has at most 256 bytes and takes far longer on the
  * line than here. */
@@ -26,50 +26,50 @@ static uint16_t crc16(const uint8_t *data, size_t length)
 
 static bool is_write_request(uint8_t function)
 {
-	return function == OMNIMODBUS_WRITE_SINGLE_COIL ||
-	       function == OMNIMODBUS_WRITE_SINGLE_REGISTER ||
-	       function == OMNIMODBUS_WRITE_MULTIPLE_COILS ||
-	       function == OMNIMODBUS_WRITE_MULTIPLE_REGISTERS;
+	return function == OMB_WRITE_SINGLE_COIL ||
+	       function == OMB_WRITE_SINGLE_REGISTER ||
+	       function == OMB_WRITE_MULTIPLE_COILS ||
+	       function == OMB_WRITE_MULTIPLE_REGISTERS;
 }
 
-size_t omnimodbus_rtu_frame_finish(uint8_t *frame, size_t size, uint8_t unit, uint8_t unit_max,
-				   size_t pdu_length)
+size_t omb_rtu_frame_finish(uint8_t *frame, size_t size, uint8_t unit, uint8_t unit_max,
+			    size_t pdu_length)
 {
 	size_t crc_offset;
 	uint16_t crc;
 
-	if (pdu_length == 0U || pdu_length > OMNIMODBUS_PDU_MAX || unit > unit_max ||
-	    size < OMNIMODBUS_RTU_HEADER_LENGTH + pdu_length + OMNIMODBUS_RTU_CRC_LENGTH) {
+	if (pdu_length == 0U || pdu_length > OMB_PDU_MAX || unit > unit_max ||
+	    size < OMB_RTU_HEADER_LENGTH + pdu_length + OMB_RTU_CRC_LENGTH) {
 		return 0U;
 	}
-	if (unit == OMNIMODBUS_RTU_BROADCAST &&
-	    !is_write_request(frame[OMNIMODBUS_RTU_HEADER_LENGTH])) {
+	if (unit == OMB_RTU_BROADCAST &&
+	    !is_write_request(frame[OMB_RTU_HEADER_LENGTH])) {
 		return 0U;
 	}
 	frame[0] = unit;
-	crc_offset = OMNIMODBUS_RTU_HEADER_LENGTH + pdu_length;
+	crc_offset = OMB_RTU_HEADER_LENGTH + pdu_length;
 	crc = crc16(frame, crc_offset);
 	frame[crc_offset] = (uint8_t)crc;
 	frame[crc_offset + 1U] = (uint8_t)(crc >> 8);
-	return crc_offset + OMNIMODBUS_RTU_CRC_LENGTH;
+	return crc_offset + OMB_RTU_CRC_LENGTH;
 }
 
 /* Whether the bytes are one whole frame with a good CRC. */
-static enum omnimodbus_result check_frame(const uint8_t *frame, size_t length)
+static enum omb_result check_frame(const uint8_t *frame, size_t length)
 {
 	size_t crc_offset;
 
-	if (length > OMNIMODBUS_RTU_FRAME_MAX) {
-		return OMNIMODBUS_ERROR_FRAME_TOO_LONG;
+	if (length > OMB_RTU_FRAME_MAX) {
+		return OMB_ERROR_FRAME_TOO_LONG;
 	}
 	if (length < FRAME_MIN) {
-		return OMNIMODBUS_ERROR_MALFORMED;
+		return OMB_ERROR_MALFORMED;
 	}
-	crc_offset = length - OMNIMODBUS_RTU_CRC_LENGTH;
+	crc_offset = length - OMB_RTU_CRC_LENGTH;
 	if (crc16(frame, crc_offset) != (frame[crc_offset] | (frame[crc_offset + 1U] << 8))) {
-		return OMNIMODBUS_ERROR_CHECKSUM;
+		return OMB_ERROR_CHECKSUM;
 	}
-	return OMNIMODBUS_OK;
+	return OMB_OK;
 }
 
 /* The functions request_length() and reply_length() give the length that a PDU must have, from its
@@ -78,7 +78,7 @@ static enum omnimodbus_result check_frame(const uint8_t *frame, size_t length)
 #define LENGTH_NEEDS_MORE 0U
 #define LENGTH_UNKNOWN    SIZE_MAX
 /* Longer than a PDU can be. */
-#define LENGTH_IMPOSSIBLE (OMNIMODBUS_PDU_MAX + 1U)
+#define LENGTH_IMPOSSIBLE (OMB_PDU_MAX + 1U)
 
 /* Function codes that the library knows only by their length. */
 enum {
@@ -119,7 +119,7 @@ static size_t identification_length(const uint8_t *pdu, size_t length)
 		return LENGTH_NEEDS_MORE;
 	}
 	for (unsigned int objects = pdu[6]; objects > 0U; objects--) {
-		if (end + 2U > OMNIMODBUS_PDU_MAX) {
+		if (end + 2U > OMB_PDU_MAX) {
 			return LENGTH_IMPOSSIBLE;
 		}
 		if (length < end + 2U) {
@@ -134,29 +134,29 @@ static size_t identification_length(const uint8_t *pdu, size_t length)
 static size_t request_length(const uint8_t *pdu, size_t length)
 {
 	switch (pdu[0]) {
-	case OMNIMODBUS_READ_COILS:
-	case OMNIMODBUS_READ_DISCRETE_INPUTS:
-	case OMNIMODBUS_READ_HOLDING_REGISTERS:
-	case OMNIMODBUS_READ_INPUT_REGISTERS:
-	case OMNIMODBUS_WRITE_SINGLE_COIL:
-	case OMNIMODBUS_WRITE_SINGLE_REGISTER:
+	case OMB_READ_COILS:
+	case OMB_READ_DISCRETE_INPUTS:
+	case OMB_READ_HOLDING_REGISTERS:
+	case OMB_READ_INPUT_REGISTERS:
+	case OMB_WRITE_SINGLE_COIL:
+	case OMB_WRITE_SINGLE_REGISTER:
 		return 5U;
 	case DIAGNOSTICS:
 		return diagnostics_length(pdu, length);
 	case READ_EXCEPTION_STATUS:
 	case GET_COMM_EVENT_COUNTER:
 	case GET_COMM_EVENT_LOG:
-	case OMNIMODBUS_REPORT_SERVER_ID:
+	case OMB_REPORT_SERVER_ID:
 		return 1U;
-	case OMNIMODBUS_WRITE_MULTIPLE_COILS:
-	case OMNIMODBUS_WRITE_MULTIPLE_REGISTERS:
+	case OMB_WRITE_MULTIPLE_COILS:
+	case OMB_WRITE_MULTIPLE_REGISTERS:
 		return counted_length(pdu, length, 5U);
 	case READ_FILE_RECORD:
 	case WRITE_FILE_RECORD:
 		return counted_length(pdu, length, 1U);
-	case OMNIMODBUS_MASK_WRITE_REGISTER:
+	case OMB_MASK_WRITE_REGISTER:
 		return 7U;
-	case OMNIMODBUS_WRITE_READ_REGISTERS:
+	case OMB_WRITE_READ_REGISTERS:
 		return counted_length(pdu, length, 9U);
 	case READ_FIFO_QUEUE:
 		return 3U;
@@ -173,31 +173,31 @@ static size_t request_length(const uint8_t *pdu, size_t length)
 /* APS 6, and 7 for an exception */
 static size_t reply_length(const uint8_t *pdu, size_t length)
 {
-	if ((pdu[0] & OMNIMODBUS_EXCEPTION_FLAG) != 0U) {
+	if ((pdu[0] & OMB_EXCEPTION_FLAG) != 0U) {
 		return 2U;
 	}
 	switch (pdu[0]) {
-	case OMNIMODBUS_READ_COILS:
-	case OMNIMODBUS_READ_DISCRETE_INPUTS:
-	case OMNIMODBUS_READ_HOLDING_REGISTERS:
-	case OMNIMODBUS_READ_INPUT_REGISTERS:
+	case OMB_READ_COILS:
+	case OMB_READ_DISCRETE_INPUTS:
+	case OMB_READ_HOLDING_REGISTERS:
+	case OMB_READ_INPUT_REGISTERS:
 	case GET_COMM_EVENT_LOG:
-	case OMNIMODBUS_REPORT_SERVER_ID:
+	case OMB_REPORT_SERVER_ID:
 	case READ_FILE_RECORD:
 	case WRITE_FILE_RECORD:
-	case OMNIMODBUS_WRITE_READ_REGISTERS:
+	case OMB_WRITE_READ_REGISTERS:
 		return counted_length(pdu, length, 1U);
-	case OMNIMODBUS_WRITE_SINGLE_COIL:
-	case OMNIMODBUS_WRITE_SINGLE_REGISTER:
+	case OMB_WRITE_SINGLE_COIL:
+	case OMB_WRITE_SINGLE_REGISTER:
 	case GET_COMM_EVENT_COUNTER:
-	case OMNIMODBUS_WRITE_MULTIPLE_COILS:
-	case OMNIMODBUS_WRITE_MULTIPLE_REGISTERS:
+	case OMB_WRITE_MULTIPLE_COILS:
+	case OMB_WRITE_MULTIPLE_REGISTERS:
 		return 5U;
 	case DIAGNOSTICS:
 		return diagnostics_length(pdu, length);
 	case READ_EXCEPTION_STATUS:
 		return 2U;
-	case OMNIMODBUS_MASK_WRITE_REGISTER:
+	case OMB_MASK_WRITE_REGISTER:
 		return 7U;
 	case READ_FIFO_QUEUE:
 		/* The only byte count of two bytes. */
@@ -213,154 +213,154 @@ static size_t reply_length(const uint8_t *pdu, size_t length)
 	}
 }
 
-size_t omnimodbus_rtu_reply_missing(const uint8_t *frame, size_t length)
+size_t omb_rtu_reply_missing(const uint8_t *frame, size_t length)
 {
 	/* The shortest reply with a known length has a PDU of two bytes. */
 	const size_t shortest = FRAME_MIN + 1U;
 	size_t pdu_length;
 	size_t whole;
 
-	if (length <= OMNIMODBUS_RTU_HEADER_LENGTH) {
+	if (length <= OMB_RTU_HEADER_LENGTH) {
 		return shortest - length;
 	}
-	pdu_length = reply_length(&frame[OMNIMODBUS_RTU_HEADER_LENGTH],
-				  length - OMNIMODBUS_RTU_HEADER_LENGTH);
+	pdu_length = reply_length(&frame[OMB_RTU_HEADER_LENGTH],
+				  length - OMB_RTU_HEADER_LENGTH);
 	if (pdu_length == LENGTH_UNKNOWN) {
-		return OMNIMODBUS_RTU_LENGTH_UNKNOWN;
+		return OMB_RTU_LENGTH_UNKNOWN;
 	}
 	if (pdu_length == LENGTH_NEEDS_MORE) {
 		/* All bytes so far belong to the PDU, which has at least one more. */
-		return 1U + OMNIMODBUS_RTU_CRC_LENGTH;
+		return 1U + OMB_RTU_CRC_LENGTH;
 	}
-	whole = OMNIMODBUS_RTU_HEADER_LENGTH + pdu_length + OMNIMODBUS_RTU_CRC_LENGTH;
-	return whole <= length || whole > OMNIMODBUS_RTU_FRAME_MAX ? 0U : whole - length;
+	whole = OMB_RTU_HEADER_LENGTH + pdu_length + OMB_RTU_CRC_LENGTH;
+	return whole <= length || whole > OMB_RTU_FRAME_MAX ? 0U : whole - length;
 }
 
-enum omnimodbus_result omnimodbus_rtu_reply_check(const uint8_t *frame, size_t length, uint8_t unit,
-						  const uint8_t **pdu, size_t *pdu_length)
+enum omb_result omb_rtu_reply_check(const uint8_t *frame, size_t length, uint8_t unit,
+				    const uint8_t **pdu, size_t *pdu_length)
 {
 	/* The CRC first: until it matches, the unit may be wrong too. */
-	enum omnimodbus_result result = check_frame(frame, length);
+	enum omb_result result = check_frame(frame, length);
 
 	*pdu = NULL;
 	*pdu_length = 0U;
-	if (result != OMNIMODBUS_OK) {
+	if (result != OMB_OK) {
 		return result;
 	}
-	if (unit == OMNIMODBUS_RTU_BROADCAST || frame[0] != unit) {
-		return OMNIMODBUS_ERROR_UNIT_MISMATCH;
+	if (unit == OMB_RTU_BROADCAST || frame[0] != unit) {
+		return OMB_ERROR_UNIT_MISMATCH;
 	}
-	*pdu = &frame[OMNIMODBUS_RTU_HEADER_LENGTH];
-	*pdu_length = length - OMNIMODBUS_RTU_HEADER_LENGTH - OMNIMODBUS_RTU_CRC_LENGTH;
-	return OMNIMODBUS_OK;
+	*pdu = &frame[OMB_RTU_HEADER_LENGTH];
+	*pdu_length = length - OMB_RTU_HEADER_LENGTH - OMB_RTU_CRC_LENGTH;
+	return OMB_OK;
 }
 
-/* Whether the received bytes start with a frame whose PDU has this length: OMNIMODBUS_OK,
- * OMNIMODBUS_PENDING when more bytes decide, or OMNIMODBUS_ERROR_CHECKSUM when they do not. */
-static enum omnimodbus_result check_front(const uint8_t *data, size_t length, size_t pdu_length)
+/* Whether the received bytes start with a frame whose PDU has this length: OMB_OK,
+ * OMB_PENDING when more bytes decide, or OMB_ERROR_CHECKSUM when they do not. */
+static enum omb_result check_front(const uint8_t *data, size_t length, size_t pdu_length)
 {
 	size_t frame_length;
 
 	if (pdu_length == LENGTH_NEEDS_MORE) {
-		return OMNIMODBUS_PENDING;
+		return OMB_PENDING;
 	}
-	if (pdu_length > OMNIMODBUS_PDU_MAX) {
-		return OMNIMODBUS_ERROR_CHECKSUM;
+	if (pdu_length > OMB_PDU_MAX) {
+		return OMB_ERROR_CHECKSUM;
 	}
-	frame_length = OMNIMODBUS_RTU_HEADER_LENGTH + pdu_length + OMNIMODBUS_RTU_CRC_LENGTH;
-	return frame_length > length ? OMNIMODBUS_PENDING : check_frame(data, frame_length);
+	frame_length = OMB_RTU_HEADER_LENGTH + pdu_length + OMB_RTU_CRC_LENGTH;
+	return frame_length > length ? OMB_PENDING : check_frame(data, frame_length);
 }
 
-/* Finds the end of the frame at the front of at least one byte. OMNIMODBUS_PENDING: only without a
- * pause, and never from OMNIMODBUS_RTU_FRAME_MAX + 1 bytes on. */
-static enum omnimodbus_result find_frame(const uint8_t *data, size_t length, bool paused,
-					 size_t *frame_length)
+/* Finds the end of the frame at the front of at least one byte. OMB_PENDING: only without a
+ * pause, and never from OMB_RTU_FRAME_MAX + 1 bytes on. */
+static enum omb_result find_frame(const uint8_t *data, size_t length, bool paused,
+				  size_t *frame_length)
 {
-	const uint8_t *pdu = &data[OMNIMODBUS_RTU_HEADER_LENGTH];
+	const uint8_t *pdu = &data[OMB_RTU_HEADER_LENGTH];
 	size_t lengths[2];
 	size_t longest = 0U;
 	bool open = false;
 
-	if (length == OMNIMODBUS_RTU_HEADER_LENGTH) {
-		return paused ? OMNIMODBUS_ERROR_MALFORMED : OMNIMODBUS_PENDING;
+	if (length == OMB_RTU_HEADER_LENGTH) {
+		return paused ? OMB_ERROR_MALFORMED : OMB_PENDING;
 	}
-	lengths[0] = request_length(pdu, length - OMNIMODBUS_RTU_HEADER_LENGTH);
-	lengths[1] = reply_length(pdu, length - OMNIMODBUS_RTU_HEADER_LENGTH);
+	lengths[0] = request_length(pdu, length - OMB_RTU_HEADER_LENGTH);
+	lengths[1] = reply_length(pdu, length - OMB_RTU_HEADER_LENGTH);
 	if (lengths[1] == LENGTH_UNKNOWN) {
-		if (!paused && length <= OMNIMODBUS_RTU_FRAME_MAX) {
-			return OMNIMODBUS_PENDING;
+		if (!paused && length <= OMB_RTU_FRAME_MAX) {
+			return OMB_PENDING;
 		}
 		*frame_length = length;
 		return check_frame(data, length);
 	}
 	for (size_t i = 0U; i < 2U; i++) {
-		enum omnimodbus_result result = check_front(data, length, lengths[i]);
+		enum omb_result result = check_front(data, length, lengths[i]);
 
-		if (result == OMNIMODBUS_OK && lengths[i] > longest) {
+		if (result == OMB_OK && lengths[i] > longest) {
 			longest = lengths[i];
 		}
-		open = open || result == OMNIMODBUS_PENDING;
+		open = open || result == OMB_PENDING;
 	}
 	/* A shorter length can pass the CRC too, for some addresses in every request. So it must
 	 * not end a frame that may be longer. */
 	if (open && !paused) {
-		return OMNIMODBUS_PENDING;
+		return OMB_PENDING;
 	}
 	if (longest > 0U) {
-		*frame_length = OMNIMODBUS_RTU_HEADER_LENGTH + longest + OMNIMODBUS_RTU_CRC_LENGTH;
-		return OMNIMODBUS_OK;
+		*frame_length = OMB_RTU_HEADER_LENGTH + longest + OMB_RTU_CRC_LENGTH;
+		return OMB_OK;
 	}
-	return open ? OMNIMODBUS_ERROR_MALFORMED : OMNIMODBUS_ERROR_CHECKSUM;
+	return open ? OMB_ERROR_MALFORMED : OMB_ERROR_CHECKSUM;
 }
 
 /* Whether a good frame is a request that this slave carries out. */
 static bool is_request_for(const uint8_t *frame, size_t frame_length, uint8_t unit)
 {
-	const uint8_t *pdu = &frame[OMNIMODBUS_RTU_HEADER_LENGTH];
-	size_t pdu_length = frame_length - OMNIMODBUS_RTU_HEADER_LENGTH - OMNIMODBUS_RTU_CRC_LENGTH;
+	const uint8_t *pdu = &frame[OMB_RTU_HEADER_LENGTH];
+	size_t pdu_length = frame_length - OMB_RTU_HEADER_LENGTH - OMB_RTU_CRC_LENGTH;
 	size_t expected = request_length(pdu, pdu_length);
 
-	if ((pdu[0] & OMNIMODBUS_EXCEPTION_FLAG) != 0U ||
+	if ((pdu[0] & OMB_EXCEPTION_FLAG) != 0U ||
 	    (expected != LENGTH_UNKNOWN && expected != pdu_length)) {
 		return false;
 	}
-	return frame[0] == OMNIMODBUS_RTU_BROADCAST ? is_write_request(pdu[0]) : frame[0] == unit;
+	return frame[0] == OMB_RTU_BROADCAST ? is_write_request(pdu[0]) : frame[0] == unit;
 }
 
-enum omnimodbus_result omnimodbus_rtu_next_request(const uint8_t *data, size_t length,
-						   enum omnimodbus_rtu_line line, uint8_t unit,
-						   size_t *used,
-						   struct omnimodbus_rtu_request *request)
+enum omb_result omb_rtu_next_request(const uint8_t *data, size_t length,
+				     enum omb_rtu_line line, uint8_t unit,
+				     size_t *used,
+				     struct omb_rtu_request *request)
 {
-	bool paused = line == OMNIMODBUS_RTU_PAUSED;
+	bool paused = line == OMB_RTU_PAUSED;
 
 	*used = 0U;
-	*request = (struct omnimodbus_rtu_request){0};
+	*request = (struct omb_rtu_request){0};
 	while (*used < length) {
 		const uint8_t *frame = &data[*used];
 		size_t left = length - *used;
 		size_t frame_length = 0U;
-		enum omnimodbus_result result = find_frame(frame, left, paused, &frame_length);
+		enum omb_result result = find_frame(frame, left, paused, &frame_length);
 
-		if (result == OMNIMODBUS_PENDING) {
-			return OMNIMODBUS_PENDING;
+		if (result == OMB_PENDING) {
+			return OMB_PENDING;
 		}
-		if (result != OMNIMODBUS_OK) {
+		if (result != OMB_OK) {
 			*used = length;
 			return result;
 		}
 		if (frame_length == left && is_request_for(frame, frame_length, unit)) {
-			if (line == OMNIMODBUS_RTU_ACTIVE) {
-				return OMNIMODBUS_PENDING;
+			if (line == OMB_RTU_ACTIVE) {
+				return OMB_PENDING;
 			}
 			request->unit = frame[0];
-			request->pdu = &frame[OMNIMODBUS_RTU_HEADER_LENGTH];
-			request->pdu_length = frame_length - OMNIMODBUS_RTU_HEADER_LENGTH -
-					      OMNIMODBUS_RTU_CRC_LENGTH;
+			request->pdu = &frame[OMB_RTU_HEADER_LENGTH];
+			request->pdu_length = frame_length - OMB_RTU_HEADER_LENGTH -
+					      OMB_RTU_CRC_LENGTH;
 			*used = length;
-			return OMNIMODBUS_OK;
+			return OMB_OK;
 		}
 		*used += frame_length;
 	}
-	return OMNIMODBUS_PENDING;
+	return OMB_PENDING;
 }

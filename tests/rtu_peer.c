@@ -25,31 +25,31 @@
 #define PAUSE_MS 10 /* the master sends a request at once */
 
 static struct pty pty;
-static uint8_t data[OMNIMODBUS_RTU_FRAME_MAX + 8U];
+static uint8_t data[OMB_RTU_FRAME_MAX + 8U];
 static size_t length;
 
 /* Answers the request in the received bytes, now that the line pauses. */
 static void answer(void)
 {
-	struct omnimodbus_access access = {0};
-	struct omnimodbus_rtu_request request;
-	uint8_t reply[OMNIMODBUS_RTU_FRAME_MAX];
+	struct omb_access access = {0};
+	struct omb_rtu_request request;
+	uint8_t reply[OMB_RTU_FRAME_MAX];
 	size_t used;
 	size_t reply_length;
 
-	if (length > 0U && omnimodbus_rtu_next_request(data, length, OMNIMODBUS_RTU_PAUSED, UNIT,
-						       &used, &request) == OMNIMODBUS_OK) {
+	if (length > 0U && omb_rtu_next_request(data, length, OMB_RTU_PAUSED, UNIT,
+						&used, &request) == OMB_OK) {
 		access.unit = request.unit;
-		reply_length = omnimodbus_server_reply(&peer_callbacks, &access, request.pdu,
-						       request.pdu_length,
-						       &reply[OMNIMODBUS_RTU_HEADER_LENGTH],
-						       OMNIMODBUS_PDU_MAX);
-		if (request.unit != OMNIMODBUS_RTU_BROADCAST) {
+		reply_length = omb_server_reply(&peer_callbacks, &access, request.pdu,
+						request.pdu_length,
+						&reply[OMB_RTU_HEADER_LENGTH],
+						OMB_PDU_MAX);
+		if (request.unit != OMB_RTU_BROADCAST) {
 			pty_line_time(&pty, length);
 			pty_send(&pty, reply,
-				 omnimodbus_rtu_frame_finish(reply, sizeof(reply), UNIT,
-							     OMNIMODBUS_RTU_UNIT_MAX,
-							     reply_length));
+				 omb_rtu_frame_finish(reply, sizeof(reply), UNIT,
+						      OMB_RTU_UNIT_MAX,
+						      reply_length));
 		}
 	}
 	length = 0U;

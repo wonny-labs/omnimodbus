@@ -18,7 +18,7 @@ static struct guarded frame_block;
  * method than the shift register of the module, so that both cannot share a mistake. */
 static uint16_t divided_crc(const uint8_t *data, size_t length)
 {
-	uint8_t bits[8U * OMNIMODBUS_RTU_FRAME_MAX + 16U] = {0};
+	uint8_t bits[8U * OMB_RTU_FRAME_MAX + 16U] = {0};
 	uint16_t crc = 0U;
 
 	for (size_t i = 0U; i < 8U * length; i++) {
@@ -55,15 +55,15 @@ static size_t make_frame(uint8_t *frame, uint8_t unit, const uint8_t *pdu, size_
 	return length + 2U;
 }
 
-static enum omnimodbus_result check(const uint8_t *frame, size_t length, uint8_t unit)
+static enum omb_result check(const uint8_t *frame, size_t length, uint8_t unit)
 {
 	const uint8_t *copy = guarded_copy(&frame_block, frame, length);
 	const uint8_t *pdu = frame;
 	size_t pdu_length = 99U;
-	enum omnimodbus_result result =
-		omnimodbus_rtu_reply_check(copy, length, unit, &pdu, &pdu_length);
+	enum omb_result result =
+		omb_rtu_reply_check(copy, length, unit, &pdu, &pdu_length);
 
-	if (result == OMNIMODBUS_OK) {
+	if (result == OMB_OK) {
 		CHECK(pdu == &copy[1]);
 		CHECK_INT(pdu_length, length - 3U);
 	} else {
@@ -74,17 +74,17 @@ static enum omnimodbus_result check(const uint8_t *frame, size_t length, uint8_t
 }
 
 /* The result for a slave of this unit, and the bytes that it may remove. */
-static enum omnimodbus_result next(const uint8_t *data, size_t length,
-				   enum omnimodbus_rtu_line line, uint8_t unit, size_t *used)
+static enum omb_result next(const uint8_t *data, size_t length,
+			    enum omb_rtu_line line, uint8_t unit, size_t *used)
 {
 	const uint8_t *copy = guarded_copy(&frame_block, data, length);
-	struct omnimodbus_rtu_request request = {99U, data, 99U};
-	enum omnimodbus_result result =
-		omnimodbus_rtu_next_request(copy, length, line, unit, used, &request);
+	struct omb_rtu_request request = {99U, data, 99U};
+	enum omb_result result =
+		omb_rtu_next_request(copy, length, line, unit, used, &request);
 
 	CHECK(*used <= length);
-	if (result == OMNIMODBUS_OK) {
-		CHECK(line != OMNIMODBUS_RTU_ACTIVE);
+	if (result == OMB_OK) {
+		CHECK(line != OMB_RTU_ACTIVE);
 		CHECK_INT(*used, length);
 		/* The last frame of the bytes, whose CRC follows the PDU. */
 		CHECK(request.pdu + request.pdu_length + 2U == copy + length);
@@ -93,8 +93,8 @@ static enum omnimodbus_result next(const uint8_t *data, size_t length,
 	} else {
 		CHECK(request.pdu == NULL);
 		CHECK_INT(request.pdu_length, 0);
-		CHECK(result == OMNIMODBUS_PENDING || *used == length);
-		CHECK(line != OMNIMODBUS_RTU_PAUSED || *used == length);
+		CHECK(result == OMB_PENDING || *used == length);
+		CHECK(line != OMB_RTU_PAUSED || *used == length);
 	}
 	return result;
 }
@@ -106,25 +106,25 @@ static void the_crc_matches_an_independent_value(void)
 	CHECK_INT(divided_crc(request_frame, 2U), 0x8CC6);
 	memset(&frame[2], 0, 2U);
 	frame[0] = 0U;
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(request_frame), 11U, 247U, 1U), 4);
+	CHECK_INT(omb_rtu_frame_finish(frame, sizeof(request_frame), 11U, 247U, 1U), 4);
 	CHECK_BYTES(frame, request_frame, sizeof(request_frame));
-	CHECK_INT(check(request_frame, sizeof(request_frame), 11U), OMNIMODBUS_OK);
+	CHECK_INT(check(request_frame, sizeof(request_frame), 11U), OMB_OK);
 }
 
 static void the_crc_of_every_length_is_right(void)
 {
-	uint8_t expected[OMNIMODBUS_RTU_FRAME_MAX];
-	uint8_t pdu[OMNIMODBUS_PDU_MAX];
+	uint8_t expected[OMB_RTU_FRAME_MAX];
+	uint8_t pdu[OMB_PDU_MAX];
 
 	for (size_t i = 0U; i < sizeof(pdu); i++) {
 		pdu[i] = (uint8_t)(i * 37U + 3U);
 	}
-	for (size_t pdu_length = 1U; pdu_length <= OMNIMODBUS_PDU_MAX; pdu_length++) {
+	for (size_t pdu_length = 1U; pdu_length <= OMB_PDU_MAX; pdu_length++) {
 		size_t length = make_frame(expected, 17U, pdu, pdu_length);
 		uint8_t *frame = guarded_space(&frame_block, length);
 
 		memcpy(&frame[1], pdu, pdu_length);
-		CHECK_INT(omnimodbus_rtu_frame_finish(frame, length, 17U, 247U, pdu_length),
+		CHECK_INT(omb_rtu_frame_finish(frame, length, 17U, 247U, pdu_length),
 			  length);
 		CHECK_BYTES(frame, expected, length);
 	}
@@ -132,33 +132,33 @@ static void the_crc_of_every_length_is_right(void)
 
 static void a_frame_holds_a_pdu_of_1_to_253_bytes(void)
 {
-	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX + 10U] = {0, 3};
+	uint8_t frame[OMB_RTU_FRAME_MAX + 10U] = {0, 3};
 
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), 1U, 247U, 0U), 0);
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), 1U, 247U, 1U), 4);
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), 1U, 247U, 253U), 256);
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), 1U, 247U, 254U), 0);
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), 1U, 247U, SIZE_MAX), 0);
+	CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), 1U, 247U, 0U), 0);
+	CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), 1U, 247U, 1U), 4);
+	CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), 1U, 247U, 253U), 256);
+	CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), 1U, 247U, 254U), 0);
+	CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), 1U, 247U, SIZE_MAX), 0);
 }
 
 static void a_frame_must_fit_into_its_buffer(void)
 {
 	uint8_t frame[8] = {0, 3};
 
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, 0U, 1U, 247U, 5U), 0);
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, 7U, 1U, 247U, 5U), 0);
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, 8U, 1U, 247U, 5U), 8);
+	CHECK_INT(omb_rtu_frame_finish(frame, 0U, 1U, 247U, 5U), 0);
+	CHECK_INT(omb_rtu_frame_finish(frame, 7U, 1U, 247U, 5U), 0);
+	CHECK_INT(omb_rtu_frame_finish(frame, 8U, 1U, 247U, 5U), 8);
 }
 
 static void reserved_units_are_refused(void)
 {
 	uint8_t frame[8] = {0, 3};
 
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), 1U, 247U, 5U), 8);
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), 247U, 247U, 5U), 8);
+	CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), 1U, 247U, 5U), 8);
+	CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), 247U, 247U, 5U), 8);
 	for (unsigned int unit = 248U; unit <= 255U; unit++) {
-		CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), (uint8_t)unit, 247U,
-						      5U),
+		CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), (uint8_t)unit, 247U,
+					       5U),
 			  0);
 	}
 }
@@ -167,14 +167,14 @@ static void the_caller_chooses_the_highest_unit(void)
 {
 	uint8_t frame[8] = {0, 3};
 
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), 248U, 255U, 5U), 8);
+	CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), 248U, 255U, 5U), 8);
 	CHECK_INT(frame[0], 248);
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), 255U, 255U, 5U), 8);
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), 250U, 250U, 5U), 8);
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), 251U, 250U, 5U), 0);
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), 9U, 8U, 5U), 0);
+	CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), 255U, 255U, 5U), 8);
+	CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), 250U, 250U, 5U), 8);
+	CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), 251U, 250U, 5U), 0);
+	CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), 9U, 8U, 5U), 0);
 	/* The rule for broadcasts does not depend on it. */
-	CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), 0U, 255U, 5U), 0);
+	CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), 0U, 255U, 5U), 0);
 }
 
 static void only_a_write_is_broadcast(void)
@@ -183,9 +183,9 @@ static void only_a_write_is_broadcast(void)
 		uint8_t frame[8] = {0, (uint8_t)code};
 		bool write = code == 5U || code == 6U || code == 15U || code == 16U;
 
-		CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), 0U, 247U, 5U),
+		CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), 0U, 247U, 5U),
 			  write ? 8 : 0);
-		CHECK_INT(omnimodbus_rtu_frame_finish(frame, sizeof(frame), 1U, 247U, 5U), 8);
+		CHECK_INT(omb_rtu_frame_finish(frame, sizeof(frame), 1U, 247U, 5U), 8);
 	}
 }
 
@@ -194,8 +194,8 @@ static void a_broadcast_has_no_reply(void)
 	const uint8_t pdu[] = {0x06, 0x00, 0x29, 0x9B, 0x02};
 	uint8_t frame[8];
 
-	CHECK_INT(check(frame, make_frame(frame, 0U, pdu, 5U), 0U), OMNIMODBUS_ERROR_UNIT_MISMATCH);
-	CHECK_INT(check(frame, make_frame(frame, 1U, pdu, 5U), 0U), OMNIMODBUS_ERROR_UNIT_MISMATCH);
+	CHECK_INT(check(frame, make_frame(frame, 0U, pdu, 5U), 0U), OMB_ERROR_UNIT_MISMATCH);
+	CHECK_INT(check(frame, make_frame(frame, 1U, pdu, 5U), 0U), OMB_ERROR_UNIT_MISMATCH);
 }
 
 static void only_the_requested_unit_may_reply(void)
@@ -206,25 +206,25 @@ static void only_the_requested_unit_may_reply(void)
 
 	for (unsigned int unit = 0U; unit <= 255U; unit++) {
 		CHECK_INT(check(frame, length, (uint8_t)unit),
-			  unit == 17U ? OMNIMODBUS_OK : OMNIMODBUS_ERROR_UNIT_MISMATCH);
+			  unit == 17U ? OMB_OK : OMB_ERROR_UNIT_MISMATCH);
 	}
 }
 
 static void every_single_bit_error_is_found(void)
 {
 	const uint8_t pdu[] = {0x03, 0x06, 0x91, 0xC4, 0x00, 0x00, 0x01, 0x37};
-	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX] = {0};
-	uint8_t longest_pdu[OMNIMODBUS_PDU_MAX] = {0x03, 0xFA};
-	size_t lengths[] = {make_frame(frame, 17U, pdu, sizeof(pdu)), OMNIMODBUS_RTU_FRAME_MAX};
+	uint8_t frame[OMB_RTU_FRAME_MAX] = {0};
+	uint8_t longest_pdu[OMB_PDU_MAX] = {0x03, 0xFA};
+	size_t lengths[] = {make_frame(frame, 17U, pdu, sizeof(pdu)), OMB_RTU_FRAME_MAX};
 
 	for (size_t i = 0U; i < 2U; i++) {
 		if (i == 1U) {
 			(void)make_frame(frame, 17U, longest_pdu, sizeof(longest_pdu));
 		}
-		CHECK_INT(check(frame, lengths[i], 17U), OMNIMODBUS_OK);
+		CHECK_INT(check(frame, lengths[i], 17U), OMB_OK);
 		for (size_t bit = 0U; bit < 8U * lengths[i]; bit++) {
 			frame[bit / 8U] ^= (uint8_t)(1U << (bit % 8U));
-			CHECK_INT(check(frame, lengths[i], 17U), OMNIMODBUS_ERROR_CHECKSUM);
+			CHECK_INT(check(frame, lengths[i], 17U), OMB_ERROR_CHECKSUM);
 			frame[bit / 8U] ^= (uint8_t)(1U << (bit % 8U));
 		}
 	}
@@ -233,21 +233,21 @@ static void every_single_bit_error_is_found(void)
 static void a_truncated_frame_is_refused(void)
 {
 	const uint8_t pdu[] = {0x03, 0x06, 0x91, 0xC4, 0x00, 0x00, 0x01, 0x37};
-	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
+	uint8_t frame[OMB_RTU_FRAME_MAX];
 	size_t length = make_frame(frame, 17U, pdu, sizeof(pdu));
 
 	for (size_t part = 0U; part < length; part++) {
 		CHECK_INT(check(frame, part, 17U),
-			  part < 4U ? OMNIMODBUS_ERROR_MALFORMED : OMNIMODBUS_ERROR_CHECKSUM);
+			  part < 4U ? OMB_ERROR_MALFORMED : OMB_ERROR_CHECKSUM);
 	}
 }
 
 static void a_frame_is_at_most_256_bytes_long(void)
 {
-	static uint8_t bytes[OMNIMODBUS_RTU_FRAME_MAX + 1U] = {0x11, 0x03};
+	static uint8_t bytes[OMB_RTU_FRAME_MAX + 1U] = {0x11, 0x03};
 
-	CHECK_INT(check(bytes, 257U, 17U), OMNIMODBUS_ERROR_FRAME_TOO_LONG);
-	CHECK_INT(check(bytes, 256U, 17U), OMNIMODBUS_ERROR_CHECKSUM);
+	CHECK_INT(check(bytes, 257U, 17U), OMB_ERROR_FRAME_TOO_LONG);
+	CHECK_INT(check(bytes, 256U, 17U), OMB_ERROR_CHECKSUM);
 }
 
 static void a_slave_takes_the_requests_for_its_unit(void)
@@ -258,8 +258,8 @@ static void a_slave_takes_the_requests_for_its_unit(void)
 	size_t used;
 
 	for (unsigned int unit = 0U; unit <= 255U; unit++) {
-		CHECK_INT(next(frame, length, OMNIMODBUS_RTU_PAUSED, (uint8_t)unit, &used),
-			  unit == 17U ? OMNIMODBUS_OK : OMNIMODBUS_PENDING);
+		CHECK_INT(next(frame, length, OMB_RTU_PAUSED, (uint8_t)unit, &used),
+			  unit == 17U ? OMB_OK : OMB_PENDING);
 	}
 }
 
@@ -274,9 +274,9 @@ static void a_slave_takes_only_writes_as_a_broadcast(void)
 			make_frame(frame, 0U, pdu, code == 15U || code == 16U ? 8U : 5U);
 		size_t used;
 
-		CHECK((next(frame, length, OMNIMODBUS_RTU_PAUSED, 17U, &used) == OMNIMODBUS_OK) ==
+		CHECK((next(frame, length, OMB_RTU_PAUSED, 17U, &used) == OMB_OK) ==
 		      write);
-		CHECK((next(frame, length, OMNIMODBUS_RTU_PAUSED, 0U, &used) == OMNIMODBUS_OK) ==
+		CHECK((next(frame, length, OMB_RTU_PAUSED, 0U, &used) == OMB_OK) ==
 		      write);
 	}
 }
@@ -291,19 +291,19 @@ static void a_request_counts_only_at_a_pause(void)
 		size_t length = make_frame(bytes, (uint8_t)unit, pdu, sizeof(pdu));
 		size_t used;
 
-		CHECK_INT(next(bytes, length, OMNIMODBUS_RTU_ACTIVE, 17U, &used),
-			  OMNIMODBUS_PENDING);
+		CHECK_INT(next(bytes, length, OMB_RTU_ACTIVE, 17U, &used),
+			  OMB_PENDING);
 		CHECK_INT(used, 0);
-		CHECK_INT(next(bytes, length, OMNIMODBUS_RTU_PAUSED, 17U, &used), OMNIMODBUS_OK);
-		CHECK_INT(next(bytes, length + 1U, OMNIMODBUS_RTU_ACTIVE, 17U, &used),
-			  OMNIMODBUS_PENDING);
+		CHECK_INT(next(bytes, length, OMB_RTU_PAUSED, 17U, &used), OMB_OK);
+		CHECK_INT(next(bytes, length + 1U, OMB_RTU_ACTIVE, 17U, &used),
+			  OMB_PENDING);
 		CHECK_INT(used, length);
-		CHECK_INT(next(bytes, length + 1U, OMNIMODBUS_RTU_PAUSED, 17U, &used),
-			  OMNIMODBUS_ERROR_MALFORMED);
+		CHECK_INT(next(bytes, length + 1U, OMB_RTU_PAUSED, 17U, &used),
+			  OMB_ERROR_MALFORMED);
 		/* Two of them: only the last one counts, which next() checks. */
 		(void)make_frame(&bytes[length], (uint8_t)unit, pdu, sizeof(pdu));
-		CHECK_INT(next(bytes, 2U * length, OMNIMODBUS_RTU_PAUSED, 17U, &used),
-			  OMNIMODBUS_OK);
+		CHECK_INT(next(bytes, 2U * length, OMB_RTU_PAUSED, 17U, &used),
+			  OMB_OK);
 	}
 }
 
@@ -312,19 +312,19 @@ static void a_request_that_can_go_on_waits_longer(void)
 {
 	static const struct {
 		size_t length;
-		enum omnimodbus_result silent;
+		enum omb_result silent;
 		uint8_t pdu[8];
 	} requests[] = {
-		{5, OMNIMODBUS_OK, {0x06, 0x00, 0x29, 0x9B, 0x02}},
-		{8, OMNIMODBUS_OK, {0x10, 0x00, 0x29, 0x00, 0x01, 0x02, 0x12, 0x34}},
+		{5, OMB_OK, {0x06, 0x00, 0x29, 0x9B, 0x02}},
+		{8, OMB_OK, {0x10, 0x00, 0x29, 0x00, 0x01, 0x02, 0x12, 0x34}},
 		/* As a reply, 3 and 4 bytes of data: the frame has 8 and 9 bytes. */
-		{5, OMNIMODBUS_OK, {0x03, 0x03, 0x10, 0x00, 0x03}},
-		{5, OMNIMODBUS_PENDING, {0x03, 0x04, 0x10, 0x00, 0x03}},
+		{5, OMB_OK, {0x03, 0x03, 0x10, 0x00, 0x03}},
+		{5, OMB_PENDING, {0x03, 0x04, 0x10, 0x00, 0x03}},
 		/* The reply has one byte more. */
-		{1, OMNIMODBUS_PENDING, {0x07}},
+		{1, OMB_PENDING, {0x07}},
 		/* An echo of any length, and a code that is not public. */
-		{5, OMNIMODBUS_PENDING, {0x08, 0x00, 0x00, 0x12, 0x34}},
-		{5, OMNIMODBUS_PENDING, {0x41, 0x00, 0x00, 0x12, 0x34}},
+		{5, OMB_PENDING, {0x08, 0x00, 0x00, 0x12, 0x34}},
+		{5, OMB_PENDING, {0x41, 0x00, 0x00, 0x12, 0x34}},
 	};
 
 	for (size_t i = 0U; i < sizeof(requests) / sizeof(requests[0]); i++) {
@@ -332,16 +332,16 @@ static void a_request_that_can_go_on_waits_longer(void)
 		size_t length = make_frame(frame, 17U, requests[i].pdu, requests[i].length);
 		size_t used;
 
-		CHECK_INT(next(frame, length, OMNIMODBUS_RTU_ACTIVE, 17U, &used),
-			  OMNIMODBUS_PENDING);
+		CHECK_INT(next(frame, length, OMB_RTU_ACTIVE, 17U, &used),
+			  OMB_PENDING);
 		CHECK_INT(used, 0);
-		CHECK_INT(next(frame, length, OMNIMODBUS_RTU_SILENT, 17U, &used),
+		CHECK_INT(next(frame, length, OMB_RTU_SILENT, 17U, &used),
 			  requests[i].silent);
-		CHECK_INT(used, requests[i].silent == OMNIMODBUS_OK ? length : 0U);
-		CHECK_INT(next(frame, length, OMNIMODBUS_RTU_PAUSED, 17U, &used), OMNIMODBUS_OK);
+		CHECK_INT(used, requests[i].silent == OMB_OK ? length : 0U);
+		CHECK_INT(next(frame, length, OMB_RTU_PAUSED, 17U, &used), OMB_OK);
 		/* Silence inside a frame is no error yet. */
-		CHECK_INT(next(frame, length - 1U, OMNIMODBUS_RTU_SILENT, 17U, &used),
-			  OMNIMODBUS_PENDING);
+		CHECK_INT(next(frame, length - 1U, OMB_RTU_SILENT, 17U, &used),
+			  OMB_PENDING);
 	}
 }
 
@@ -420,24 +420,24 @@ static void the_end_of_every_public_message_is_found(void)
 			make_frame(bytes, 9U, public_messages[i].pdu, public_messages[i].length);
 
 		for (size_t part = 0U; part < length; part++) {
-			CHECK_INT(next(bytes, part, OMNIMODBUS_RTU_ACTIVE, 17U, &used),
-				  OMNIMODBUS_PENDING);
+			CHECK_INT(next(bytes, part, OMB_RTU_ACTIVE, 17U, &used),
+				  OMB_PENDING);
 			CHECK_INT(used, 0);
 			if (part > 0U) {
-				enum omnimodbus_result result =
-					next(bytes, part, OMNIMODBUS_RTU_PAUSED, 17U, &used);
+				enum omb_result result =
+					next(bytes, part, OMB_RTU_PAUSED, 17U, &used);
 
 				/* A shorter length may be whole, but its CRC is wrong. */
-				CHECK(result == OMNIMODBUS_ERROR_MALFORMED ||
-				      result == OMNIMODBUS_ERROR_CHECKSUM);
+				CHECK(result == OMB_ERROR_MALFORMED ||
+				      result == OMB_ERROR_CHECKSUM);
 			}
 		}
-		CHECK_INT(next(bytes, length, OMNIMODBUS_RTU_PAUSED, 17U, &used),
-			  OMNIMODBUS_PENDING);
-		CHECK_INT(next(bytes, length, OMNIMODBUS_RTU_PAUSED, 9U, &used),
-			  public_messages[i].request ? OMNIMODBUS_OK : OMNIMODBUS_PENDING);
+		CHECK_INT(next(bytes, length, OMB_RTU_PAUSED, 17U, &used),
+			  OMB_PENDING);
+		CHECK_INT(next(bytes, length, OMB_RTU_PAUSED, 9U, &used),
+			  public_messages[i].request ? OMB_OK : OMB_PENDING);
 		length += make_frame(&bytes[length], 17U, request, sizeof(request));
-		CHECK_INT(next(bytes, length, OMNIMODBUS_RTU_PAUSED, 17U, &used), OMNIMODBUS_OK);
+		CHECK_INT(next(bytes, length, OMB_RTU_PAUSED, 17U, &used), OMB_OK);
 	}
 }
 
@@ -463,7 +463,7 @@ static void a_master_knows_how_many_bytes_are_missing(void)
 		if (!is_reply(i)) {
 			continue;
 		}
-		while ((missing = omnimodbus_rtu_reply_missing(
+		while ((missing = omb_rtu_reply_missing(
 				guarded_copy(&frame_block, frame, have), have)) > 0U) {
 			CHECK(missing <= length - have);
 			if (missing > length - have) {
@@ -474,7 +474,7 @@ static void a_master_knows_how_many_bytes_are_missing(void)
 		CHECK_INT(have, length);
 		/* In single bytes: never 0 before the end, and never too many. */
 		for (size_t part = 0U; part < length; part++) {
-			missing = omnimodbus_rtu_reply_missing(
+			missing = omb_rtu_reply_missing(
 				guarded_copy(&frame_block, frame, part), part);
 			CHECK(missing >= 1U && missing <= length - part);
 		}
@@ -487,8 +487,8 @@ static void a_reply_that_cannot_be_whole_misses_nothing(void)
 	const uint8_t too_many[] = {9, 0x03, 0xFC, 0x10, 0x00};
 	const uint8_t longest[] = {9, 0x11, 0xFB};
 
-	CHECK_INT(omnimodbus_rtu_reply_missing(too_many, sizeof(too_many)), 0);
-	CHECK_INT(omnimodbus_rtu_reply_missing(longest, sizeof(longest)), 253);
+	CHECK_INT(omb_rtu_reply_missing(too_many, sizeof(too_many)), 0);
+	CHECK_INT(omb_rtu_reply_missing(longest, sizeof(longest)), 253);
 }
 
 /* 0xFF as the next byte count would make the message longer than a frame can be. */
@@ -502,14 +502,14 @@ static void bytes_behind_the_received_ones_have_no_effect(void)
 
 		for (size_t part = 0U; part < length; part++) {
 			uint8_t bytes[64];
-			struct omnimodbus_rtu_request request;
+			struct omb_rtu_request request;
 			size_t used;
 
 			memset(bytes, 0xFF, sizeof(bytes));
 			memcpy(bytes, frame, part);
-			CHECK_INT(omnimodbus_rtu_next_request(bytes, part, OMNIMODBUS_RTU_ACTIVE,
-							      17U, &used, &request),
-				  OMNIMODBUS_PENDING);
+			CHECK_INT(omb_rtu_next_request(bytes, part, OMB_RTU_ACTIVE,
+						       17U, &used, &request),
+				  OMB_PENDING);
 		}
 	}
 }
@@ -517,15 +517,15 @@ static void bytes_behind_the_received_ones_have_no_effect(void)
 /* The sanitizer for undefined behaviour finds an access through NULL. */
 static void no_bytes_need_no_buffer(void)
 {
-	struct omnimodbus_rtu_request request;
+	struct omb_rtu_request request;
 	size_t used = 999U;
 
-	CHECK_INT(omnimodbus_rtu_next_request(NULL, 0U, OMNIMODBUS_RTU_ACTIVE, 17U, &used,
-					      &request),
-		  OMNIMODBUS_PENDING);
-	CHECK_INT(omnimodbus_rtu_next_request(NULL, 0U, OMNIMODBUS_RTU_PAUSED, 17U, &used,
-					      &request),
-		  OMNIMODBUS_PENDING);
+	CHECK_INT(omb_rtu_next_request(NULL, 0U, OMB_RTU_ACTIVE, 17U, &used,
+				       &request),
+		  OMB_PENDING);
+	CHECK_INT(omb_rtu_next_request(NULL, 0U, OMB_RTU_PAUSED, 17U, &used,
+				       &request),
+		  OMB_PENDING);
 	CHECK_INT(used, 0);
 }
 
@@ -536,13 +536,13 @@ static void the_end_of_every_exception_is_found(void)
 		uint8_t frame[5];
 		size_t used;
 
-		CHECK_INT(next(frame, make_frame(frame, 9U, pdu, 2U), OMNIMODBUS_RTU_ACTIVE, 9U,
+		CHECK_INT(next(frame, make_frame(frame, 9U, pdu, 2U), OMB_RTU_ACTIVE, 9U,
 			       &used),
-			  OMNIMODBUS_PENDING);
+			  OMB_PENDING);
 		CHECK_INT(used, 5);
 		frame[4] ^= 1U;
-		CHECK_INT(next(frame, 5U, OMNIMODBUS_RTU_ACTIVE, 9U, &used),
-			  OMNIMODBUS_ERROR_CHECKSUM);
+		CHECK_INT(next(frame, 5U, OMB_RTU_ACTIVE, 9U, &used),
+			  OMB_ERROR_CHECKSUM);
 	}
 }
 
@@ -554,8 +554,8 @@ static void a_pause_inside_a_frame_ends_it(void)
 
 	(void)make_frame(frame, 9U, pdu, sizeof(pdu));
 	for (size_t part = 1U; part < sizeof(frame); part++) {
-		CHECK_INT(next(frame, part, OMNIMODBUS_RTU_PAUSED, 9U, &used),
-			  OMNIMODBUS_ERROR_MALFORMED);
+		CHECK_INT(next(frame, part, OMB_RTU_PAUSED, 9U, &used),
+			  OMB_ERROR_MALFORMED);
 	}
 }
 
@@ -585,12 +585,12 @@ static void damaged_bytes_are_refused_at_the_longest_possible_length(void)
 		size_t used;
 
 		memcpy(bytes, damaged[i].data, sizeof(damaged[i].data));
-		CHECK_INT(next(bytes, damaged[i].longest - 1U, OMNIMODBUS_RTU_ACTIVE, 9U, &used),
-			  OMNIMODBUS_PENDING);
-		CHECK_INT(next(bytes, damaged[i].longest, OMNIMODBUS_RTU_ACTIVE, 9U, &used),
-			  OMNIMODBUS_ERROR_CHECKSUM);
-		CHECK_INT(next(bytes, damaged[i].longest, OMNIMODBUS_RTU_PAUSED, 9U, &used),
-			  OMNIMODBUS_ERROR_CHECKSUM);
+		CHECK_INT(next(bytes, damaged[i].longest - 1U, OMB_RTU_ACTIVE, 9U, &used),
+			  OMB_PENDING);
+		CHECK_INT(next(bytes, damaged[i].longest, OMB_RTU_ACTIVE, 9U, &used),
+			  OMB_ERROR_CHECKSUM);
+		CHECK_INT(next(bytes, damaged[i].longest, OMB_RTU_PAUSED, 9U, &used),
+			  OMB_ERROR_CHECKSUM);
 	}
 }
 
@@ -598,20 +598,20 @@ static void damaged_bytes_are_refused_at_the_longest_possible_length(void)
 static void the_list_of_objects_may_fill_the_longest_frame(void)
 {
 	/* Unit, 7 bytes before the list, and one object of 244 bytes. */
-	uint8_t pdu[OMNIMODBUS_PDU_MAX] = {0x2B, 0x0E, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 244};
-	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
+	uint8_t pdu[OMB_PDU_MAX] = {0x2B, 0x0E, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 244};
+	uint8_t frame[OMB_RTU_FRAME_MAX];
 	size_t found;
 
 	CHECK_INT(make_frame(frame, 9U, pdu, sizeof(pdu)), 256);
-	CHECK_INT(next(frame, 255U, OMNIMODBUS_RTU_ACTIVE, 17U, &found), OMNIMODBUS_PENDING);
+	CHECK_INT(next(frame, 255U, OMB_RTU_ACTIVE, 17U, &found), OMB_PENDING);
 	CHECK_INT(found, 0);
-	CHECK_INT(next(frame, 256U, OMNIMODBUS_RTU_ACTIVE, 17U, &found), OMNIMODBUS_PENDING);
+	CHECK_INT(next(frame, 256U, OMB_RTU_ACTIVE, 17U, &found), OMB_PENDING);
 	CHECK_INT(found, 256);
 	/* One object more than the frame can hold, which the length of the first one shows. */
 	pdu[6] = 2U;
 	CHECK_INT(make_frame(frame, 9U, pdu, sizeof(pdu)), 256);
-	CHECK_INT(next(frame, 9U, OMNIMODBUS_RTU_ACTIVE, 17U, &found), OMNIMODBUS_PENDING);
-	CHECK_INT(next(frame, 10U, OMNIMODBUS_RTU_ACTIVE, 17U, &found), OMNIMODBUS_ERROR_CHECKSUM);
+	CHECK_INT(next(frame, 9U, OMB_RTU_ACTIVE, 17U, &found), OMB_PENDING);
+	CHECK_INT(next(frame, 10U, OMB_RTU_ACTIVE, 17U, &found), OMB_ERROR_CHECKSUM);
 }
 
 /* The codes whose length is not known. */
@@ -637,8 +637,8 @@ static void only_a_pause_ends_a_reply_of_unknown_length(void)
 		size_t length =
 			make_frame(frame, 9U, unknown_messages[i].pdu, unknown_messages[i].length);
 
-		CHECK_INT(omnimodbus_rtu_reply_missing(frame, 1U), 4);
-		CHECK(omnimodbus_rtu_reply_missing(frame, length) == OMNIMODBUS_RTU_LENGTH_UNKNOWN);
+		CHECK_INT(omb_rtu_reply_missing(frame, 1U), 4);
+		CHECK(omb_rtu_reply_missing(frame, length) == OMB_RTU_LENGTH_UNKNOWN);
 	}
 }
 
@@ -654,38 +654,38 @@ static void a_message_of_unknown_length_ends_at_a_pause(void)
 		size_t both;
 
 		for (size_t part = 0U; part <= length; part++) {
-			CHECK_INT(next(bytes, part, OMNIMODBUS_RTU_ACTIVE, 9U, &used),
-				  OMNIMODBUS_PENDING);
+			CHECK_INT(next(bytes, part, OMB_RTU_ACTIVE, 9U, &used),
+				  OMB_PENDING);
 			CHECK_INT(used, 0);
 		}
-		CHECK_INT(next(bytes, 1U, OMNIMODBUS_RTU_PAUSED, 9U, &used),
-			  OMNIMODBUS_ERROR_MALFORMED);
-		CHECK_INT(next(bytes, length - 1U, OMNIMODBUS_RTU_PAUSED, 9U, &used),
-			  OMNIMODBUS_ERROR_CHECKSUM);
-		CHECK_INT(next(bytes, length, OMNIMODBUS_RTU_PAUSED, 9U, &used), OMNIMODBUS_OK);
-		CHECK_INT(next(bytes, length, OMNIMODBUS_RTU_PAUSED, 17U, &used),
-			  OMNIMODBUS_PENDING);
+		CHECK_INT(next(bytes, 1U, OMB_RTU_PAUSED, 9U, &used),
+			  OMB_ERROR_MALFORMED);
+		CHECK_INT(next(bytes, length - 1U, OMB_RTU_PAUSED, 9U, &used),
+			  OMB_ERROR_CHECKSUM);
+		CHECK_INT(next(bytes, length, OMB_RTU_PAUSED, 9U, &used), OMB_OK);
+		CHECK_INT(next(bytes, length, OMB_RTU_PAUSED, 17U, &used),
+			  OMB_PENDING);
 		/* A request right behind it makes both unreadable. */
 		both = length + make_frame(&bytes[length], 17U, request, sizeof(request));
-		CHECK_INT(next(bytes, both, OMNIMODBUS_RTU_ACTIVE, 17U, &used), OMNIMODBUS_PENDING);
-		CHECK_INT(next(bytes, both, OMNIMODBUS_RTU_PAUSED, 17U, &used),
-			  OMNIMODBUS_ERROR_CHECKSUM);
+		CHECK_INT(next(bytes, both, OMB_RTU_ACTIVE, 17U, &used), OMB_PENDING);
+		CHECK_INT(next(bytes, both, OMB_RTU_PAUSED, 17U, &used),
+			  OMB_ERROR_CHECKSUM);
 	}
 }
 
 static void a_message_of_unknown_length_has_at_most_256_bytes(void)
 {
-	uint8_t pdu[OMNIMODBUS_PDU_MAX] = {0x41};
-	uint8_t bytes[OMNIMODBUS_RTU_FRAME_MAX + 1U] = {0};
+	uint8_t pdu[OMB_PDU_MAX] = {0x41};
+	uint8_t bytes[OMB_RTU_FRAME_MAX + 1U] = {0};
 	size_t used;
 
 	CHECK_INT(make_frame(bytes, 9U, pdu, sizeof(pdu)), 256);
-	CHECK_INT(next(bytes, 256U, OMNIMODBUS_RTU_ACTIVE, 9U, &used), OMNIMODBUS_PENDING);
-	CHECK_INT(next(bytes, 256U, OMNIMODBUS_RTU_PAUSED, 9U, &used), OMNIMODBUS_OK);
-	CHECK_INT(next(bytes, 257U, OMNIMODBUS_RTU_ACTIVE, 9U, &used),
-		  OMNIMODBUS_ERROR_FRAME_TOO_LONG);
-	CHECK_INT(next(bytes, 257U, OMNIMODBUS_RTU_PAUSED, 9U, &used),
-		  OMNIMODBUS_ERROR_FRAME_TOO_LONG);
+	CHECK_INT(next(bytes, 256U, OMB_RTU_ACTIVE, 9U, &used), OMB_PENDING);
+	CHECK_INT(next(bytes, 256U, OMB_RTU_PAUSED, 9U, &used), OMB_OK);
+	CHECK_INT(next(bytes, 257U, OMB_RTU_ACTIVE, 9U, &used),
+		  OMB_ERROR_FRAME_TOO_LONG);
+	CHECK_INT(next(bytes, 257U, OMB_RTU_PAUSED, 9U, &used),
+		  OMB_ERROR_FRAME_TOO_LONG);
 }
 
 /* A slave as doc/own-connection.md describes it, with the receive buffer of the design. */
@@ -699,25 +699,25 @@ struct slave {
 	/* The requests that the slave carried out, and the last of them. */
 	unsigned int requests;
 	uint8_t request_unit;
-	uint8_t request[OMNIMODBUS_PDU_MAX];
+	uint8_t request[OMB_PDU_MAX];
 	size_t request_length;
 };
 
-static void slave_takes_bytes(struct slave *slave, enum omnimodbus_rtu_line line)
+static void slave_takes_bytes(struct slave *slave, enum omb_rtu_line line)
 {
-	struct omnimodbus_rtu_request request;
+	struct omb_rtu_request request;
 	size_t used;
-	enum omnimodbus_result result = omnimodbus_rtu_next_request(
+	enum omb_result result = omb_rtu_next_request(
 		slave->buffer, slave->length, line, slave->unit, &used, &request);
 
-	if (result == OMNIMODBUS_OK) {
+	if (result == OMB_OK) {
 		slave->requests++;
 		slave->request_unit = request.unit;
 		slave->request_length = request.pdu_length;
 		memcpy(slave->request, request.pdu, request.pdu_length);
-	} else if (result != OMNIMODBUS_PENDING) {
+	} else if (result != OMB_PENDING) {
 		slave->errors++;
-		slave->out_of_step = line != OMNIMODBUS_RTU_PAUSED;
+		slave->out_of_step = line != OMB_RTU_PAUSED;
 	}
 	slave->length -= used;
 	memmove(slave->buffer, &slave->buffer[used], slave->length);
@@ -731,7 +731,7 @@ static void slave_receives(struct slave *slave, const uint8_t *data, size_t leng
 	CHECK(length <= sizeof(slave->buffer) - slave->length);
 	memcpy(&slave->buffer[slave->length], data, length);
 	slave->length += length;
-	slave_takes_bytes(slave, OMNIMODBUS_RTU_ACTIVE);
+	slave_takes_bytes(slave, OMB_RTU_ACTIVE);
 }
 
 static void line_pauses(struct slave *slave)
@@ -740,7 +740,7 @@ static void line_pauses(struct slave *slave)
 		slave->out_of_step = false;
 		return;
 	}
-	slave_takes_bytes(slave, OMNIMODBUS_RTU_PAUSED);
+	slave_takes_bytes(slave, OMB_RTU_PAUSED);
 	CHECK_INT(slave->length, 0);
 }
 
@@ -748,7 +748,7 @@ static void line_pauses(struct slave *slave)
 static void line_is_silent(struct slave *slave)
 {
 	if (!slave->out_of_step) {
-		slave_takes_bytes(slave, OMNIMODBUS_RTU_SILENT);
+		slave_takes_bytes(slave, OMB_RTU_SILENT);
 	}
 }
 
