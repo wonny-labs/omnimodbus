@@ -31,6 +31,8 @@ foreach(name IN LISTS tests)
   target_link_libraries(omnimodbus_test_${name} PRIVATE omnimodbus)
   add_test(NAME omnimodbus.${name} COMMAND omnimodbus_test_${name})
 endforeach()
+# As C99, also when the rest is built as a later standard; it has an #error for that.
+set_target_properties(omnimodbus_test_umbrella PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
 target_compile_definitions(omnimodbus_test_version PRIVATE
   OMB_TEST_VERSION="${omnimodbus_version_text}")
 if(UNIX)
