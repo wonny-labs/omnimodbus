@@ -1,8 +1,23 @@
 # Handle errors
 
-For a developer whose client or master must go on when a device is slow, away or refuses a request. This page says what a result means, whether a write was carried out, and how to connect again. For a server, see [Failures](server.md#failures).
+For a developer whose client or master must go on when a device is slow, away or refuses a request. This page says what a result means, whether a write was carried out, and how to connect again. If something does not work at all, start with [Troubleshooting](#troubleshooting). For a server, see [Failures](server.md#failures).
 
 [`examples/monitor`](../examples/monitor/linux.c) reads a device once a second and applies this page.
+
+## Troubleshooting
+
+| What you see | Likely cause | What to do |
+|---|---|---|
+| `OMB_ERROR_TIMEOUT` on TCP | The device does not answer, or needs longer than the time limit | Check the address and the unit, then the [time limits](#time-limits) |
+| `OMB_ERROR_TIMEOUT` on every request of a serial line | The unit or the baud rate is wrong, or nobody switches an RS-485 transceiver | Compare the unit and the [line settings](serial-line.md#master) with the device, then check [who switches the direction](serial-line.md#who-switches-the-direction) |
+| `OMB_ERROR_TIMEOUT` on a simulated serial line | The line passes bytes on faster than the baud rate | Set [`ignores_baud`](serial-line.md#master) |
+| Connection refused: `OMB_ERROR_SYSTEM`, and `system_error` is `ECONNREFUSED` | Nobody listens at this address and port | Start the server. Check the port, 502 unless you chose another, and the address: a server listens only where [it was told to](server.md#address-and-port) |
+| Serial port busy: `system_error` is `EBUSY` (Linux) | Another program has reserved the port, or a killed one left a pseudo terminal reserved | End the other program; see [one program for each port](serial-line.md#master) |
+| TCP port busy: `omb_server_open()` returns `OMB_ERROR_SYSTEM` | Another program uses the port, or the port is below 1024 and the program has no right to it | Choose another port, or end the other program |
+| Register off by one: the values are those of the neighbour, or the last one of a table gives exception 2 | The manual numbers the registers from 1, or as 40001 and up; the library counts [from 0](client.md#read-and-write) | Take 1 from the number, or 40001 from a number of that kind |
+| `OMB_ERROR_NOT_SUPPORTED` when a serial port opens, or with `reconnect` on each request | The driver cannot do what `direction` or another line setting asks for | If the adapter switches by itself, use `OMB_DIRECTION_AUTOMATIC`; [other choices](serial-line.md#who-switches-the-direction) |
+
+With `reconnect`, `omb_client_open()` returns `OMB_OK` although the port or connection fails, and each request reports the failure. A [trace](#look-at-the-frames) shows what was sent and received.
 
 ## What the result says
 

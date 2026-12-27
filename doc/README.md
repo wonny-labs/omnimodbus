@@ -15,6 +15,7 @@ Each guide is about one task. The programs in the guides were compiled, except t
 | Offer data to clients | [Write a server](server.md) |
 | Write a master or slave, or use RS-485 | [Use a serial line](serial-line.md) |
 | Go on after a time-out or a lost connection | [Handle errors](errors.md) |
+| Find out why it does not work | [Troubleshooting](errors.md#troubleshooting) |
 | Write firmware | [Use OmniModbus on Zephyr](zephyr.md) |
 | Know which calls wait, use your own event loop, or use threads | [Waiting, event loops and threads](event-loop.md) |
 | Send the messages over a medium that the library does not have | [Use your own connection](own-connection.md) |

@@ -167,61 +167,101 @@ struct omb_server {
 	uint64_t pause_end_us;
 };
 
-/* Starts to listen, or opens the serial port, and never waits. The server must be zero-initialised or
- * closed. The settings are copied; what they point to, and the transport, must stay in place until
- * omb_server_close(). Until then, the transport serves only this server, also when the port is
- * lost.
+/**
+ * @brief Starts to listen, or opens the serial port, and never waits.
  *
- * Returns OMB_OK; OMB_ERROR_ARGUMENT, also when the transport is that of a TCP client
- * or has fewer channels than the server has connections, or when the unit for a serial line is not
- * valid; or OMB_ERROR_SYSTEM, for example when another program uses the TCP port, when there
- * is no such serial port, or when there are more entries than the system lets one call of poll()
- * take; see omb_transport.system_error. OMB_ERROR_NOT_SUPPORTED: the driver of the
- * serial port cannot do what its settings ask for. After an error the server is closed, with one
- * exception: OMB_ERROR_ALREADY_OPEN says that it is open already or was not zero-initialised, or
- * that the transport serves another server or a master. The open one goes on. */
+ * The server must be zero-initialised or closed. The settings are copied; what they point to, and the
+ * transport, must stay in place until omb_server_close(). Until then, the transport serves only this
+ * server, also when the port is lost.
+ *
+ * @param server     The server to open.
+ * @param transport  A prepared transport, see tcp.h and the serial headers.
+ * @param settings   The settings, see struct omb_server_settings.
+ * @return OMB_OK; or:
+ *
+ * OMB_ERROR_ARGUMENT: a wrong argument, also when the transport is that of a TCP client or has fewer
+ * channels than the server has connections, or when the unit for a serial line is not valid.
+ *
+ * OMB_ERROR_SYSTEM: for example when another program uses the TCP port, when there is no such serial
+ * port, or when there are more entries than the system lets one call of poll() take; see
+ * omb_transport.system_error.
+ *
+ * OMB_ERROR_NOT_SUPPORTED: the driver of the serial port cannot do what its settings ask for.
+ *
+ * After an error the server is closed, with one exception: OMB_ERROR_ALREADY_OPEN says that it is
+ * open already or was not zero-initialised, or that the transport serves another server or a master.
+ * The open one goes on.
+ */
 enum omb_result omb_server_open(struct omb_server *server,
 				struct omb_transport *transport,
 				const struct omb_server_settings *settings);
 
-/* Closes all connections and stops listening, or closes the serial port. A reply that is not sent
- * yet is lost, and one that a serial line still sends is cut off. closed() is called for each
- * connected client. Allowed at any time, also on a server that is zero-initialised or closed. The
- * server can then be opened again, on the same transport too. */
+/**
+ * @brief Closes all connections and stops listening, or closes the serial port.
+ *
+ * A reply that is not sent yet is lost, and one that a serial line still sends is cut off. closed()
+ * is called for each connected client. Allowed at any time, also on a server that is zero-initialised
+ * or closed. The server can then be opened again, on the same transport too.
+ *
+ * @param server  The server to close.
+ */
 void omb_server_close(struct omb_server *server);
 
-/* Waits until there is something to do, but at most wait_ms, and then does one step. Call it in a
- * loop. The results are those of omb_server_step().
+/**
+ * @brief Waits until there is something to do, but at most wait_ms, and then does one step.
+ *
+ * Call it in a loop.
  *
  * To stop the loop, set a flag of your own in a signal handler or another thread, and look at it
  * before each call: the loop then ends after at most wait_ms. On Linux, a signal handler that runs in
  * this thread during the wait also ends the wait. Do not call omb_server_close() there: a server
- * belongs to one thread. */
+ * belongs to one thread.
+ *
+ * @param server   An open server.
+ * @param wait_ms  The longest wait, in milliseconds.
+ * @return The results of omb_server_step().
+ */
 enum omb_result omb_server_run(struct omb_server *server, uint32_t wait_ms);
 
-/* Serves what has arrived, without waiting: at most one request of each client, and one new client.
- *
- * Returns OMB_OK. A fault of a client only closes its connection, and damaged bytes on a
- * serial line are only dropped. Any other result means that the server cannot get new clients or
- * requests any more: OMB_ERROR_SYSTEM, see omb_transport.system_error; on a serial
- * line also OMB_ERROR_TIMEOUT, when a reply did not leave within send_ms, and
- * OMB_ERROR_CLOSED in each step after such a fault; or OMB_ERROR_NOT_OPEN, because the
- * server is not open. Then close it. It can be opened again.
+/**
+ * @brief Serves what has arrived, without waiting: at most one request of each client, and one new
+ * client.
  *
  * Step again when the transport has something to receive or send, for which tcp.h and the serial
  * headers fill the entries of poll(), and at the latest at the deadline. On a serial line, a step
- * that comes much later than that finds requests that are too old to answer; see request_age_ms. */
+ * that comes much later than that finds requests that are too old to answer; see request_age_ms.
+ *
+ * @param server  An open server.
+ * @return OMB_OK. A fault of a client only closes its connection, and damaged bytes on a serial line
+ * are only dropped. Any other result means that the server cannot get new clients or requests any
+ * more: OMB_ERROR_SYSTEM, see omb_transport.system_error; on a serial line also OMB_ERROR_TIMEOUT,
+ * when a reply did not leave within send_ms, and OMB_ERROR_CLOSED in each step after such a fault; or
+ * OMB_ERROR_NOT_OPEN, because the server is not open. Then close it. It can be opened again.
+ */
 enum omb_result omb_server_step(struct omb_server *server);
 
-/* When to step at the latest, on the clock now_us() of the transport. It may be in the past.
- * OMB_NEVER if only a client can give the server something to do. A slave on Linux asks for
- * a step at least every half of request_age_ms, also on a quiet line. */
+/**
+ * @brief Tells when to step at the latest, on the clock now_us() of the transport.
+ *
+ * A slave on Linux asks for a step at least every half of request_age_ms, also on a quiet line.
+ *
+ * @param server  The server.
+ * @return The time, which may be in the past. OMB_NEVER if only a client can give the server
+ * something to do.
+ */
 uint64_t omb_server_deadline(const struct omb_server *server);
 
-/* TCP: the address of the client on a channel, or NULL when the channel has no client. The channels
- * are 0 to connection_count - 1, as in a trace; any other gives NULL, and so do a serial line and a
- * server that is not open. This is what the server knew at its last step. The address is valid until
- * the next step, run or close. */
+/**
+ * @brief TCP: the address of the client on a channel.
+ *
+ * This is what the server knew at its last step. The address is valid until the next step, run or
+ * close.
+ *
+ * @param server   The server.
+ * @param channel  0 to connection_count - 1, as in a trace.
+ * @return The address, or NULL when the channel has no client. Any other channel gives NULL, and so
+ * do a serial line and a server that is not open.
+ */
 const struct omb_peer_address *omb_server_peer(const struct omb_server *server, size_t channel);
 
 /* Data in arrays. The first member of the array has the address start; a request for an address

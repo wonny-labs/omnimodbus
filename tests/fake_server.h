@@ -43,7 +43,7 @@ static enum omb_result fake_call_result(struct fake_server *server, unsigned int
 	CHECK(quantity >= 1U && quantity <= max);
 	CHECK((uint32_t)address + quantity <= 65536U);
 	return server->reads + server->writes == server->failing_call ? server->failing_result
-								   : OMB_OK;
+								      : OMB_OK;
 }
 
 static enum omb_result fake_read_bits(const struct omb_access *access,

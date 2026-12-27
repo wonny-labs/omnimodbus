@@ -46,8 +46,8 @@ struct omb_client_settings {
 	/* From the end of the request to the first byte of its reply: 1000. The server also has this
 	 * time to take the request. On a serial line, choose it longer than the slowest device needs:
 	 * a reply that comes later can pass for the reply to the next request, because RTU has no
-	 * transaction identifier. It must also be longer than the RTS delays of an RS-485 port
-	 * together, or requests fail with OMB_ERROR_TIMEOUT. */
+	 * transaction identifier. It must also be longer than the RTS (request to send) delays of
+	 * an RS-485 port together, or requests fail with OMB_ERROR_TIMEOUT. */
 	uint32_t reply_ms;
 	/* TCP: from one byte of a reply to the next: no limit. On a serial line, the transport has
 	 * this limit. */
@@ -120,113 +120,260 @@ struct omb_client {
 	bool other_unit; /* another unit has replied to the open request */
 };
 
-/* Starts to connect, or opens the port, and never waits; settings may be NULL for the defaults. The
- * client must be zero-initialised or closed. The transport must stay in place until
- * omb_client_close(), and until then it serves only this client, also when the connection or
- * port is lost.
+/**
+ * @brief Starts to connect, or opens the port, and never waits.
  *
- * Returns OMB_OK when the client is open. A connection may still fail later; the first request
- * waits for it and reports that. After such an error, too, the client is open until
- * omb_client_close(). Otherwise:
+ * The client must be zero-initialised or closed. The transport must stay in place until
+ * omb_client_close(), and until then it serves only this client, also when the connection or port is
+ * lost.
+ *
+ * A connection may still fail later; the first request waits for it and reports that. After such an
+ * error, too, the client is open until omb_client_close().
+ *
+ * @param client     The client to open.
+ * @param transport  A prepared transport, see tcp.h and the serial headers.
+ * @param settings   May be NULL for the defaults; copied.
+ * @return OMB_OK when the client is open. Otherwise:
  *
  * OMB_ERROR_ARGUMENT: the transport is not prepared, or is that of a TCP server.
- * OMB_ERROR_ALREADY_OPEN: this client is open already or was not zero-initialised, or the
- *     transport serves another client or a slave. The open one goes on unchanged.
+ *
+ * OMB_ERROR_ALREADY_OPEN: this client is open already or was not zero-initialised, or the transport
+ * serves another client or a slave. The open one goes on unchanged.
+ *
  * Any other: the port or the connection failed at once, for example OMB_ERROR_SYSTEM, see
- *     omb_transport.system_error, or OMB_ERROR_NOT_SUPPORTED for settings that the
- *     serial driver does not accept. The client is closed. With the setting reconnect, the result is
- *     OMB_OK instead of these, also for an error that lasts, such as a setting that the driver
- *     does not accept: each request then tries again and reports the failure. */
+ * omb_transport.system_error, or OMB_ERROR_NOT_SUPPORTED for settings that the serial driver does not
+ * accept. The client is closed. With the setting reconnect, the result is OMB_OK instead of these,
+ * also for an error that lasts, such as a setting that the driver does not accept: each request then
+ * tries again and reports the failure.
+ */
 enum omb_result omb_client_open(struct omb_client *client,
 				struct omb_transport *transport,
 				const struct omb_client_settings *settings);
 
-/* Closes the connection and drops an open request. If a serial line still sends it, the frame is
- * cut off at once. Allowed at any time, also on a client that is zero-initialised or closed. The
- * client can then be opened again, on the same transport too. */
+/**
+ * @brief Closes the connection and drops an open request.
+ *
+ * If a serial line still sends it, the frame is cut off at once. Allowed at any time, also on a
+ * client that is zero-initialised or closed. The client can then be opened again, on the same
+ * transport too.
+ *
+ * @param client  The client to close.
+ */
 void omb_client_close(struct omb_client *client);
 
-/* The blocking calls. Each sends one request to a unit, OMB_UNIT_TCP for a device that is
- * connected directly by TCP, and waits for the reply within the time limits of the settings.
+/**
+ * @page omb_requests Rules of the request calls
+ *
+ * These hold for the blocking calls below, and for the requests of omb_client_start().
+ *
+ * Each blocking call sends one request to a unit, OMB_UNIT_TCP for a device that is connected
+ * directly by TCP, and waits for the reply within the time limits of the settings.
  *
  * On a serial line, the units are 1 to 247; the setting unit_max allows more. Unit 0,
- * OMB_RTU_BROADCAST, sends a write (codes 5, 6, 15 and 16) to all slaves. Then OMB_OK
- * says only that it was sent, because no slave replies.
+ * OMB_RTU_BROADCAST, sends a write (codes 5, 6, 15 and 16) to all slaves. Then OMB_OK says only that
+ * it was sent, because no slave replies.
+ *
+ * Bits are packed with the lowest address in bit 0 of the first byte; see omb_get_bit() and
+ * omb_set_bit() in convert.h.
  *
  * Results:
  *
  * OMB_OK: done. A read has filled the whole array; otherwise the array is unchanged.
- * 1 to 0xFF: the exception of the server. For the codes that APS 7 defines, those with a name in pdu.h,
- *     a write was not carried out, except for three: with OMB_SERVER_DEVICE_FAILURE, the
- *     server failed while it worked on the request and may have done a part of it; with
- *     OMB_ACKNOWLEDGE, it is still working on it; with OMB_GATEWAY_TARGET_FAILED, only
- *     the reply of the device may be missing. For any other code, only the manual of the device tells;
- *     read the value back before you write it again.
- * OMB_ERROR_ARGUMENT, OMB_ERROR_NOT_OPEN, OMB_ERROR_BUSY: nothing was sent. The quantity,
- *     the address range or the unit is not valid, or a pointer is NULL; the client is not open; or
- *     a request started with omb_client_start() is still open.
- * OMB_ERROR_TIMEOUT: a time limit has passed. If only the reply is missing, the connection
- *     or port stays open. On TCP, its late reply is dropped; on a serial line, it can pass for the
- *     next one, see reply_ms. The port also stays open when the line was not silent in time; then
- *     this try sent nothing. In all other cases the client closes the connection or port.
- * OMB_ERROR_CLOSED: the peer closed the connection, or it was closed before this request.
- *     Without omb_client_settings.reconnect, close and open the client to connect again.
- * OMB_ERROR_SYSTEM: a system call failed; see omb_transport.system_error. The client
- *     closes the connection or port.
- * OMB_ERROR_UNIT_MISMATCH: serial line: in the time for the reply, only another unit
- *     replied.
+ *
+ * 1 to 0xFF: the exception of the server. For the codes that APS 7 defines, those with a name in
+ * pdu.h, a write was not carried out, except for three: with OMB_SERVER_DEVICE_FAILURE, the server
+ * failed while it worked on the request and may have done a part of it; with OMB_ACKNOWLEDGE, it is
+ * still working on it; with OMB_GATEWAY_TARGET_FAILED, only the reply of the device may be missing.
+ * For any other code, only the manual of the device tells; read the value back before you write it
+ * again.
+ *
+ * OMB_ERROR_ARGUMENT, OMB_ERROR_NOT_OPEN, OMB_ERROR_BUSY: nothing was sent. The quantity, the
+ * address range or the unit is not valid, or a pointer is NULL; the client is not open; or a request
+ * started with omb_client_start() is still open.
+ *
+ * OMB_ERROR_TIMEOUT: a time limit has passed. If only the reply is missing, the connection or port
+ * stays open. On TCP, its late reply is dropped; on a serial line, it can pass for the next one, see
+ * reply_ms. The port also stays open when the line was not silent in time; then this try sent
+ * nothing. In all other cases the client closes the connection or port.
+ *
+ * OMB_ERROR_CLOSED: the peer closed the connection, or it was closed before this request. Without
+ * omb_client_settings.reconnect, close and open the client to connect again.
+ *
+ * OMB_ERROR_SYSTEM: a system call failed; see omb_transport.system_error. The client closes the
+ * connection or port.
+ *
+ * OMB_ERROR_UNIT_MISMATCH: serial line: in the time for the reply, only another unit replied.
+ *
  * OMB_ERROR_LINE: serial line: a character with a parity or framing error, or a wrong echo.
+ *
  * Any other: the reply was wrong, or the port could not be opened. After a broken TCP header, the
- *     client closes the connection.
+ * client closes the connection.
  *
  * After a damaged or wrong reply on a serial line, the result comes at once. But the next request,
  * also a repeated one, goes out only when reply_ms of the failed one is over: until then the right
  * reply can still come, and it would pass for the next one. Keep the client open for this:
  * omb_client_close() forgets the wait.
  *
- * After every other error than OMB_ERROR_ARGUMENT, OMB_ERROR_NOT_OPEN and OMB_ERROR_BUSY,
- * the server may have carried out the request.
- *
- * Bits are packed with the lowest address in bit 0 of the first byte; see omb_get_bit() and
- * omb_set_bit() in convert.h. */
+ * After every other error than OMB_ERROR_ARGUMENT, OMB_ERROR_NOT_OPEN and OMB_ERROR_BUSY, the server
+ * may have carried out the request.
+ */
 
-/* Codes 1 to 4. bits has OMB_BITS_TO_BYTES(quantity) bytes; the unused bits of the last are
- * 0. */
+/**
+ * @brief Reads coils (function code 1).
+ *
+ * @param client    An open client.
+ * @param unit      The unit of the device, see @ref omb_requests.
+ * @param address   The first address, from 0; address + quantity is at most 65536.
+ * @param quantity  1 to OMB_READ_BITS_MAX.
+ * @param bits      Gets the values: OMB_BITS_TO_BYTES(quantity) bytes; the unused bits of the
+ *                  last are 0.
+ * @return The result of the request, see @ref omb_requests.
+ */
 enum omb_result omb_read_coils(struct omb_client *client, uint8_t unit,
 			       uint16_t address, uint16_t quantity, uint8_t *bits);
+
+/**
+ * @brief Reads discrete inputs (function code 2).
+ *
+ * @param client    An open client.
+ * @param unit      The unit of the device, see @ref omb_requests.
+ * @param address   The first address, from 0; address + quantity is at most 65536.
+ * @param quantity  1 to OMB_READ_BITS_MAX.
+ * @param bits      Gets the values: OMB_BITS_TO_BYTES(quantity) bytes; the unused bits of the
+ *                  last are 0.
+ * @return The result of the request, see @ref omb_requests.
+ */
 enum omb_result omb_read_discrete_inputs(struct omb_client *client,
 					 uint8_t unit, uint16_t address,
 					 uint16_t quantity, uint8_t *bits);
+
+/**
+ * @brief Reads holding registers (function code 3).
+ *
+ * @param client    An open client.
+ * @param unit      The unit of the device, see @ref omb_requests.
+ * @param address   The first address, from 0; address + quantity is at most 65536.
+ * @param quantity  1 to OMB_READ_REGISTERS_MAX.
+ * @param registers  Gets the quantity values.
+ * @return The result of the request, see @ref omb_requests.
+ */
 enum omb_result omb_read_holding_registers(struct omb_client *client,
 					   uint8_t unit, uint16_t address,
 					   uint16_t quantity, uint16_t *registers);
+
+/**
+ * @brief Reads input registers (function code 4).
+ *
+ * @param client    An open client.
+ * @param unit      The unit of the device, see @ref omb_requests.
+ * @param address   The first address, from 0; address + quantity is at most 65536.
+ * @param quantity  1 to OMB_READ_REGISTERS_MAX.
+ * @param registers  Gets the quantity values.
+ * @return The result of the request, see @ref omb_requests.
+ */
 enum omb_result omb_read_input_registers(struct omb_client *client,
 					 uint8_t unit, uint16_t address,
 					 uint16_t quantity, uint16_t *registers);
 
-/* Codes 5, 6, 15 and 16. */
+/**
+ * @brief Writes one coil (function code 5).
+ *
+ * @param client    An open client.
+ * @param unit      The unit of the device, or OMB_RTU_BROADCAST, see @ref omb_requests.
+ * @param address   The address of the coil, from 0.
+ * @param on        The new value.
+ * @return The result of the request, see @ref omb_requests.
+ */
 enum omb_result omb_write_coil(struct omb_client *client, uint8_t unit,
 			       uint16_t address, bool on);
+
+/**
+ * @brief Writes one holding register (function code 6).
+ *
+ * @param client    An open client.
+ * @param unit      The unit of the device, or OMB_RTU_BROADCAST, see @ref omb_requests.
+ * @param address   The address of the register, from 0.
+ * @param value     The new value.
+ * @return The result of the request, see @ref omb_requests.
+ */
 enum omb_result omb_write_register(struct omb_client *client, uint8_t unit,
 				   uint16_t address, uint16_t value);
+
+/**
+ * @brief Writes several coils (function code 15).
+ *
+ * @param client    An open client.
+ * @param unit      The unit of the device, or OMB_RTU_BROADCAST, see @ref omb_requests.
+ * @param address   The first address, from 0; address + quantity is at most 65536.
+ * @param quantity  1 to OMB_WRITE_BITS_MAX.
+ * @param bits      The values, packed, see @ref omb_requests.
+ * @return The result of the request, see @ref omb_requests.
+ */
 enum omb_result omb_write_coils(struct omb_client *client, uint8_t unit,
 				uint16_t address, uint16_t quantity,
 				const uint8_t *bits);
+
+/**
+ * @brief Writes several holding registers (function code 16).
+ *
+ * @param client    An open client.
+ * @param unit      The unit of the device, or OMB_RTU_BROADCAST, see @ref omb_requests.
+ * @param address    The first address, from 0; address + quantity is at most 65536.
+ * @param quantity   1 to OMB_WRITE_REGISTERS_MAX.
+ * @param registers  The quantity values.
+ * @return The result of the request, see @ref omb_requests.
+ */
 enum omb_result omb_write_registers(struct omb_client *client, uint8_t unit,
 				    uint16_t address, uint16_t quantity,
 				    const uint16_t *registers);
 
-/* Code 17: the server ID, the run indicator and any additional data; how they divide depends on the
- * device (APS 6.13). size is at least OMB_PDU_MAX, so that every reply fits. */
+/**
+ * @brief Asks a device for its server ID (function code 17).
+ *
+ * The reply holds the server ID, the run indicator and any additional data; how they divide depends
+ * on the device (APS 6.13).
+ *
+ * @param client  An open client.
+ * @param unit    The unit of the device, see @ref omb_requests.
+ * @param data    Gets the bytes of the reply.
+ * @param size    The size of data, at least OMB_PDU_MAX, so that every reply fits.
+ * @param length  Gets the number of bytes.
+ * @return The result of the request, see @ref omb_requests. data and *length are set only for OMB_OK.
+ */
 enum omb_result omb_report_server_id(struct omb_client *client, uint8_t unit,
 				     uint8_t *data, size_t size, size_t *length);
 
-/* Code 22: the register becomes (register AND and_mask) OR (or_mask AND NOT and_mask). */
+/**
+ * @brief Changes single bits of a holding register (function code 22).
+ *
+ * The register becomes (register AND and_mask) OR (or_mask AND NOT and_mask).
+ *
+ * @param client    An open client.
+ * @param unit      The unit of the device, see @ref omb_requests.
+ * @param address   The address of the register, from 0.
+ * @param and_mask  The bits to keep.
+ * @param or_mask   The values of the other bits.
+ * @return The result of the request, see @ref omb_requests.
+ */
 enum omb_result omb_mask_write_register(struct omb_client *client,
 					uint8_t unit, uint16_t address,
 					uint16_t and_mask, uint16_t or_mask);
 
-/* Code 23, "Read/Write Multiple Registers" in APS 6.17: the server writes first and then reads. */
+/**
+ * @brief Writes and then reads holding registers in one request (function code 23).
+ *
+ * "Read/Write Multiple Registers" in APS 6.17: the server writes first and then reads.
+ *
+ * @param client           An open client.
+ * @param unit             The unit of the device, see @ref omb_requests.
+ * @param write_address    The first address to write, from 0.
+ * @param write_quantity   1 to OMB_WRITE_READ_REGISTERS_WRITE_MAX.
+ * @param write_registers  The values to write.
+ * @param read_address     The first address to read, from 0.
+ * @param read_quantity    1 to OMB_READ_REGISTERS_MAX.
+ * @param registers        Gets the values that are read.
+ * @return The result of the request, see @ref omb_requests.
+ */
 enum omb_result omb_write_read_registers(struct omb_client *client,
 					 uint8_t unit, uint16_t write_address,
 					 uint16_t write_quantity,
@@ -234,11 +381,22 @@ enum omb_result omb_write_read_registers(struct omb_client *client,
 					 uint16_t read_address,
 					 uint16_t read_quantity, uint16_t *registers);
 
-/* Any function code from 1 to 0x7F: a whole request PDU of 1 to OMB_PDU_MAX bytes, and the
- * whole reply PDU. reply_size is at least OMB_PDU_MAX. Only the function code of the reply
- * is checked, and an exception gives its code as the result; the caller checks the rest. After a
- * broadcast, *reply_length is 0. On a serial line, the reply to a code that is not public ends at a
- * pause. */
+/**
+ * @brief Sends any function code from 1 to 0x7F, as a whole request PDU.
+ *
+ * A PDU (protocol data unit) is the function code and its data, without unit and checksum. Only the
+ * function code of the reply is checked, and an exception gives its code as the result; the caller
+ * checks the rest. On a serial line, the reply to a code that is not public ends at a pause.
+ *
+ * @param client          An open client.
+ * @param unit            The unit of the device, see @ref omb_requests.
+ * @param request         The whole request PDU.
+ * @param request_length  1 to OMB_PDU_MAX.
+ * @param reply           Gets the whole reply PDU.
+ * @param reply_size      At least OMB_PDU_MAX.
+ * @param reply_length    Gets the length of the reply; 0 after a broadcast.
+ * @return The result of the request, see @ref omb_requests.
+ */
 enum omb_result omb_raw_request(struct omb_client *client, uint8_t unit,
 				const uint8_t *request, size_t request_length,
 				uint8_t *reply, size_t reply_size,
@@ -266,37 +424,59 @@ struct omb_request {
 	size_t *reply_length;
 };
 
-/* Accepts a request, but sends nothing yet. The request itself is copied; its arrays belong to the
- * client until the result is there. Returns OMB_OK, OMB_ERROR_ARGUMENT, OMB_ERROR_NOT_OPEN,
- * or OMB_ERROR_BUSY while the request before it is open. */
+/**
+ * @brief Accepts a request, but sends nothing yet.
+ *
+ * The request itself is copied; its arrays belong to the client until the result is there.
+ *
+ * @param client   An open client.
+ * @param request  The request, see struct omb_request.
+ * @return OMB_OK, OMB_ERROR_ARGUMENT, OMB_ERROR_NOT_OPEN, or OMB_ERROR_BUSY while the request before
+ * it is open.
+ */
 enum omb_result omb_client_start(struct omb_client *client,
 				 const struct omb_request *request);
 
-/* Goes on with the open request, without waiting: OMB_PENDING, or its result, as for the
- * blocking calls. OMB_ERROR_NOT_OPEN when the client is not open, and OMB_ERROR_ARGUMENT
- * when it has no open request.
+/**
+ * @brief Goes on with the open request, without waiting.
  *
  * Step again when the transport has something to receive or send, for which tcp.h and the serial
  * headers fill the entries of poll(), and at the latest at the deadline. This loop is the blocking
  * call:
  *
+ * @code
  *   while ((result = omb_client_step(&client)) == OMB_PENDING) {
  *           transport->ops->wait(transport->context, omb_client_deadline(&client));
  *   }
+ * @endcode
+ *
+ * @param client  A client with an open request.
+ * @return OMB_PENDING, or the result of the request, as for the blocking calls (@ref omb_requests).
+ * OMB_ERROR_NOT_OPEN when the client is not open, and OMB_ERROR_ARGUMENT when it has no open request.
  */
 enum omb_result omb_client_step(struct omb_client *client);
 
-/* When to step at the latest, on the clock now_us() of the transport. It may be in the past.
- * OMB_NEVER without an open request. */
+/**
+ * @brief Tells when to step at the latest, on the clock now_us() of the transport.
+ *
+ * @param client  The client.
+ * @return The time, which may be in the past. OMB_NEVER without an open request.
+ */
 uint64_t omb_client_deadline(const struct omb_client *client);
 
-/* Whether the client has a connection, or its serial port open. This is what the client knows, not a
- * look at the network: it changes only in a call of the client. So a connection that omb_client_open()
- * began counts only when a request has waited for it, and one that the server closed still counts until
- * a request notices it. False for a client that is zero-initialised or closed.
+/**
+ * @brief Tells whether the client has a connection, or its serial port open.
+ *
+ * This is what the client knows, not a look at the network: it changes only in a call of the client.
+ * So a connection that omb_client_open() began counts only when a request has waited for it, and one
+ * that the server closed still counts until a request notices it.
  *
  * After a failed request, it tells whether the next one needs a new connection; see
- * omb_client_settings.reconnect. */
+ * omb_client_settings.reconnect.
+ *
+ * @param client  The client.
+ * @return False for a client that is zero-initialised or closed.
+ */
 bool omb_client_is_connected(const struct omb_client *client);
 
 #ifdef __cplusplus

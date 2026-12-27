@@ -724,7 +724,7 @@ enum omb_result omb_serial_zephyr_init(struct omb_serial *serial,
 		.stop_bits = line.stop_bits == 2U ? UART_CFG_STOP_BITS_2 : UART_CFG_STOP_BITS_1,
 		.data_bits = UART_CFG_DATA_BITS_8,
 		.flow_ctrl = settings->direction == OMB_DIRECTION_DRIVER ? UART_CFG_FLOW_CTRL_RS485
-								: UART_CFG_FLOW_CTRL_NONE,
+									 : UART_CFG_FLOW_CTRL_NONE,
 	};
 	k_timer_init(&serial->timer, handle_timer, NULL);
 	(void)k_sem_init(&serial->changed, 0U, 1U);

@@ -130,13 +130,18 @@ struct omb_transport {
 	uint64_t step_us;
 };
 
-/* For an own event loop: the time from now until until_us as the time-out of poll(), or of
- * zsock_poll() on Zephyr. until_us is the result of omb_client_deadline() or omb_server_deadline(), or
- * the earliest of several times on the clock now_us() of the transport, which must be prepared.
+/**
+ * @brief For an own event loop: the time from now until until_us as the time-out of poll(), or of
+ * zsock_poll() on Zephyr.
  *
- * Returns milliseconds: -1, no limit, for OMB_NEVER; 0 for a time that has come. A part of a
- * millisecond counts as a whole one, so that the loop does not spin. A time beyond the range of int
- * gives INT_MAX; step after poll() as always, and ask again. */
+ * A time beyond the range of int gives INT_MAX; step after poll() as always, and ask again.
+ *
+ * @param transport  A prepared transport.
+ * @param until_us   The result of omb_client_deadline() or omb_server_deadline(), or the earliest of
+ *                   several times on the clock now_us() of the transport.
+ * @return Milliseconds: -1, no limit, for OMB_NEVER; 0 for a time that has come. A part of a
+ * millisecond counts as a whole one, so that the loop does not spin.
+ */
 int omb_poll_timeout(const struct omb_transport *transport, uint64_t until_us);
 
 /* One sent or received frame, for a trace. */

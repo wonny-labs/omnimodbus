@@ -32,22 +32,89 @@ enum omb_byte_order {
 	OMB_ORDER_DCBA, /* 64 bits: HGFEDCBA. Low register first, the bytes of each swapped. */
 };
 
-/* Two registers. For a signed number, convert the value: (int32_t)omb_get_uint32(...), and
- * pass (uint32_t)value to omb_set_uint32(). */
+/**
+ * @brief Gets an unsigned 32-bit number from two registers.
+ *
+ * For a signed number, convert the value: (int32_t)omb_get_uint32(...), and pass
+ * (uint32_t)value to omb_set_uint32().
+ *
+ * @param registers  The two registers.
+ * @param order      The byte order that the manual of the device names.
+ * @return The number.
+ */
 uint32_t omb_get_uint32(const uint16_t *registers, enum omb_byte_order order);
+
+/**
+ * @brief Puts an unsigned 32-bit number into two registers.
+ *
+ * For a signed number, convert the value: (int32_t)omb_get_uint32(...), and pass
+ * (uint32_t)value to omb_set_uint32().
+ *
+ * @param registers  Gets the two registers.
+ * @param value      The number.
+ * @param order      The byte order that the manual of the device names.
+ */
 void omb_set_uint32(uint16_t *registers, uint32_t value, enum omb_byte_order order);
 
-/* Four registers. Signed numbers as above, with int64_t. */
+/**
+ * @brief Gets an unsigned 64-bit number from four registers.
+ *
+ * Signed numbers as for 32 bits, with int64_t.
+ *
+ * @param registers  The four registers.
+ * @param order      The byte order that the manual of the device names.
+ * @return The number.
+ */
 uint64_t omb_get_uint64(const uint16_t *registers, enum omb_byte_order order);
+
+/**
+ * @brief Puts an unsigned 64-bit number into four registers.
+ *
+ * Signed numbers as for 32 bits, with int64_t.
+ *
+ * @param registers  Gets the four registers.
+ * @param value      The number.
+ * @param order      The byte order that the manual of the device names.
+ */
 void omb_set_uint64(uint16_t *registers, uint64_t value, enum omb_byte_order order);
 
-/* Two registers with a number in the 32-bit format of IEEE 754. */
+/**
+ * @brief Gets a number in the 32-bit format of IEEE 754 (float) from two registers.
+ *
+ * @param registers  The two registers.
+ * @param order      The byte order that the manual of the device names.
+ * @return The number.
+ */
 float omb_get_float(const uint16_t *registers, enum omb_byte_order order);
+
+/**
+ * @brief Puts a number in the 32-bit format of IEEE 754 (float) into two registers.
+ *
+ * @param registers  Gets the two registers.
+ * @param value      The number.
+ * @param order      The byte order that the manual of the device names.
+ */
 void omb_set_float(uint16_t *registers, float value, enum omb_byte_order order);
 
-/* Bits as the calls for coils and discrete inputs use them: eight in a byte, the lowest address in
- * bit 0 of the first byte. The index counts from the first of them. */
+/**
+ * @brief Gets one bit of the bits of coils or discrete inputs.
+ *
+ * Eight bits are in a byte, the lowest address in bit 0 of the first byte, as the calls for coils and
+ * discrete inputs use them.
+ *
+ * @param bits   The bits.
+ * @param index  Counts from the first of them.
+ * @return The bit.
+ */
 bool omb_get_bit(const uint8_t *bits, size_t index);
+
+/**
+ * @brief Sets one bit; the layout is that of omb_get_bit().
+ *
+ * @param bits   The bits.
+ * @param index  Counts from the first of them.
+ * @param value  The new value.
+ */
 void omb_set_bit(uint8_t *bits, size_t index, bool value);
 
 #ifdef __cplusplus

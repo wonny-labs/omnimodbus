@@ -35,11 +35,13 @@ enum omb_direction {
 	/* The adapter switches by itself, as most USB adapters for RS-485 do, or there is nothing
 	 * to switch, as with RS-232. Neither the driver nor the library does anything. */
 	OMB_DIRECTION_AUTOMATIC,
-	/* The driver switches the direction, with the RTS line of the port. The best way for a
+	/* The driver switches the direction, with the RTS (request to send)
+	 * line of the port. The best way for a
 	 * transceiver on RTS, because the driver knows when the last bit has left, but many drivers
 	 * cannot do this. The driver keeps this mode after the port is closed. */
 	OMB_DIRECTION_DRIVER,
-	/* The library switches, with RTS, or with set_direction for a transceiver on a GPIO. With RTS,
+	/* The library switches, with RTS, or with set_direction for a transceiver on a GPIO
+	 * (general-purpose input/output pin). With RTS,
 	 * only for a driver that cannot do it: the library releases the line some milliseconds after
 	 * the last bit, and only if the program steps at the deadline. Until then it hears no reply, so
 	 * a device that answers faster is not understood. Linux can also raise RTS for a moment when it
@@ -103,7 +105,8 @@ struct omb_serial_settings {
 	 * to code 5, 6 or 22 for a new request, and writes and replies again for ever. */
 	bool local_echo;
 	/* The line passes bytes on faster than the baud rate: a simulator, two pseudo terminals that
-	 * socat joins, or a device with a USB port of its own (CDC ACM). Such a slave can answer
+	 * socat joins, or a device with a USB port of its own (CDC ACM,
+	 * the USB class for serial ports). Such a slave can answer
 	 * before the request would have left a real port, and without this, a master drops the
 	 * reply and the request fails with OMB_ERROR_TIMEOUT. With this, only the driver says
 	 * when the request has left.
@@ -131,37 +134,49 @@ struct omb_serial {
 	int failure;  /* errno value for the next receive(), or 0 */
 };
 
-/* Prepares a serial port, such as "/dev/ttyUSB0". omb_client_open() for a master, or
- * omb_server_open() for a slave, opens it and reports a failure:
- *
- * OMB_ERROR_SYSTEM: see serial->transport.system_error, for example ENOENT when there is no
- *     such device, EACCES when the user may not use it, EBUSY when another program has it in
- *     exclusive use, or ENOTTY when it is no serial port.
- * OMB_ERROR_NOT_SUPPORTED: the driver does not accept the baud rate, the parity or the stop
- *     bits, or cannot switch RS-485 or RTS. For an adapter that switches by itself, use
- *     OMB_DIRECTION_AUTOMATIC. The pseudo terminals of Linux have no parity: use
- *     OMB_PARITY_NONE there.
+/**
+ * @brief Prepares a serial port; omb_client_open() for a master, or omb_server_open() for a slave,
+ * opens it.
  *
  * No slave can answer before the whole request has left at the baud rate, so a master drops earlier
  * bytes. A line without real timing needs omb_serial_settings.ignores_baud.
- *
- * device and settings are copied; settings may be NULL for the defaults.
  *
  * An open port is in exclusive use (TIOCEXCL): the system then refuses every other program, except
  * one that runs as root, because two would take bytes from each other. A program that had the port
  * open before is not noticed.
  *
- * Returns OMB_OK or OMB_ERROR_ARGUMENT, also for a name that is longer than
- * OMB_SERIAL_DEVICE_SIZE allows; after that, omb_client_open() and
- * omb_server_open() refuse the object. Nothing has to be freed: the only resource is the
- * open port, which omb_client_close() or omb_server_close() closes. Do not call this
- * function for an object that a client or server uses. */
+ * Nothing has to be freed: the only resource is the open port, which omb_client_close() or
+ * omb_server_close() closes. Do not call this function for an object that a client or server uses.
+ *
+ * @param serial    The object to prepare.
+ * @param device    The port, such as "/dev/ttyUSB0"; copied.
+ * @param settings  Copied; may be NULL for the defaults.
+ * @return OMB_OK or OMB_ERROR_ARGUMENT, also for a name that is longer than OMB_SERIAL_DEVICE_SIZE
+ * allows; after that, omb_client_open() and omb_server_open() refuse the object.
+ *
+ * The call that opens the port reports a failure:
+ *
+ * OMB_ERROR_SYSTEM: see serial->transport.system_error, for example ENOENT when there is no such
+ * device, EACCES when the user may not use it, EBUSY when another program has it in exclusive use, or
+ * ENOTTY when it is no serial port.
+ *
+ * OMB_ERROR_NOT_SUPPORTED: the driver does not accept the baud rate, the parity or the stop bits, or
+ * cannot switch RS-485 or RTS. For an adapter that switches by itself, use OMB_DIRECTION_AUTOMATIC.
+ * The pseudo terminals of Linux have no parity: use OMB_PARITY_NONE there.
+ */
 enum omb_result omb_serial_linux_init(struct omb_serial *serial, const char *device,
 				      const struct omb_serial_settings *settings);
 
-/* For an own event loop: fills the entry of poll() with what the port waits for now, and returns the
- * number of entries, 0 or 1. If that is more than size, nothing is filled. Call it again after each
- * step. */
+/**
+ * @brief For an own event loop: fills the entry of poll() with what the port waits for now.
+ *
+ * Call it again after each step.
+ *
+ * @param serial   A prepared object.
+ * @param entries  Gets the entry.
+ * @param size     The number of entries that fit.
+ * @return The number of entries, 0 or 1. If that is more than size, nothing is filled.
+ */
 size_t omb_serial_poll_entries(const struct omb_serial *serial,
 			       struct pollfd *entries, size_t size);
 

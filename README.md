@@ -119,6 +119,7 @@ target_link_libraries(my_program PRIVATE omnimodbus::omnimodbus)
 | Offer data to clients | [Write a server](doc/server.md) |
 | Write a master or slave, or use RS-485 | [Use a serial line](doc/serial-line.md) |
 | Go on after a time-out or a lost connection | [Handle errors](doc/errors.md) |
+| Find out why it does not work | [Troubleshooting](doc/errors.md#troubleshooting) |
 | Look up a call, a setting or a result | [API reference](doc/api.md) |
 | See everything, also the design and the plan | [Documentation map](doc/README.md) |
 
