@@ -42,8 +42,12 @@ static void keep_request(struct sim *line, const uint8_t *frame, size_t length)
 	REQUIRE(line->now_us >= not_before_us);
 	memcpy(request_frame, frame, length);
 	request_length = length;
-	/* A byte that still comes belongs to an earlier exchange. */
-	certain = line->taken == line->count || line->echoes;
+	/* A byte of the slave that still comes belongs to an earlier exchange. RTU has no transaction
+	 * identifier, so such a late reply can pass for the right one. */
+	certain = true;
+	for (size_t i = line->taken; i < line->count; i++) {
+		certain = certain && line->own[i];
+	}
 	replied = false;
 }
 
