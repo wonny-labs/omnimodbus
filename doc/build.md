@@ -116,7 +116,7 @@ cmake --build build-board
 
 ### J-Link
 
-On x86-64, the image build downloads SEGGER's J-Link software and so **accepts SEGGER's terms of use**. If the download fails or its SHA-256 is wrong, the build prints a warning and leaves J-Link out. The 64-bit Arm image never has it. **The build with the real package was not tried**; if it fails, leave J-Link out:
+On x86-64, the image build downloads SEGGER's J-Link software and so **accepts SEGGER's terms of use**. If the download fails or its SHA-256 is wrong, the build prints a warning and leaves J-Link out. The 64-bit Arm image never has it. The install step was tried once with the real package, in the same Debian base image on x86-64 under emulation: J-Link started, with no probe attached. The whole x86-64 development image was not built with it. If the build fails, leave J-Link out:
 
 - with Docker alone, add `--build-arg OMB_JLINK=0` to `docker build`;
 - with a tool that reads [`devcontainer.json`](../.devcontainer/devcontainer.json), set the environment variable `OMB_JLINK=0` before the tool starts.
