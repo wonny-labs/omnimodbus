@@ -27,7 +27,7 @@ struct arguments {
 	uint8_t unit;
 	uint16_t address;
 	uint16_t quantity;
-	uint16_t values[OMNIMODBUS_WRITE_REGISTERS_MAX];
+	uint16_t values[OMB_WRITE_REGISTERS_MAX];
 	uint16_t value_count;
 };
 
@@ -52,11 +52,11 @@ static bool get_number(const char *text, unsigned long min, unsigned long max, u
 
 static bool get_arguments(int argc, char **argv, struct arguments *arguments)
 {
-	uint16_t unit = OMNIMODBUS_UNIT_TCP;
+	uint16_t unit = OMB_UNIT_TCP;
 	bool good = true;
 	int option;
 
-	*arguments = (struct arguments){.port = OMNIMODBUS_TCP_PORT};
+	*arguments = (struct arguments){.port = OMB_TCP_PORT};
 	while (good && (option = getopt(argc, argv, "p:u:a:n:")) != -1) {
 		if (option == 'p') {
 			good = get_number(optarg, 1, UINT16_MAX, &arguments->port);
@@ -65,13 +65,13 @@ static bool get_arguments(int argc, char **argv, struct arguments *arguments)
 		} else if (option == 'a') {
 			good = get_number(optarg, 0, UINT16_MAX, &arguments->address);
 		} else if (option == 'n') {
-			good = get_number(optarg, 1, OMNIMODBUS_READ_REGISTERS_MAX,
+			good = get_number(optarg, 1, OMB_READ_REGISTERS_MAX,
 					  &arguments->quantity);
 		} else {
 			good = false;
 		}
 	}
-	if (!good || optind >= argc || argc - optind - 1 > (int)OMNIMODBUS_WRITE_REGISTERS_MAX) {
+	if (!good || optind >= argc || argc - optind - 1 > (int)OMB_WRITE_REGISTERS_MAX) {
 		return false;
 	}
 	arguments->unit = (uint8_t)unit;
@@ -89,27 +89,27 @@ static bool get_arguments(int argc, char **argv, struct arguments *arguments)
 int main(int argc, char **argv)
 {
 	struct arguments arguments;
-	uint16_t registers[OMNIMODBUS_READ_REGISTERS_MAX];
-	struct omnimodbus_tcp tcp;
-	enum omnimodbus_result result;
+	uint16_t registers[OMB_READ_REGISTERS_MAX];
+	struct omb_tcp tcp;
+	enum omb_result result;
 
 	if (!get_arguments(argc, argv, &arguments)) {
 		fprintf(stderr, USAGE, argv[0]);
 		return 2;
 	}
-	result = omnimodbus_tcp_client(&tcp, arguments.host, arguments.port);
-	if (result == OMNIMODBUS_OK) {
+	result = omb_tcp_client(&tcp, arguments.host, arguments.port);
+	if (result == OMB_OK) {
 		result = write_and_read(&tcp.transport, arguments.unit, arguments.address,
 					arguments.values, arguments.value_count, registers,
 					arguments.quantity);
 	}
-	if (result == OMNIMODBUS_ERROR_SYSTEM) {
-		fprintf(stderr, "%s: %s\n", omnimodbus_result_text(result),
+	if (result == OMB_ERROR_SYSTEM) {
+		fprintf(stderr, "%s: %s\n", omb_result_text(result),
 			strerror(tcp.transport.system_error));
 		return 1;
 	}
-	if (result != OMNIMODBUS_OK) {
-		fprintf(stderr, "%s\n", omnimodbus_result_text(result));
+	if (result != OMB_OK) {
+		fprintf(stderr, "%s\n", omb_result_text(result));
 		return 1;
 	}
 	for (unsigned int i = 0U; i < arguments.quantity; i++) {

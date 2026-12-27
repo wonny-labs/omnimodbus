@@ -21,7 +21,7 @@
 
 static struct sim_server sim;
 static struct fake_server data_of_server;
-static struct omnimodbus_server_connection connections[CONNECTIONS];
+static struct omb_server_connection connections[CONNECTIONS];
 static struct {
 	bool held;
 	unsigned int requests; /* in this step */
@@ -40,34 +40,34 @@ static void end_request(void *context)
 	lock.held = false;
 }
 
-static bool accept_most(void *context, const struct omnimodbus_address *peer)
+static bool accept_most(void *context, const struct omb_address *peer)
 {
 	REQUIRE(context == &data_of_server && peer->family == 4U);
 	return peer->bytes[3] != 7U;
 }
 
-static void check_trace(void *context, const struct omnimodbus_trace_event *event)
+static void check_trace(void *context, const struct omb_trace_event *event)
 {
 	(void)context;
 	REQUIRE(event->channel < CONNECTIONS);
-	REQUIRE(event->length > 0U && event->length <= OMNIMODBUS_TCP_FRAME_MAX);
-	REQUIRE(!event->sent || event->result == OMNIMODBUS_OK);
+	REQUIRE(event->length > 0U && event->length <= OMB_TCP_FRAME_MAX);
+	REQUIRE(!event->sent || event->result == OMB_OK);
 }
 
 /* A whole request with a good header; the PDU is that of the input. */
 static void send_frame(struct sim_peer *peer, uint8_t length, uint64_t gap_us, const uint8_t **data,
 		       size_t *size)
 {
-	uint8_t frame[OMNIMODBUS_TCP_FRAME_MAX];
-	size_t pdu_length = 1U + length % OMNIMODBUS_PDU_MAX;
+	uint8_t frame[OMB_TCP_FRAME_MAX];
+	size_t pdu_length = 1U + length % OMB_PDU_MAX;
 
 	if (peer->count + sizeof(frame) > SIM_PEER_BYTES) {
 		return;
 	}
 	for (size_t i = 0U; i < pdu_length; i++) {
-		frame[OMNIMODBUS_TCP_HEADER_LENGTH + i] = take_byte(data, size);
+		frame[OMB_TCP_HEADER_LENGTH + i] = take_byte(data, size);
 	}
-	pdu_length = omnimodbus_tcp_frame_finish(
+	pdu_length = omb_tcp_frame_finish(
 		frame, sizeof(frame), (uint16_t)(peer->count * 251U), length, pdu_length);
 	sim_peer_sends(&sim, peer, frame, pdu_length, 0U, gap_us);
 }
@@ -86,7 +86,7 @@ static void next_event(const uint8_t **data, size_t *size)
 	case 2:
 	case 3:
 	case 4:
-		if (peer->state == SIM_COMING && peer->arrives_us == OMNIMODBUS_NEVER) {
+		if (peer->state == SIM_COMING && peer->arrives_us == OMB_NEVER) {
 			peer->arrives_us = sim.now_us;
 		}
 		break;
@@ -114,17 +114,17 @@ static void next_event(const uint8_t **data, size_t *size)
 		peer->send_max = 1U + value / 16U;
 		break;
 	case 12:
-		peer->send_free_us = value > 250U ? OMNIMODBUS_NEVER
+		peer->send_free_us = value > 250U ? OMB_NEVER
 						  : sim.now_us + value * 32U * (uint64_t)MS;
 		break;
 	case 13:
-		sim.accept_error = value % 2U == 0U ? OMNIMODBUS_OK : OMNIMODBUS_ERROR_BUSY;
+		sim.accept_error = value % 2U == 0U ? OMB_OK : OMB_ERROR_BUSY;
 		break;
 	case 14:
-		peer->receive_error = value > 200U ? OMNIMODBUS_ERROR_SYSTEM : OMNIMODBUS_OK;
+		peer->receive_error = value > 200U ? OMB_ERROR_SYSTEM : OMB_OK;
 		break;
 	default:
-		peer->send_error = value > 200U ? OMNIMODBUS_ERROR_CLOSED : OMNIMODBUS_OK;
+		peer->send_error = value > 200U ? OMB_ERROR_CLOSED : OMB_OK;
 		break;
 	}
 }
@@ -146,13 +146,13 @@ static void check_replies(const struct sim_peer *peer)
 		size_t left = peer->received_count - answered;
 
 		/* Only a whole request with a good header has a reply. */
-		REQUIRE(asked + OMNIMODBUS_TCP_HEADER_LENGTH < peer->taken);
+		REQUIRE(asked + OMB_TCP_HEADER_LENGTH < peer->taken);
 		REQUIRE(request[2] == 0U && request[3] == 0U);
 		REQUIRE(length_field(request) >= 2U && length_field(request) <= 254U);
 		asked += 6U + length_field(request);
 		REQUIRE(asked <= peer->taken);
 
-		if (left <= OMNIMODBUS_TCP_HEADER_LENGTH || left < 6U + length_field(reply)) {
+		if (left <= OMB_TCP_HEADER_LENGTH || left < 6U + length_field(reply)) {
 			REQUIRE(peer->state != SIM_CONNECTED); /* the end of a cut reply */
 			return;
 		}
@@ -165,17 +165,17 @@ static void check_replies(const struct sim_peer *peer)
 	REQUIRE(peer->state != SIM_CONNECTED || (asked == peer->taken && asked == peer->count));
 }
 
-static void step(struct omnimodbus_server *server)
+static void step(struct omb_server *server)
 {
 	lock.requests = 0U;
-	REQUIRE(omnimodbus_server_step(server) == OMNIMODBUS_OK);
+	REQUIRE(omb_server_step(server) == OMB_OK);
 	REQUIRE(!lock.held && lock.requests <= server->settings.connection_count);
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
 	const uint8_t setup = take_byte(&data, &size);
-	const struct omnimodbus_server_settings settings = {
+	const struct omb_server_settings settings = {
 		.callbacks = &fake_callbacks,
 		.context = &data_of_server,
 		.connections = connections,
@@ -188,25 +188,25 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		.replace_idle_ms = (setup & 16U) != 0U ? 1U : 0U,
 		.trace = check_trace,
 	};
-	struct omnimodbus_server server = {0};
+	struct omb_server server = {0};
 	uint64_t silent_since;
 	unsigned int steps = 0U;
 
 	sim_server_init(&sim, CONNECTIONS);
 	data_of_server.server_id = (const uint8_t *)"\x07\xFF";
 	data_of_server.server_id_length = 2U;
-	REQUIRE(omnimodbus_server_open(&server, &sim.transport, &settings) == OMNIMODBUS_OK);
+	REQUIRE(omb_server_open(&server, &sim.transport, &settings) == OMB_OK);
 	while (size > 0U) {
 		next_event(&data, &size);
 		step(&server);
 	}
-	sim.accept_error = OMNIMODBUS_OK;
+	sim.accept_error = OMB_OK;
 	silent_since = sim.now_us;
 	for (;;) {
-		uint64_t next = sim_earlier(omnimodbus_server_deadline(&server),
+		uint64_t next = sim_earlier(omb_server_deadline(&server),
 					    sim_server_next_event(&sim));
 
-		if (next == OMNIMODBUS_NEVER) {
+		if (next == OMB_NEVER) {
 			break;
 		}
 		REQUIRE(++steps < STEPS_MAX);
@@ -217,7 +217,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	for (unsigned int i = 0U; i < SIM_PEERS; i++) {
 		check_replies(&sim.peers[i]);
 	}
-	omnimodbus_server_close(&server);
+	omb_server_close(&server);
 	for (unsigned int i = 0U; i < SIM_PEERS; i++) {
 		REQUIRE(sim.peers[i].state != SIM_CONNECTED && sim.peers[i].state != SIM_TAKEN);
 	}

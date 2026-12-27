@@ -17,16 +17,16 @@
 #define EXCHANGES 20U
 
 /* The devicetree sets this line, because the driver has no uart_configure(). */
-static const struct omnimodbus_serial_settings settings = {
-	.baud = 115200U, .parity = OMNIMODBUS_PARITY_NONE, .piece_gap_ms = 20U};
+static const struct omb_serial_settings settings = {
+	.baud = 115200U, .parity = OMB_PARITY_NONE, .piece_gap_ms = 20U};
 
-static struct omnimodbus_serial slave_serial;
-static struct omnimodbus_serial master_serial;
-static struct omnimodbus_server slave;
-static struct omnimodbus_client master;
-static struct omnimodbus_server_connection connection;
+static struct omb_serial slave_serial;
+static struct omb_serial master_serial;
+static struct omb_server slave;
+static struct omb_client master;
+static struct omb_server_connection connection;
 static uint16_t values[50];
-static struct omnimodbus_tables tables = {.holding_registers = {values, 0U, ARRAY_SIZE(values)}};
+static struct omb_tables tables = {.holding_registers = {values, 0U, ARRAY_SIZE(values)}};
 
 static uint64_t now_us(void)
 {
@@ -39,25 +39,25 @@ static volatile bool stop = true;
 
 static void open_both(void *fixture)
 {
-	const struct omnimodbus_server_settings all = {.callbacks = &omnimodbus_table_callbacks,
-						       .context = &tables,
-						       .connections = &connection,
-						       .connection_count = 1U,
-						       .unit = UNIT};
+	const struct omb_server_settings all = {.callbacks = &omb_table_callbacks,
+						.context = &tables,
+						.connections = &connection,
+						.connection_count = 1U,
+						.unit = UNIT};
 
 	ARG_UNUSED(fixture);
-	zassert_equal(omnimodbus_serial_zephyr(&slave_serial, DEVICE_DT_GET(DT_NODELABEL(uart1)),
-					       &settings),
-		      OMNIMODBUS_OK);
-	zassert_equal(omnimodbus_serial_zephyr(&master_serial, DEVICE_DT_GET(DT_NODELABEL(uart2)),
-					       &settings),
-		      OMNIMODBUS_OK);
-	zassert_equal(omnimodbus_server_open(&slave, &slave_serial.transport, &all), OMNIMODBUS_OK);
-	zassert_equal(omnimodbus_client_open(&master, &master_serial.transport, NULL),
-		      OMNIMODBUS_OK);
+	zassert_equal(omb_serial_zephyr(&slave_serial, DEVICE_DT_GET(DT_NODELABEL(uart1)),
+					&settings),
+		      OMB_OK);
+	zassert_equal(omb_serial_zephyr(&master_serial, DEVICE_DT_GET(DT_NODELABEL(uart2)),
+					&settings),
+		      OMB_OK);
+	zassert_equal(omb_server_open(&slave, &slave_serial.transport, &all), OMB_OK);
+	zassert_equal(omb_client_open(&master, &master_serial.transport, NULL),
+		      OMB_OK);
 	/* The slave takes requests after its first pause, and it must look at the line in the pause. */
 	for (const uint64_t end_us = now_us() + 60U * MS; now_us() < end_us;) {
-		zassert_equal(omnimodbus_server_run(&slave, 10U), OMNIMODBUS_OK);
+		zassert_equal(omb_server_run(&slave, 10U), OMB_OK);
 	}
 	for (size_t i = 0U; i < ARRAY_SIZE(values); i++) {
 		values[i] = (uint16_t)(i * 259U);
@@ -71,8 +71,8 @@ static void close_both(void *fixture)
 		stop = true;
 		(void)k_thread_join(&slave_thread, K_MSEC(500));
 	}
-	omnimodbus_client_close(&master);
-	omnimodbus_server_close(&slave);
+	omb_client_close(&master);
+	omb_server_close(&slave);
 }
 
 /* This driver gives no transmit interrupt before a UART has sent a character. For the first UART that it
@@ -99,7 +99,7 @@ static void run_slave(void *a, void *b, void *c)
 	ARG_UNUSED(b);
 	ARG_UNUSED(c);
 	while (!stop) {
-		zassert_equal(omnimodbus_server_run(&slave, 100U), OMNIMODBUS_OK);
+		zassert_equal(omb_server_run(&slave, 100U), OMB_OK);
 	}
 }
 
@@ -112,15 +112,15 @@ ZTEST(uart, test_two_threads)
 	(void)k_thread_create(&slave_thread, slave_stack, K_THREAD_STACK_SIZEOF(slave_stack),
 			      run_slave, NULL, NULL, NULL, K_PRIO_PREEMPT(1), 0, K_NO_WAIT);
 	for (uint16_t i = 0U; i < EXCHANGES; i++) {
-		enum omnimodbus_result result =
-			omnimodbus_write_register(&master, UNIT, i, (uint16_t)(5000U + i));
+		enum omb_result result =
+			omb_write_register(&master, UNIT, i, (uint16_t)(5000U + i));
 
-		zassert_equal(result, OMNIMODBUS_OK, "write %u: %s", i,
-			      omnimodbus_result_text(result));
+		zassert_equal(result, OMB_OK, "write %u: %s", i,
+			      omb_result_text(result));
 		memset(read, 0, sizeof(read));
-		result = omnimodbus_read_holding_registers(&master, UNIT, 0U, ARRAY_SIZE(read), read);
-		zassert_equal(result, OMNIMODBUS_OK, "read %u: %s", i,
-			      omnimodbus_result_text(result));
+		result = omb_read_holding_registers(&master, UNIT, 0U, ARRAY_SIZE(read), read);
+		zassert_equal(result, OMB_OK, "read %u: %s", i,
+			      omb_result_text(result));
 		zassert_equal(read[i], 5000U + i);
 		zassert_mem_equal(read, values, sizeof(read));
 	}
@@ -131,28 +131,28 @@ ZTEST(uart, test_one_poll_call)
 {
 	for (uint16_t i = 0U; i < EXCHANGES; i++) {
 		uint16_t value = 0U;
-		const struct omnimodbus_request request = {
+		const struct omb_request request = {
 			.unit = UNIT,
-			.function = OMNIMODBUS_READ_HOLDING_REGISTERS,
+			.function = OMB_READ_HOLDING_REGISTERS,
 			.address = i,
 			.quantity = 1U,
 			.registers = &value};
-		enum omnimodbus_result result = omnimodbus_client_start(&master, &request);
+		enum omb_result result = omb_client_start(&master, &request);
 		unsigned int steps = 0U;
 
-		zassert_equal(result, OMNIMODBUS_OK);
-		while ((result = omnimodbus_client_step(&master)) == OMNIMODBUS_PENDING) {
+		zassert_equal(result, OMB_OK);
+		while ((result = omb_client_step(&master)) == OMB_PENDING) {
 			struct zsock_pollfd entries[2];
 			uint64_t until_us;
 			uint64_t time_us;
 			size_t count;
 
-			zassert_equal(omnimodbus_server_step(&slave), OMNIMODBUS_OK);
-			count = omnimodbus_serial_poll_entries(&master_serial, entries, 2U);
-			count += omnimodbus_serial_poll_entries(&slave_serial, &entries[count],
-								2U - count);
-			until_us = MIN(omnimodbus_client_deadline(&master),
-				       omnimodbus_server_deadline(&slave));
+			zassert_equal(omb_server_step(&slave), OMB_OK);
+			count = omb_serial_poll_entries(&master_serial, entries, 2U);
+			count += omb_serial_poll_entries(&slave_serial, &entries[count],
+							 2U - count);
+			until_us = MIN(omb_client_deadline(&master),
+				       omb_server_deadline(&slave));
 			time_us = now_us();
 			zassert_true(
 				zsock_poll(entries, (int)count,
@@ -163,8 +163,8 @@ ZTEST(uart, test_one_poll_call)
 			steps++;
 			zassert_true(steps < 200U, "nobody waits");
 		}
-		zassert_equal(result, OMNIMODBUS_OK, "read %u: %s", i,
-			      omnimodbus_result_text(result));
+		zassert_equal(result, OMB_OK, "read %u: %s", i,
+			      omb_result_text(result));
 		zassert_equal(value, values[i]);
 	}
 }

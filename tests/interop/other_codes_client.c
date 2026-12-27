@@ -13,22 +13,22 @@
 #include <omnimodbus/tcp.h>
 #include <stdlib.h>
 
-static struct omnimodbus_client client;
-static uint8_t unit = OMNIMODBUS_UNIT_TCP;
+static struct omb_client client;
+static uint8_t unit = OMB_UNIT_TCP;
 
 /* The slave may start later than this program. */
 static void check_exchange(const uint8_t *request, size_t request_length, const uint8_t *expected,
 			   size_t expected_length)
 {
-	enum omnimodbus_result result = OMNIMODBUS_ERROR_TIMEOUT;
-	uint8_t reply[OMNIMODBUS_PDU_MAX] = {0};
+	enum omb_result result = OMB_ERROR_TIMEOUT;
+	uint8_t reply[OMB_PDU_MAX] = {0};
 	size_t length = 0U;
 
-	for (unsigned int i = 0U; i < 10U && result == OMNIMODBUS_ERROR_TIMEOUT; i++) {
-		result = omnimodbus_raw_request(&client, unit, request, request_length, reply,
-						sizeof(reply), &length);
+	for (unsigned int i = 0U; i < 10U && result == OMB_ERROR_TIMEOUT; i++) {
+		result = omb_raw_request(&client, unit, request, request_length, reply,
+					 sizeof(reply), &length);
 	}
-	CHECK_INT(result, OMNIMODBUS_OK);
+	CHECK_INT(result, OMB_OK);
 	CHECK_INT(length, expected_length);
 	CHECK_BYTES(reply, expected, expected_length);
 }
@@ -54,25 +54,25 @@ static void the_server_identifies_itself(void)
 
 int main(int argc, char **argv)
 {
-	const struct omnimodbus_serial_settings line = {.baud = 115200,
-							.parity = OMNIMODBUS_PARITY_NONE};
-	struct omnimodbus_serial serial;
-	struct omnimodbus_tcp tcp;
+	const struct omb_serial_settings line = {.baud = 115200,
+						 .parity = OMB_PARITY_NONE};
+	struct omb_serial serial;
+	struct omb_tcp tcp;
 
 	if (argc == 2) {
-		CHECK_INT(omnimodbus_tcp_client(&tcp, "127.0.0.1",
-						(uint16_t)strtoul(argv[1], NULL, 10)),
-			  OMNIMODBUS_OK);
-		CHECK_INT(omnimodbus_client_open(&client, &tcp.transport, NULL), OMNIMODBUS_OK);
+		CHECK_INT(omb_tcp_client(&tcp, "127.0.0.1",
+					 (uint16_t)strtoul(argv[1], NULL, 10)),
+			  OMB_OK);
+		CHECK_INT(omb_client_open(&client, &tcp.transport, NULL), OMB_OK);
 	} else if (argc == 3) {
 		unit = (uint8_t)strtoul(argv[2], NULL, 10);
-		CHECK_INT(omnimodbus_serial_linux(&serial, argv[1], &line), OMNIMODBUS_OK);
-		CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+		CHECK_INT(omb_serial_linux(&serial, argv[1], &line), OMB_OK);
+		CHECK_INT(omb_client_open(&client, &serial.transport, NULL), OMB_OK);
 	} else {
 		return 2;
 	}
 	RUN(the_server_returns_the_data);
 	RUN(the_server_identifies_itself);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 	return check_result();
 }

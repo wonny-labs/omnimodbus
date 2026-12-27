@@ -48,17 +48,17 @@ enum sending {
 	ASKING,    /* the transmit interrupt is on, so that the handler asks whether all has left */
 };
 
-static enum omnimodbus_result system_error(struct omnimodbus_serial *serial, int error)
+static enum omb_result system_error(struct omb_serial *serial, int error)
 {
 	serial->transport.system_error = error;
-	return OMNIMODBUS_ERROR_SYSTEM;
+	return OMB_ERROR_SYSTEM;
 }
 
 /* For a call that sets up the port: whether the driver does not have it, or something else failed. */
-static enum omnimodbus_result setup_error(struct omnimodbus_serial *serial, int error)
+static enum omb_result setup_error(struct omb_serial *serial, int error)
 {
 	if (error == -EINVAL || error == -ENOSYS || error == -ENOTSUP) {
-		return OMNIMODBUS_ERROR_NOT_SUPPORTED;
+		return OMB_ERROR_NOT_SUPPORTED;
 	}
 	return system_error(serial, -error);
 }
@@ -67,7 +67,7 @@ static enum omnimodbus_result setup_error(struct omnimodbus_serial *serial, int 
 
 /* Fires at until_us or up to a tick later. The time of the kernel is only exact to a tick, so whoever
  * needs a time that is over for sure adds TICK_US to it. */
-static void start_timer(struct omnimodbus_serial *serial, uint64_t until_us)
+static void start_timer(struct omb_serial *serial, uint64_t until_us)
 {
 	const uint64_t time_us = system_now_us(NULL);
 	const uint64_t ticks = until_us > time_us ? k_us_to_ticks_ceil64(until_us - time_us) : 1U;
@@ -75,7 +75,7 @@ static void start_timer(struct omnimodbus_serial *serial, uint64_t until_us)
 	k_timer_start(&serial->timer, K_TICKS((k_ticks_t)ticks), K_NO_WAIT);
 }
 
-static void begin_silence(struct omnimodbus_serial *serial)
+static void begin_silence(struct omb_serial *serial)
 {
 	/* silence_us has a tick more than the silence, and the kernel adds it again, except in an
 	 * interrupt that comes inside its own one. The thread then wakes too early, which is allowed:
@@ -84,7 +84,7 @@ static void begin_silence(struct omnimodbus_serial *serial)
 		      K_NO_WAIT);
 }
 
-static void wake(struct omnimodbus_serial *serial)
+static void wake(struct omb_serial *serial)
 {
 	k_sem_give(&serial->changed);
 #ifdef CONFIG_OMNIMODBUS_SERIAL_POLL
@@ -94,7 +94,7 @@ static void wake(struct omnimodbus_serial *serial)
 
 /* Whether the thread has something to do. Bytes count when the line is silent, or the ring half
  * full, because waking it for every byte would cost much time. */
-static bool is_ready(const struct omnimodbus_serial *serial)
+static bool is_ready(const struct omb_serial *serial)
 {
 	const bool receive = (serial->count > 0U || serial->damaged) &&
 			     (serial->quiet || serial->count >= HALF_FULL);
@@ -102,8 +102,8 @@ static bool is_ready(const struct omnimodbus_serial *serial)
 	if (!serial->open || serial->wanted == 0U) {
 		return false;
 	}
-	return serial->failed || ((serial->wanted & OMNIMODBUS_WANT_RECEIVE) != 0U && receive) ||
-	       ((serial->wanted & OMNIMODBUS_WANT_SEND) != 0U && serial->sending == NOT_SENDING);
+	return serial->failed || ((serial->wanted & OMB_WANT_RECEIVE) != 0U && receive) ||
+	       ((serial->wanted & OMB_WANT_SEND) != 0U && serial->sending == NOT_SENDING);
 }
 
 static void switch_pin(const struct gpio_dt_spec *pin, int value)
@@ -114,13 +114,13 @@ static void switch_pin(const struct gpio_dt_spec *pin, int value)
 }
 
 /* The transceiver receives. */
-static void release_line(const struct omnimodbus_serial *serial)
+static void release_line(const struct omb_serial *serial)
 {
 	switch_pin(&serial->driver_enable, 0);
 	switch_pin(&serial->receiver_enable, 1);
 }
 
-static void end_sending(struct omnimodbus_serial *serial, bool failed)
+static void end_sending(struct omb_serial *serial, bool failed)
 {
 	uart_irq_tx_disable(serial->uart);
 	k_timer_stop(&serial->timer);
@@ -134,7 +134,7 @@ static void end_sending(struct omnimodbus_serial *serial, bool failed)
 	wake(serial);
 }
 
-static bool is_late(const struct omnimodbus_serial *serial)
+static bool is_late(const struct omb_serial *serial)
 {
 	const uint32_t late_us =
 		serial_line_larger(LATE_CHARACTERS * serial->transport.character_us, LATE_US);
@@ -142,7 +142,7 @@ static bool is_late(const struct omnimodbus_serial *serial)
 	return system_now_us(NULL) >= serial->send_end_us + late_us;
 }
 
-static void ask_later(struct omnimodbus_serial *serial)
+static void ask_later(struct omb_serial *serial)
 {
 	start_timer(serial, system_now_us(NULL) + serial->transport.character_us);
 }
@@ -151,7 +151,7 @@ static void ask_later(struct omnimodbus_serial *serial)
 
 /* Whether the driver reports an error that it did not report at the last call. Many drivers never clear
  * the flags, and one error would damage every later frame. */
-static bool has_new_error(struct omnimodbus_serial *serial)
+static bool has_new_error(struct omb_serial *serial)
 {
 #ifdef CONFIG_OMNIMODBUS_SERIAL_ERROR_CHECK
 	const int found = uart_err_check(serial->uart);
@@ -166,7 +166,7 @@ static bool has_new_error(struct omnimodbus_serial *serial)
 #endif
 }
 
-static void mark_damaged(struct omnimodbus_serial *serial)
+static void mark_damaged(struct omb_serial *serial)
 {
 	if (!serial->damaged) {
 		serial->damaged = true;
@@ -174,7 +174,7 @@ static void mark_damaged(struct omnimodbus_serial *serial)
 	}
 }
 
-static void store(struct omnimodbus_serial *serial, uint8_t byte, bool damaged)
+static void store(struct omb_serial *serial, uint8_t byte, bool damaged)
 {
 	if (damaged || serial->count == sizeof(serial->ring)) {
 		mark_damaged(serial);
@@ -186,7 +186,7 @@ static void store(struct omnimodbus_serial *serial, uint8_t byte, bool damaged)
 
 /* Reads one byte at a time and asks for errors before and after it, because some drivers tell only the
  * errors of the last byte, and others lose the errors when a byte is read. */
-static void take_received(struct omnimodbus_serial *serial)
+static void take_received(struct omb_serial *serial)
 {
 	const struct device *uart = serial->uart;
 	const bool receiver_is_off =
@@ -222,7 +222,7 @@ static void take_received(struct omnimodbus_serial *serial)
 }
 
 /* When so many characters have left for sure, if the first one begins now. */
-static uint64_t end_after(const struct omnimodbus_serial *serial, uint32_t characters)
+static uint64_t end_after(const struct omb_serial *serial, uint32_t characters)
 {
 	return system_now_us(NULL) + TICK_US +
 	       characters * (uint64_t)serial->transport.character_us;
@@ -231,7 +231,7 @@ static uint64_t end_after(const struct omnimodbus_serial *serial, uint32_t chara
 /* The driver calls the handler in a loop, so this ends the call. The timer enables the interrupt again
  * when half of the characters in the UART have left. If they are too few for that, the loop goes on,
  * because a gap would break the frame. */
-static void fill_later(struct omnimodbus_serial *serial)
+static void fill_later(struct omb_serial *serial)
 {
 	const uint32_t ticks =
 		k_us_to_ticks_floor32(serial->room * serial->transport.character_us);
@@ -245,12 +245,12 @@ static void fill_later(struct omnimodbus_serial *serial)
 }
 
 /* Whether uart_irq_tx_enable() calls the handler for the thread that sends. */
-static bool is_called_by_thread(const struct omnimodbus_serial *serial)
+static bool is_called_by_thread(const struct omb_serial *serial)
 {
 	return !k_is_in_isr() && atomic_get(&serial->enabling) != 0;
 }
 
-static void fill(struct omnimodbus_serial *serial)
+static void fill(struct omb_serial *serial)
 {
 	const struct device *uart = serial->uart;
 	const uint16_t filled = serial->filled;
@@ -297,7 +297,7 @@ static void fill(struct omnimodbus_serial *serial)
 	start_timer(serial, serial->send_end_us);
 }
 
-static void ask(struct omnimodbus_serial *serial)
+static void ask(struct omb_serial *serial)
 {
 	if (uart_irq_tx_complete(serial->uart) > 0) {
 		end_sending(serial, false);
@@ -313,7 +313,7 @@ static void ask(struct omnimodbus_serial *serial)
 
 static void handle_interrupt(const struct device *uart, void *user_data)
 {
-	struct omnimodbus_serial *serial = user_data;
+	struct omb_serial *serial = user_data;
 	k_spinlock_key_t key = k_spin_lock(&serial->lock);
 
 	if (serial->open) {
@@ -341,7 +341,7 @@ static void handle_interrupt(const struct device *uart, void *user_data)
 
 static void handle_timer(struct k_timer *timer)
 {
-	struct omnimodbus_serial *serial = CONTAINER_OF(timer, struct omnimodbus_serial, timer);
+	struct omb_serial *serial = CONTAINER_OF(timer, struct omb_serial, timer);
 	k_spinlock_key_t key = k_spin_lock(&serial->lock);
 	bool enable = false;
 
@@ -387,7 +387,7 @@ static void handle_timer(struct k_timer *timer)
 /* An event descriptor has a mutex, so an interrupt cannot write to it. */
 static void handle_work(struct k_work *work)
 {
-	struct omnimodbus_serial *serial = CONTAINER_OF(work, struct omnimodbus_serial, work);
+	struct omb_serial *serial = CONTAINER_OF(work, struct omb_serial, work);
 
 	/* close() waits for this function before it closes the descriptor. */
 	(void)zvfs_eventfd_write(serial->event, 1U);
@@ -396,22 +396,22 @@ static void handle_work(struct k_work *work)
 
 /* The thread */
 
-static enum omnimodbus_result set_pin(struct omnimodbus_serial *serial,
-				      const struct gpio_dt_spec *pin, gpio_flags_t flags)
+static enum omb_result set_pin(struct omb_serial *serial,
+			       const struct gpio_dt_spec *pin, gpio_flags_t flags)
 {
 	int error;
 
 	if (pin->port == NULL) {
-		return OMNIMODBUS_OK;
+		return OMB_OK;
 	}
 	if (!gpio_is_ready_dt(pin)) {
 		return system_error(serial, ENODEV);
 	}
 	error = gpio_pin_configure_dt(pin, flags);
-	return error != 0 ? system_error(serial, -error) : OMNIMODBUS_OK;
+	return error != 0 ? system_error(serial, -error) : OMB_OK;
 }
 
-static enum omnimodbus_result set_line(struct omnimodbus_serial *serial)
+static enum omb_result set_line(struct omb_serial *serial)
 {
 	const struct uart_config *line = &serial->line;
 	struct uart_config found;
@@ -420,55 +420,55 @@ static enum omnimodbus_result set_line(struct omnimodbus_serial *serial)
 	/* The second one also means that the driver refuses the settings. */
 	if (error != -ENOSYS &&
 	    (error != -ENOTSUP || IS_ENABLED(CONFIG_UART_USE_RUNTIME_CONFIGURE))) {
-		return error != 0 ? setup_error(serial, error) : OMNIMODBUS_OK;
+		return error != 0 ? setup_error(serial, error) : OMB_OK;
 	}
 	if (uart_config_get(serial->uart, &found) != 0) {
 		/* The devicetree sets the line. RS-485 needs the driver, so it must be sure. */
-		return line->flow_ctrl == UART_CFG_FLOW_CTRL_NONE ? OMNIMODBUS_OK
-								  : OMNIMODBUS_ERROR_NOT_SUPPORTED;
+		return line->flow_ctrl == UART_CFG_FLOW_CTRL_NONE ? OMB_OK
+								  : OMB_ERROR_NOT_SUPPORTED;
 	}
 	return found.baudrate == line->baudrate && found.parity == line->parity &&
 			       found.stop_bits == line->stop_bits &&
 			       found.data_bits == line->data_bits &&
 			       found.flow_ctrl == line->flow_ctrl
-		       ? OMNIMODBUS_OK
-		       : OMNIMODBUS_ERROR_NOT_SUPPORTED;
+		       ? OMB_OK
+		       : OMB_ERROR_NOT_SUPPORTED;
 }
 
-static enum omnimodbus_result set_up(struct omnimodbus_serial *serial)
+static enum omb_result set_up(struct omb_serial *serial)
 {
-	enum omnimodbus_result result;
+	enum omb_result result;
 	int error;
 
 	if (!device_is_ready(serial->uart)) {
 		return system_error(serial, ENODEV);
 	}
 	result = set_pin(serial, &serial->driver_enable, GPIO_OUTPUT_INACTIVE);
-	if (result == OMNIMODBUS_OK) {
+	if (result == OMB_OK) {
 		result = set_pin(serial, &serial->receiver_enable, GPIO_OUTPUT_ACTIVE);
 	}
-	if (result == OMNIMODBUS_OK) {
+	if (result == OMB_OK) {
 		result = set_line(serial);
 	}
-	if (result != OMNIMODBUS_OK) {
+	if (result != OMB_OK) {
 		return result;
 	}
 	uart_irq_rx_disable(serial->uart);
 	uart_irq_tx_disable(serial->uart);
 	error = uart_irq_callback_user_data_set(serial->uart, handle_interrupt, serial);
-	return error != 0 ? setup_error(serial, error) : OMNIMODBUS_OK;
+	return error != 0 ? setup_error(serial, error) : OMB_OK;
 }
 
-static enum omnimodbus_result serial_open(void *context)
+static enum omb_result serial_open(void *context)
 {
-	struct omnimodbus_serial *serial = context;
-	enum omnimodbus_result result;
+	struct omb_serial *serial = context;
+	enum omb_result result;
 
 	if (serial->open) {
-		return OMNIMODBUS_ERROR_ARGUMENT;
+		return OMB_ERROR_ARGUMENT;
 	}
 	result = set_up(serial);
-	if (result != OMNIMODBUS_OK) {
+	if (result != OMB_OK) {
 		return result;
 	}
 #ifdef CONFIG_OMNIMODBUS_SERIAL_POLL
@@ -487,13 +487,13 @@ static enum omnimodbus_result serial_open(void *context)
 	serial->count = 0U;
 	serial->open = true;
 	uart_irq_rx_enable(serial->uart);
-	return OMNIMODBUS_OK;
+	return OMB_OK;
 }
 
-static enum omnimodbus_result serial_receive(void *context, size_t channel, uint8_t *data,
-					     size_t size, struct omnimodbus_received *received)
+static enum omb_result serial_receive(void *context, size_t channel, uint8_t *data,
+				      size_t size, struct omb_received *received)
 {
-	struct omnimodbus_serial *serial = context;
+	struct omb_serial *serial = context;
 	k_spinlock_key_t key;
 	size_t count;
 	bool failed;
@@ -526,13 +526,13 @@ static enum omnimodbus_result serial_receive(void *context, size_t channel, uint
 		serial->clean -= (uint16_t)count;
 	}
 	k_spin_unlock(&serial->lock, key);
-	return failed ? system_error(serial, EIO) : OMNIMODBUS_OK;
+	return failed ? system_error(serial, EIO) : OMB_OK;
 }
 
-static enum omnimodbus_result serial_send(void *context, size_t channel, const uint8_t *data,
-					  size_t length, size_t *count)
+static enum omb_result serial_send(void *context, size_t channel, const uint8_t *data,
+				   size_t length, size_t *count)
 {
-	struct omnimodbus_serial *serial = context;
+	struct omb_serial *serial = context;
 	k_spinlock_key_t key = k_spin_lock(&serial->lock);
 	const bool failed = serial->failed;
 	const bool begins = !failed && serial->sending == NOT_SENDING;
@@ -557,12 +557,12 @@ static enum omnimodbus_result serial_send(void *context, size_t channel, const u
 		(void)atomic_set(&serial->enabling, 0);
 	}
 	*count = begins ? length : 0U;
-	return failed ? system_error(serial, EIO) : OMNIMODBUS_OK;
+	return failed ? system_error(serial, EIO) : OMB_OK;
 }
 
 static bool serial_sent(void *context, size_t channel)
 {
-	struct omnimodbus_serial *serial = context;
+	struct omb_serial *serial = context;
 	k_spinlock_key_t key = k_spin_lock(&serial->lock);
 	/* Also after a fault; the next call reports it. */
 	const bool sent = serial->sending == NOT_SENDING;
@@ -574,7 +574,7 @@ static bool serial_sent(void *context, size_t channel)
 
 static void serial_want(void *context, size_t channel, unsigned int events)
 {
-	struct omnimodbus_serial *serial = context;
+	struct omb_serial *serial = context;
 
 	(void)channel;
 	serial->wanted = (uint8_t)events;
@@ -592,8 +592,8 @@ static void serial_want(void *context, size_t channel, unsigned int events)
 }
 
 #ifdef CONFIG_OMNIMODBUS_SERIAL_POLL
-size_t omnimodbus_serial_poll_entries(const struct omnimodbus_serial *serial,
-				      struct zsock_pollfd *entries, size_t size)
+size_t omb_serial_poll_entries(const struct omb_serial *serial,
+			       struct zsock_pollfd *entries, size_t size)
 {
 	if (!serial->open || serial->wanted == 0U) {
 		return 0U;
@@ -609,13 +609,13 @@ size_t omnimodbus_serial_poll_entries(const struct omnimodbus_serial *serial,
  * early, which is allowed. */
 static void serial_wait(void *context, uint64_t until_us)
 {
-	struct omnimodbus_serial *serial = context;
+	struct omb_serial *serial = context;
 	const uint64_t time_us = system_now_us(NULL);
 	k_timeout_t timeout = K_FOREVER;
 	k_spinlock_key_t key;
 	bool ready;
 
-	if (until_us != OMNIMODBUS_NEVER) {
+	if (until_us != OMB_NEVER) {
 		const uint64_t ticks =
 			until_us > time_us ? k_us_to_ticks_ceil64(until_us - time_us) : 0U;
 
@@ -632,7 +632,7 @@ static void serial_wait(void *context, uint64_t until_us)
 
 static void serial_close(void *context, size_t channel)
 {
-	struct omnimodbus_serial *serial = context;
+	struct omb_serial *serial = context;
 	k_spinlock_key_t key;
 
 	(void)channel;
@@ -660,7 +660,7 @@ static void serial_close(void *context, size_t channel)
 #endif
 }
 
-static const struct omnimodbus_transport_ops serial_ops = {
+static const struct omb_transport_ops serial_ops = {
 	.now_us = system_now_us,
 	.open = serial_open,
 	.receive = serial_receive,
@@ -671,17 +671,17 @@ static const struct omnimodbus_transport_ops serial_ops = {
 	.close = serial_close,
 };
 
-static bool settings_are_valid(const struct omnimodbus_serial_settings *settings)
+static bool settings_are_valid(const struct omb_serial_settings *settings)
 {
 	const bool has_pins =
 		settings->driver_enable.port != NULL || settings->receiver_enable.port != NULL;
 
 	return serial_line_is_valid(settings->parity, settings->stop_bits) &&
-	       (unsigned int)settings->mode <= OMNIMODBUS_SERIAL_RS485 &&
+	       (unsigned int)settings->mode <= OMB_SERIAL_RS485 &&
 	       /* So that a time still fits after it is rounded up to ticks. */
 	       settings->silence_us <= UINT32_MAX / 2U &&
 	       settings->piece_gap_ms <= UINT32_MAX / 2U / 1000U &&
-	       !(has_pins && settings->mode == OMNIMODBUS_SERIAL_RS485) &&
+	       !(has_pins && settings->mode == OMB_SERIAL_RS485) &&
 	       !(settings->local_echo && settings->receiver_enable.port != NULL);
 }
 
@@ -692,23 +692,23 @@ static uint32_t whole_ticks(uint32_t us)
 	return k_ticks_to_us_floor32(k_us_to_ticks_ceil32(us) + 1U);
 }
 
-enum omnimodbus_result omnimodbus_serial_zephyr(struct omnimodbus_serial *serial,
-						const struct device *uart,
-						const struct omnimodbus_serial_settings *settings)
+enum omb_result omb_serial_zephyr(struct omb_serial *serial,
+				  const struct device *uart,
+				  const struct omb_serial_settings *settings)
 {
-	static const struct omnimodbus_serial_settings defaults;
-	struct omnimodbus_transport *transport;
+	static const struct omb_serial_settings defaults;
+	struct omb_transport *transport;
 	struct serial_line line;
 
 	if (serial == NULL) {
-		return OMNIMODBUS_ERROR_ARGUMENT;
+		return OMB_ERROR_ARGUMENT;
 	}
 	memset(serial, 0, sizeof(*serial));
 	if (settings == NULL) {
 		settings = &defaults;
 	}
 	if (uart == NULL || !settings_are_valid(settings)) {
-		return OMNIMODBUS_ERROR_ARGUMENT;
+		return OMB_ERROR_ARGUMENT;
 	}
 	line = serial_line_of(settings->baud, settings->parity, settings->stop_bits,
 			      settings->silence_us);
@@ -718,13 +718,13 @@ enum omnimodbus_result omnimodbus_serial_zephyr(struct omnimodbus_serial *serial
 	serial->receiver_enable = settings->receiver_enable;
 	serial->line = (struct uart_config){
 		.baudrate = line.baud,
-		.parity = settings->parity == OMNIMODBUS_PARITY_EVEN  ? UART_CFG_PARITY_EVEN
-			  : settings->parity == OMNIMODBUS_PARITY_ODD ? UART_CFG_PARITY_ODD
-								      : UART_CFG_PARITY_NONE,
+		.parity = settings->parity == OMB_PARITY_EVEN  ? UART_CFG_PARITY_EVEN
+			  : settings->parity == OMB_PARITY_ODD ? UART_CFG_PARITY_ODD
+							       : UART_CFG_PARITY_NONE,
 		.stop_bits = line.stop_bits == 2U ? UART_CFG_STOP_BITS_2 : UART_CFG_STOP_BITS_1,
 		.data_bits = UART_CFG_DATA_BITS_8,
-		.flow_ctrl = settings->mode == OMNIMODBUS_SERIAL_RS485 ? UART_CFG_FLOW_CTRL_RS485
-								       : UART_CFG_FLOW_CTRL_NONE,
+		.flow_ctrl = settings->mode == OMB_SERIAL_RS485 ? UART_CFG_FLOW_CTRL_RS485
+								: UART_CFG_FLOW_CTRL_NONE,
 	};
 	k_timer_init(&serial->timer, handle_timer, NULL);
 	(void)k_sem_init(&serial->changed, 0U, 1U);
@@ -735,7 +735,7 @@ enum omnimodbus_result omnimodbus_serial_zephyr(struct omnimodbus_serial *serial
 	transport = &serial->transport;
 	transport->ops = &serial_ops;
 	transport->context = serial;
-	transport->framing = OMNIMODBUS_FRAMING_RTU;
+	transport->framing = OMB_FRAMING_RTU;
 	transport->channel_count = 1U;
 	transport->knows_arrival = true;
 	transport->character_us = line.character_us;
@@ -743,5 +743,5 @@ enum omnimodbus_result omnimodbus_serial_zephyr(struct omnimodbus_serial *serial
 	transport->piece_gap_us = serial_line_larger(whole_ticks(settings->piece_gap_ms * 1000U),
 						     transport->silence_us);
 	transport->local_echo = settings->local_echo;
-	return OMNIMODBUS_OK;
+	return OMB_OK;
 }

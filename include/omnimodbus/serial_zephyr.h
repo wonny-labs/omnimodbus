@@ -2,13 +2,13 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * The serial line of a Modbus RTU master or slave on Zephyr, for omnimodbus_client_open() or
- * omnimodbus_server_open(). It needs CONFIG_OMNIMODBUS_SERIAL and a UART driver with the
+ * The serial line of a Modbus RTU master or slave on Zephyr, for omb_client_open() or
+ * omb_server_open(). It needs CONFIG_OMNIMODBUS_SERIAL and a UART driver with the
  * interrupt-driven API. Modbus has no login and no encryption, so everyone on the line can read and
  * change the data.
  */
-#ifndef OMNIMODBUS_SERIAL_ZEPHYR_H_
-#define OMNIMODBUS_SERIAL_ZEPHYR_H_
+#ifndef OMB_SERIAL_ZEPHYR_H_
+#define OMB_SERIAL_ZEPHYR_H_
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -29,28 +29,28 @@ extern "C" {
 #endif
 
 /* Whether the UART driver switches an RS-485 transceiver between sending and receiving. The names do
- * not say which line it is: RS-485 with a transceiver on GPIOs needs OMNIMODBUS_SERIAL_RS232.
+ * not say which line it is: RS-485 with a transceiver on GPIOs needs OMB_SERIAL_RS232.
  *
- * The wrong mode: if nobody switches the transceiver, requests end with OMNIMODBUS_ERROR_TIMEOUT. If
- * the driver refuses to switch, opening the port returns OMNIMODBUS_ERROR_NOT_SUPPORTED. */
-enum omnimodbus_serial_mode {
+ * The wrong mode: if nobody switches the transceiver, requests end with OMB_ERROR_TIMEOUT. If
+ * the driver refuses to switch, opening the port returns OMB_ERROR_NOT_SUPPORTED. */
+enum omb_serial_mode {
 	/* The driver does not switch: RS-232, or RS-485 with a transceiver that switches by itself or
 	 * that the library switches with the GPIOs below. */
-	OMNIMODBUS_SERIAL_RS232,
+	OMB_SERIAL_RS232,
 	/* The driver switches the direction (UART_CFG_FLOW_CTRL_RS485). Many drivers cannot do this. */
-	OMNIMODBUS_SERIAL_RS485,
+	OMB_SERIAL_RS485,
 };
 
 /* Initialise it with zeros and by member name: 0 always means the default. All devices on the line
  * need the same baud rate, parity and stop bits. There are always 8 data bits. */
-struct omnimodbus_serial_settings {
+struct omb_serial_settings {
 	uint32_t baud;          /* 19200; any rate that the driver accepts */
-	enum omnimodbus_parity parity; /* even */
+	enum omb_parity parity; /* even */
 	uint8_t stop_bits;      /* 1 or 2: 1. Without parity, the specification asks for 2 */
-	enum omnimodbus_serial_mode mode;
+	enum omb_serial_mode mode;
 
 	/* The pins of an RS-485 transceiver, for example from GPIO_DT_SPEC_GET(); without a port, there
-	 * is no such pin. Only for OMNIMODBUS_SERIAL_RS232. The driver enable (DE) is active while the
+	 * is no such pin. Only for OMB_SERIAL_RS232. The driver enable (DE) is active while the
 	 * port sends, and the receiver enable (RE) while it does not. RE of most transceivers needs
 	 * GPIO_ACTIVE_LOW in the devicetree. The pins are set in interrupts, so a GPIO expander on I2C
 	 * or SPI does not work.
@@ -72,8 +72,8 @@ struct omnimodbus_serial_settings {
 	/* The line returns the sent bytes, as some RS-485 circuits do. Client and server then compare
 	 * and drop them. Not together with receiver_enable, which prevents the echo.
 	 *
-	 * If this does not fit the line, requests of a master fail with OMNIMODBUS_ERROR_LINE, or
-	 * with OMNIMODBUS_ERROR_TIMEOUT for codes 5 and 6; without it, an echo can pass for the
+	 * If this does not fit the line, requests of a master fail with OMB_ERROR_LINE, or
+	 * with OMB_ERROR_TIMEOUT for codes 5 and 6; without it, an echo can pass for the
 	 * reply to these two. A slave with this on a line without echo can drop a request that
 	 * follows its reply at once. Without this on a line with echo, a slave takes its own reply
 	 * to code 5, 6 or 22 for a new request, and writes and replies again for ever. */
@@ -84,8 +84,8 @@ struct omnimodbus_serial_settings {
  * several cores, an interrupt that began before the port was closed can still read it for a moment
  * after that, so do not free it or prepare it again at once. The members except transport are
  * private. */
-struct omnimodbus_serial {
-	struct omnimodbus_transport transport;
+struct omb_serial {
+	struct omb_transport transport;
 	const struct device *uart;
 	struct uart_config line;
 	struct gpio_dt_spec driver_enable;
@@ -121,18 +121,18 @@ struct omnimodbus_serial {
 };
 
 /* Prepares a UART, for example DEVICE_DT_GET(DT_NODELABEL(uart1)). The console and other parts of the
- * program must not use it. omnimodbus_client_open() for a master, or omnimodbus_server_open() for a
+ * program must not use it. omb_client_open() for a master, or omb_server_open() for a
  * slave, opens it and reports a failure:
  *
- * OMNIMODBUS_ERROR_SYSTEM: see serial->transport.system_error, for example ENODEV when the UART or the
+ * OMB_ERROR_SYSTEM: see serial->transport.system_error, for example ENODEV when the UART or the
  *     GPIO is not ready.
- * OMNIMODBUS_ERROR_NOT_SUPPORTED: the driver does not accept the settings, or has no interrupt-driven
+ * OMB_ERROR_NOT_SUPPORTED: the driver does not accept the settings, or has no interrupt-driven
  *     API.
  *
  * A driver without uart_configure(), or a program without CONFIG_UART_USE_RUNTIME_CONFIGURE, leaves
  * the line as the devicetree sets it. If the driver tells the settings, they must be equal to those
  * given here. If it does not, nothing checks them, so give the same: the library takes the silence
- * from them. OMNIMODBUS_SERIAL_RS485 is then not supported.
+ * from them. OMB_SERIAL_RS485 is then not supported.
  *
  * The driver tells the library about parity, framing and overrun errors with uart_err_check(). Only the
  * checksum protects a frame if the driver has no such function, or without
@@ -150,7 +150,7 @@ struct omnimodbus_serial {
  * avoids the wait.
  *
  * If the UART does not send, the library releases the line at the latest 20 ms or 10 characters after
- * the calculated end of the frame, and the request or the server ends with OMNIMODBUS_ERROR_SYSTEM
+ * the calculated end of the frame, and the request or the server ends with OMB_ERROR_SYSTEM
  * and EIO.
  *
  * While the program does not step the client or server, the port holds
@@ -160,13 +160,13 @@ struct omnimodbus_serial {
  * uart and serial must stay in place as long as a client or server uses them; the settings are
  * copied, and may be NULL for the defaults.
  *
- * Returns OMNIMODBUS_OK or OMNIMODBUS_ERROR_ARGUMENT; after that, omnimodbus_client_open() and
- * omnimodbus_server_open() refuse the object. Nothing has to be freed: omnimodbus_client_close() or
- * omnimodbus_server_close() closes the port. Do not call this function for an object that a client or
+ * Returns OMB_OK or OMB_ERROR_ARGUMENT; after that, omb_client_open() and
+ * omb_server_open() refuse the object. Nothing has to be freed: omb_client_close() or
+ * omb_server_close() closes the port. Do not call this function for an object that a client or
  * server uses. */
-enum omnimodbus_result omnimodbus_serial_zephyr(struct omnimodbus_serial *serial,
-						const struct device *uart,
-						const struct omnimodbus_serial_settings *settings);
+enum omb_result omb_serial_zephyr(struct omb_serial *serial,
+				  const struct device *uart,
+				  const struct omb_serial_settings *settings);
 
 #ifdef CONFIG_OMNIMODBUS_SERIAL_POLL
 /* For an own event loop: fills the entry of zsock_poll() with what the port waits for now, and returns
@@ -174,12 +174,12 @@ enum omnimodbus_result omnimodbus_serial_zephyr(struct omnimodbus_serial *serial
  * each step. Each open port uses one of CONFIG_ZVFS_EVENTFD_MAX, and one of CONFIG_ZVFS_POLL_MAX in
  * the call. The entry becomes ready through the system work queue, so a work item that blocks this
  * queue delays the wake-up. */
-size_t omnimodbus_serial_poll_entries(const struct omnimodbus_serial *serial,
-				      struct zsock_pollfd *entries, size_t size);
+size_t omb_serial_poll_entries(const struct omb_serial *serial,
+			       struct zsock_pollfd *entries, size_t size);
 #endif
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* OMNIMODBUS_SERIAL_ZEPHYR_H_ */
+#endif /* OMB_SERIAL_ZEPHYR_H_ */

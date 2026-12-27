@@ -31,11 +31,11 @@
 
 struct arguments {
 	const char *device;
-	struct omnimodbus_serial_settings line;
+	struct omb_serial_settings line;
 	uint8_t unit;
 	uint16_t address;
 	uint16_t quantity;
-	uint16_t values[OMNIMODBUS_WRITE_REGISTERS_MAX];
+	uint16_t values[OMB_WRITE_REGISTERS_MAX];
 	uint16_t value_count;
 };
 
@@ -53,15 +53,15 @@ static bool get_number(const char *text, unsigned long min, unsigned long max, u
 	return errno == 0 && *end == '\0' && *number >= min && *number <= max;
 }
 
-static bool get_parity(const char *text, enum omnimodbus_parity *parity)
+static bool get_parity(const char *text, enum omb_parity *parity)
 {
-	static const char *const names[] = {[OMNIMODBUS_PARITY_EVEN] = "even",
-					    [OMNIMODBUS_PARITY_ODD] = "odd",
-					    [OMNIMODBUS_PARITY_NONE] = "none"};
+	static const char *const names[] = {[OMB_PARITY_EVEN] = "even",
+					    [OMB_PARITY_ODD] = "odd",
+					    [OMB_PARITY_NONE] = "none"};
 
 	for (unsigned int i = 0U; i < sizeof(names) / sizeof(names[0]); i++) {
 		if (strcmp(text, names[i]) == 0) {
-			*parity = (enum omnimodbus_parity)i;
+			*parity = (enum omb_parity)i;
 			return true;
 		}
 	}
@@ -85,25 +85,25 @@ static bool get_arguments(int argc, char **argv, struct arguments *arguments)
 			good = get_number(optarg, 1, 2, &number);
 			arguments->line.stop_bits = (uint8_t)number;
 		} else if (option == 'r') {
-			arguments->line.mode = OMNIMODBUS_SERIAL_RS485;
+			arguments->line.mode = OMB_SERIAL_RS485;
 		} else if (option == 't') {
-			arguments->line.mode = OMNIMODBUS_SERIAL_RTS;
+			arguments->line.mode = OMB_SERIAL_RTS;
 		} else if (option == 'e') {
 			arguments->line.local_echo = true;
 		} else if (option == 'u') {
-			good = get_number(optarg, 1, OMNIMODBUS_RTU_UNIT_MAX, &number);
+			good = get_number(optarg, 1, OMB_RTU_UNIT_MAX, &number);
 			arguments->unit = (uint8_t)number;
 		} else if (option == 'a') {
 			good = get_number(optarg, 0, UINT16_MAX, &number);
 			arguments->address = (uint16_t)number;
 		} else if (option == 'n') {
-			good = get_number(optarg, 1, OMNIMODBUS_READ_REGISTERS_MAX, &number);
+			good = get_number(optarg, 1, OMB_READ_REGISTERS_MAX, &number);
 			arguments->quantity = (uint16_t)number;
 		} else {
 			good = false;
 		}
 	}
-	if (!good || optind >= argc || argc - optind - 1 > (int)OMNIMODBUS_WRITE_REGISTERS_MAX) {
+	if (!good || optind >= argc || argc - optind - 1 > (int)OMB_WRITE_REGISTERS_MAX) {
 		return false;
 	}
 	arguments->device = argv[optind++];
@@ -120,27 +120,27 @@ static bool get_arguments(int argc, char **argv, struct arguments *arguments)
 int main(int argc, char **argv)
 {
 	struct arguments arguments;
-	uint16_t registers[OMNIMODBUS_READ_REGISTERS_MAX];
-	struct omnimodbus_serial serial;
-	enum omnimodbus_result result;
+	uint16_t registers[OMB_READ_REGISTERS_MAX];
+	struct omb_serial serial;
+	enum omb_result result;
 
 	if (!get_arguments(argc, argv, &arguments)) {
 		fprintf(stderr, USAGE, argv[0]);
 		return 2;
 	}
-	result = omnimodbus_serial_linux(&serial, arguments.device, &arguments.line);
-	if (result == OMNIMODBUS_OK) {
+	result = omb_serial_linux(&serial, arguments.device, &arguments.line);
+	if (result == OMB_OK) {
 		result = write_and_read(&serial.transport, arguments.unit, arguments.address,
 					arguments.values, arguments.value_count, registers,
 					arguments.quantity);
 	}
-	if (result == OMNIMODBUS_ERROR_SYSTEM) {
-		fprintf(stderr, "%s: %s\n", omnimodbus_result_text(result),
+	if (result == OMB_ERROR_SYSTEM) {
+		fprintf(stderr, "%s: %s\n", omb_result_text(result),
 			strerror(serial.transport.system_error));
 		return 1;
 	}
-	if (result != OMNIMODBUS_OK) {
-		fprintf(stderr, "%s\n", omnimodbus_result_text(result));
+	if (result != OMB_OK) {
+		fprintf(stderr, "%s\n", omb_result_text(result));
 		return 1;
 	}
 	for (unsigned int i = 0U; i < arguments.quantity; i++) {

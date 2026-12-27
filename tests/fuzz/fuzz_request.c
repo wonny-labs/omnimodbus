@@ -11,15 +11,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
 	static struct fake_server server = {.server_id = (const uint8_t *)"\x07\xFF",
 					    .server_id_length = 2U};
-	const struct omnimodbus_access access = {.context = &server, .unit = 1U};
+	const struct omb_access access = {.context = &server, .unit = 1U};
 	uint8_t *request = exact_copy(data, size);
-	uint8_t *reply = malloc(OMNIMODBUS_PDU_MAX);
+	uint8_t *reply = malloc(OMB_PDU_MAX);
 	size_t length;
 
 	REQUIRE(reply != NULL);
-	length = omnimodbus_server_reply(&fake_callbacks, &access, request, size, reply,
-					 OMNIMODBUS_PDU_MAX);
-	REQUIRE(length <= OMNIMODBUS_PDU_MAX && (length == 0U) == (size == 0U));
+	length = omb_server_reply(&fake_callbacks, &access, request, size, reply,
+				  OMB_PDU_MAX);
+	REQUIRE(length <= OMB_PDU_MAX && (length == 0U) == (size == 0U));
 	if (length > 0U) {
 		REQUIRE((reply[0] & 0x7FU) == (request[0] & 0x7FU));
 	}

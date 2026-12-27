@@ -29,20 +29,20 @@ static inline uint32_t serial_line_divide_up(uint32_t dividend, uint32_t divisor
 	return dividend / divisor + (dividend % divisor != 0U ? 1U : 0U);
 }
 
-static inline bool serial_line_is_valid(enum omnimodbus_parity parity, uint8_t stop_bits)
+static inline bool serial_line_is_valid(enum omb_parity parity, uint8_t stop_bits)
 {
-	return (unsigned int)parity <= OMNIMODBUS_PARITY_NONE && stop_bits <= 2U;
+	return (unsigned int)parity <= OMB_PARITY_NONE && stop_bits <= 2U;
 }
 
 /* For valid settings; 0 means the default. */
-static inline struct serial_line serial_line_of(uint32_t baud, enum omnimodbus_parity parity,
+static inline struct serial_line serial_line_of(uint32_t baud, enum omb_parity parity,
 						uint8_t stop_bits, uint32_t silence_us)
 {
 	struct serial_line line = {.baud = baud != 0U ? baud : 19200U,
 				   .stop_bits = stop_bits != 0U ? stop_bits : 1U};
 	/* A start bit, 8 data bits, the parity bit and the stop bits. */
 	const uint32_t bits =
-		9U + (parity != OMNIMODBUS_PARITY_NONE ? 1U : 0U) + line.stop_bits;
+		9U + (parity != OMB_PARITY_NONE ? 1U : 0U) + line.stop_bits;
 
 	line.character_us = serial_line_divide_up(bits * 1000000U, line.baud);
 	/* 3.5 characters, but 1750 us above 19200 baud (MSL 2.5.1.1). */

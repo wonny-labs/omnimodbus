@@ -4,23 +4,33 @@ For a developer who updates OmniModbus in a program that already uses it. This p
 
 ## 0.2.0-beta, not released
 
+### Every C name has a new prefix
+
+Functions, types, constants and macros start with `omb_` instead of `omnimodbus_`, and with `OMB_` instead of `OMNIMODBUS_`. So `omnimodbus_client_open()` is now `omb_client_open()`. Rename before you make the other changes: the rest of this page uses the new prefix, also for names that are gone. With GNU sed, in the folder of your own C files:
+
+```sh
+sed -i -E 's/\bomnimodbus_/omb_/g; s/\bOMNIMODBUS_/OMB_/g' *.c *.h
+```
+
+The include paths (`<omnimodbus.h>`, `<omnimodbus/...>`), the CMake target `omnimodbus::omnimodbus`, the CMake options (`OMNIMODBUS_...`), the Zephyr options (`CONFIG_OMNIMODBUS...`) and the names of the programs stay as they are.
+
 ### Your program still compiles, but it behaves differently
 
 Check these first, because no compiler finds them all.
 
-- **`omnimodbus_client_open()` reports errors.** A port or connection that fails at once gives its error here, and the client is closed. Before, open returned `OMNIMODBUS_OK` and the first request reported the error. Check the result of open. With the setting `reconnect`, the requests [still report it](doc/errors.md#connect-again).
-- **An open client refuses another open** with `OMNIMODBUS_ERROR_ARGUMENT`, also when its connection is lost. Before, open replaced the connection. Call `omnimodbus_client_close()` first.
-- **Set `struct omnimodbus_client` to zero** before the first open, for example with `= {0}`. A client with random contents can look open and is then refused.
-- **A transport serves one client or server until that is closed.** Another one gets `OMNIMODBUS_ERROR_ARGUMENT`. If you wrote a transport of your own, initialise its `struct omnimodbus_transport` with zeros.
-- **A result can be any exception code from 1 to 0xFF.** Before, a code above 0x0B gave `OMNIMODBUS_ERROR_MALFORMED`. Do not store a result in 8 bits. After such a code, only the manual of the device tells [whether a write was carried out](doc/errors.md#was-the-write-carried-out).
-- **Data callbacks return `enum omnimodbus_result`,** not `uint8_t`. Some compilers only warn about a callback with the old type. Change it: the server can read a wrong result from it, and then answers a good request with exception 4.
+- **`omb_client_open()` reports errors.** A port or connection that fails at once gives its error here, and the client is closed. Before, open returned `OMB_OK` and the first request reported the error. Check the result of open. With the setting `reconnect`, the requests [still report it](doc/errors.md#connect-again).
+- **An open client refuses another open** with `OMB_ERROR_ARGUMENT`, also when its connection is lost. Before, open replaced the connection. Call `omb_client_close()` first.
+- **Set `struct omb_client` to zero** before the first open, for example with `= {0}`. A client with random contents can look open and is then refused.
+- **A transport serves one client or server until that is closed.** Another one gets `OMB_ERROR_ARGUMENT`. If you wrote a transport of your own, initialise its `struct omb_transport` with zeros.
+- **A result can be any exception code from 1 to 0xFF.** Before, a code above 0x0B gave `OMB_ERROR_MALFORMED`. Do not store a result in 8 bits. After such a code, only the manual of the device tells [whether a write was carried out](doc/errors.md#was-the-write-carried-out).
+- **Data callbacks return `enum omb_result`,** not `uint8_t`. Some compilers only warn about a callback with the old type. Change it: the server can read a wrong result from it, and then answers a good request with exception 4.
 
 ### Your program does not compile any more
 
 | Before | Now |
 |---|---|
-| `OMNIMODBUS_READ_WRITE_REGISTERS` | `OMNIMODBUS_WRITE_READ_REGISTERS` |
-| `OMNIMODBUS_READ_WRITE_REGISTERS_MAX` | `OMNIMODBUS_WRITE_READ_REGISTERS_WRITE_MAX` |
+| `OMB_READ_WRITE_REGISTERS` | `OMB_WRITE_READ_REGISTERS` |
+| `OMB_READ_WRITE_REGISTERS_MAX` | `OMB_WRITE_READ_REGISTERS_WRITE_MAX` |
 | `reply_ms` in the settings of a server | `send_ms`; the client keeps `reply_ms` |
-| `struct omnimodbus_tcp_slot` for `omnimodbus_tcp_server()` | `omnimodbus_pollfd` |
+| `struct omb_tcp_slot` for `omb_tcp_server()` | `omb_pollfd` |
 | `set_transaction` and `transaction` in a request | Removed. To choose the identifier, build the frame yourself, see [Use your own connection](doc/own-connection.md) |
