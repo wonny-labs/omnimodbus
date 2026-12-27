@@ -25,27 +25,25 @@ extern "C" {
 /* The order of the bytes on the line, where A is the highest byte of the number. Two choices make
  * the four orders: which register comes first, and which byte of each register. For 64 bits, they
  * apply to all four registers. */
-enum omb_order {
+enum omb_byte_order {
 	OMB_ORDER_ABCD, /* 64 bits: ABCDEFGH. High register first. */
-	OMB_ORDER_BADC, /* 64 bits: BADCFEHG. High register first, the bytes of each
-	                        * swapped. */
+	OMB_ORDER_BADC, /* 64 bits: BADCFEHG. High register first, the bytes of each swapped. */
 	OMB_ORDER_CDAB, /* 64 bits: GHEFCDAB. Low register first. */
-	OMB_ORDER_DCBA, /* 64 bits: HGFEDCBA. Low register first, the bytes of each
-	                        * swapped. */
+	OMB_ORDER_DCBA, /* 64 bits: HGFEDCBA. Low register first, the bytes of each swapped. */
 };
 
 /* Two registers. For a signed number, convert the value: (int32_t)omb_get_uint32(...), and
  * pass (uint32_t)value to omb_set_uint32(). */
-uint32_t omb_get_uint32(const uint16_t *registers, enum omb_order order);
-void omb_set_uint32(uint16_t *registers, uint32_t value, enum omb_order order);
+uint32_t omb_get_uint32(const uint16_t *registers, enum omb_byte_order order);
+void omb_set_uint32(uint16_t *registers, uint32_t value, enum omb_byte_order order);
 
 /* Four registers. Signed numbers as above, with int64_t. */
-uint64_t omb_get_uint64(const uint16_t *registers, enum omb_order order);
-void omb_set_uint64(uint16_t *registers, uint64_t value, enum omb_order order);
+uint64_t omb_get_uint64(const uint16_t *registers, enum omb_byte_order order);
+void omb_set_uint64(uint16_t *registers, uint64_t value, enum omb_byte_order order);
 
 /* Two registers with a number in the 32-bit format of IEEE 754. */
-float omb_get_float(const uint16_t *registers, enum omb_order order);
-void omb_set_float(uint16_t *registers, float value, enum omb_order order);
+float omb_get_float(const uint16_t *registers, enum omb_byte_order order);
+void omb_set_float(uint16_t *registers, float value, enum omb_byte_order order);
 
 /* Bits as the calls for coils and discrete inputs use them: eight in a byte, the lowest address in
  * bit 0 of the first byte. The index counts from the first of them. */

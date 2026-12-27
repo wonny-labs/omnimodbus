@@ -24,7 +24,7 @@ struct fake_server {
 	size_t server_id_length;
 	/* What the last callback saw of the request. */
 	uint8_t unit;
-	const struct omb_address *peer;
+	const struct omb_peer_address *peer;
 };
 
 static struct fake_server *fake_server_of(const struct omb_access *access)

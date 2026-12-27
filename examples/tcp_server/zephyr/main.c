@@ -13,7 +13,7 @@ int main(void)
 	static omb_pollfd entries[CLIENTS + 1U]; /* and one for listening */
 	static struct omb_tcp tcp;
 	static struct omb_server server;
-	enum omb_result result = omb_tcp_server(
+	enum omb_result result = omb_tcp_server_init(
 		&tcp, CONFIG_EXAMPLE_ADDRESS, CONFIG_EXAMPLE_PORT, entries, CLIENTS + 1U);
 
 	if (result == OMB_OK) {

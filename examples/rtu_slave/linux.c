@@ -74,9 +74,9 @@ static bool get_arguments(int argc, char **argv, struct omb_serial_settings *lin
 			good = get_number(optarg, 1, 2, &number);
 			line->stop_bits = (uint8_t)number;
 		} else if (option == 'r') {
-			line->mode = OMB_SERIAL_RS485;
+			line->direction = OMB_DIRECTION_DRIVER;
 		} else if (option == 't') {
-			line->mode = OMB_SERIAL_RTS;
+			line->direction = OMB_DIRECTION_LIBRARY;
 		} else if (option == 'e') {
 			line->local_echo = true;
 		} else if (option == 'u') {
@@ -103,7 +103,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	device = argv[optind];
-	result = omb_serial_linux(&serial, device, &line);
+	result = omb_serial_linux_init(&serial, device, &line);
 	if (result == OMB_OK) {
 		result = open_server(&server, &serial.transport, unit);
 	}

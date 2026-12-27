@@ -28,7 +28,7 @@ int main(void)
 	};
 	struct omb_tcp tcp;
 	struct omb_server server = {0};
-	enum omb_result result = omb_tcp_server(&tcp, "127.0.0.1", OMB_TCP_PORT,
+	enum omb_result result = omb_tcp_server_init(&tcp, "127.0.0.1", OMB_TCP_PORT,
 						entries, 5);
 
 	if (result == OMB_OK) {
@@ -101,7 +101,7 @@ const struct omb_server_callbacks machine_callbacks = {.read_registers = read_re
 
 [`examples/machine`](../examples/machine/linux.c) is a whole program with such functions, also for a write that can be refused.
 
-The callbacks run in the thread that calls the server, and all clients wait while one runs. These rules hold here and for [`omb_server_reply()`](own-connection.md#tcp-server-with-your-own-connection):
+The callbacks run in the thread that calls the server, and all clients wait while one runs. These rules hold here and for [`omb_pdu_answer()`](own-connection.md#tcp-server-with-your-own-connection):
 
 - Each callback gets the `struct omb_access` of the request: your own `context`, the unit, and the address of the client. The library passes it on and does not use it, so `peer` may be `NULL`.
 - A function code whose callback is `NULL` is answered with exception 1. Codes 22 and 23 need both `read_registers` and `write_registers`. A server that sets a callback but does not offer all of its codes checks the function code before the call.
@@ -132,7 +132,7 @@ struct machine {
 };
 
 /* In the server settings: .closed = note_closed, .context = &your_machine */
-void note_closed(void *context, const struct omb_address *peer, enum omb_result reason)
+void note_closed(void *context, const struct omb_peer_address *peer, enum omb_result reason)
 {
 	struct machine *machine = context;
 

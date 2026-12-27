@@ -60,13 +60,13 @@ int main(int argc, char **argv)
 	struct omb_tcp tcp;
 
 	if (argc == 2) {
-		CHECK_INT(omb_tcp_client(&tcp, "127.0.0.1",
-					 (uint16_t)strtoul(argv[1], NULL, 10)),
+		CHECK_INT(omb_tcp_client_init(&tcp, "127.0.0.1",
+					      (uint16_t)strtoul(argv[1], NULL, 10)),
 			  OMB_OK);
 		CHECK_INT(omb_client_open(&client, &tcp.transport, NULL), OMB_OK);
 	} else if (argc == 3) {
 		unit = (uint8_t)strtoul(argv[2], NULL, 10);
-		CHECK_INT(omb_serial_linux(&serial, argv[1], &line), OMB_OK);
+		CHECK_INT(omb_serial_linux_init(&serial, argv[1], &line), OMB_OK);
 		CHECK_INT(omb_client_open(&client, &serial.transport, NULL), OMB_OK);
 	} else {
 		return 2;

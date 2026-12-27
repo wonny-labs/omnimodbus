@@ -29,7 +29,7 @@ static void close_socket(int *descriptor)
 	}
 }
 
-static os_socklen_t to_system_address(const struct omb_address *address,
+static os_socklen_t to_system_address(const struct omb_peer_address *address,
 				      union os_address *to)
 {
 	memset(to, 0, sizeof(*to));
@@ -333,9 +333,9 @@ static enum omb_result server_open(void *context)
 }
 
 /* Stores an address of the system; false for any other family. */
-static bool from_system_address(const union os_address *from, struct omb_address *to)
+static bool from_system_address(const union os_address *from, struct omb_peer_address *to)
 {
-	*to = (struct omb_address){0};
+	*to = (struct omb_peer_address){0};
 	if (from->any.sa_family == OS_AF_INET) {
 		memcpy(to->bytes, &from->v4.sin_addr, sizeof(from->v4.sin_addr));
 		to->port = os_ntohs(from->v4.sin_port);
@@ -373,7 +373,7 @@ static enum omb_result accept_error(struct omb_tcp *tcp, int error)
 	}
 }
 
-static enum omb_result server_accept(void *context, struct omb_address *peer)
+static enum omb_result server_accept(void *context, struct omb_peer_address *peer)
 {
 	struct omb_tcp *tcp = context;
 	union os_address address = {.v6 = {0}};
@@ -446,7 +446,7 @@ uint16_t omb_tcp_port(const struct omb_tcp *tcp)
 {
 	union os_address address = {.v6 = {0}};
 	os_socklen_t length = sizeof(address);
-	struct omb_address found;
+	struct omb_peer_address found;
 
 	if (tcp->transport.ops != &server_ops ||
 	    os_getsockname(tcp->entries[tcp->entry_count - 1U].fd, &address.any, &length) != 0 ||
@@ -459,9 +459,9 @@ uint16_t omb_tcp_port(const struct omb_tcp *tcp)
 /* Preparation: the addresses */
 
 /* Reads an address in numbers without an interface. */
-static bool get_numeric(const char *text, struct omb_address *address)
+static bool get_numeric(const char *text, struct omb_peer_address *address)
 {
-	*address = (struct omb_address){0};
+	*address = (struct omb_peer_address){0};
 	/* POSIX does not define an interface for inet_pton(), and some systems hide it in the
 	 * address. */
 	if (strchr(text, '%') != NULL) {
@@ -479,7 +479,7 @@ static bool get_numeric(const char *text, struct omb_address *address)
 /* Adds an address of a host. More than there is room for are left out. */
 static void add_address(struct omb_tcp *tcp, const union os_address *from, uint16_t port)
 {
-	struct omb_address address;
+	struct omb_peer_address address;
 
 	if (tcp->address_count < OMB_TCP_ADDRESSES && from_system_address(from, &address)) {
 		address.port = port;
@@ -526,7 +526,7 @@ static enum omb_result look_up_scoped(struct omb_tcp *tcp, const char *text,
 {
 	char address[sizeof("ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255")];
 	size_t length = strcspn(text, "%");
-	struct omb_address *to = &tcp->addresses[0];
+	struct omb_peer_address *to = &tcp->addresses[0];
 
 	if (text[length] == '\0' || length >= sizeof(address)) {
 		return OMB_ERROR_HOST;
@@ -726,8 +726,8 @@ static void prepare(struct omb_tcp *tcp)
 	};
 }
 
-enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host,
-			       uint16_t port)
+enum omb_result omb_tcp_client_init(struct omb_tcp *tcp, const char *host,
+				    uint16_t port)
 {
 	enum omb_result result;
 
@@ -752,9 +752,9 @@ enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host,
 	return result;
 }
 
-enum omb_result omb_tcp_server(struct omb_tcp *tcp, const char *address,
-			       uint16_t port, omb_pollfd *entries,
-			       size_t entry_count)
+enum omb_result omb_tcp_server_init(struct omb_tcp *tcp, const char *address,
+				    uint16_t port, omb_pollfd *entries,
+				    size_t entry_count)
 {
 	enum omb_result result;
 

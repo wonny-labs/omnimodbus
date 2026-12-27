@@ -37,7 +37,7 @@ static void begin(const struct omb_client_settings *settings)
 	pty_open(&pty);
 	client = (struct omb_client){0};
 	value = 0x7777U;
-	CHECK_INT(omb_serial_linux(&serial, pty.name, &fast), OMB_OK);
+	CHECK_INT(omb_serial_linux_init(&serial, pty.name, &fast), OMB_OK);
 	CHECK_INT(omb_client_open(&client, &serial.transport, settings), OMB_OK);
 }
 
@@ -164,7 +164,7 @@ static void the_function_of_the_caller_switches_around_a_request(void)
 {
 	const struct omb_serial_settings settings = {.baud = 115200,
 						     .parity = OMB_PARITY_NONE,
-						     .mode = OMB_SERIAL_RTS,
+						     .direction = OMB_DIRECTION_LIBRARY,
 						     .rts_before_ms = 20U,
 						     .rts_after_ms = 20U,
 						     .set_direction = count_direction,
@@ -181,7 +181,7 @@ static void the_function_of_the_caller_switches_around_a_request(void)
 
 	pty_open(&pty);
 	client = (struct omb_client){0};
-	CHECK_INT(omb_serial_linux(&serial, pty.name, &settings), OMB_OK);
+	CHECK_INT(omb_serial_linux_init(&serial, pty.name, &settings), OMB_OK);
 	CHECK_INT(omb_client_open(&client, &serial.transport, NULL), OMB_OK);
 	CHECK_INT(direction.to_receiving, 1);
 	CHECK_INT(omb_client_start(&client, &read), OMB_OK);
@@ -332,7 +332,7 @@ static void old_bytes_are_gone_after_opening(void)
 	/* Until the system has passed them on. */
 	pty_require(poll(&(struct pollfd){.fd = pty.device, .events = POLLIN}, 1, PTY_LIMIT_MS) == 1,
 		    "poll");
-	CHECK_INT(omb_serial_linux(&serial, pty.name, &fast), OMB_OK);
+	CHECK_INT(omb_serial_linux_init(&serial, pty.name, &fast), OMB_OK);
 	CHECK_INT(serial.transport.ops->open(&serial), OMB_OK);
 	CHECK_INT(serial.transport.ops->receive(&serial, 0U, data, sizeof(data), &received),
 		  OMB_OK);
@@ -359,7 +359,7 @@ static void closing_does_not_wait_for_unsent_bytes(void)
 	size_t count = 1U;
 
 	pty_open(&pty);
-	CHECK_INT(omb_serial_linux(&serial, pty.name, &fast), OMB_OK);
+	CHECK_INT(omb_serial_linux_init(&serial, pty.name, &fast), OMB_OK);
 	CHECK_INT(serial.transport.ops->open(&serial), OMB_OK);
 	for (unsigned int i = 0U; count > 0U && i < 1000U; i++) {
 		CHECK_INT(serial.transport.ops->send(&serial, 0U, data, sizeof(data), &count),
@@ -382,8 +382,8 @@ static void sent_is_true_after_the_time_of_the_bytes(void)
 	uint64_t start;
 
 	pty_open(&pty);
-	CHECK_INT(omb_serial_linux(&serial, pty.name,
-				   &(const struct omb_serial_settings){
+	CHECK_INT(omb_serial_linux_init(&serial, pty.name,
+					&(const struct omb_serial_settings){
 					   .baud = 9600, .parity = OMB_PARITY_NONE}),
 		  OMB_OK);
 	CHECK_INT(serial.transport.ops->open(&serial), OMB_OK);
@@ -410,7 +410,7 @@ static void open_reports_why_the_port_does_not_open(void)
 
 	for (size_t i = 0U; i < 2U; i++) {
 		client = (struct omb_client){0};
-		CHECK_INT(omb_serial_linux(&serial, wrong[i].device, NULL), OMB_OK);
+		CHECK_INT(omb_serial_linux_init(&serial, wrong[i].device, NULL), OMB_OK);
 		CHECK_INT(omb_client_open(&client, &serial.transport, NULL),
 			  OMB_ERROR_SYSTEM);
 		/* macOS says ENODEV or another for /dev/null. */
@@ -436,19 +436,19 @@ static void a_second_open_is_refused_and_close_still_closes_the_port(void)
 static void what_the_driver_cannot_do_is_not_supported(void)
 {
 	static const struct omb_serial_settings switching[] = {
-		{.parity = OMB_PARITY_NONE, .mode = OMB_SERIAL_RS485},
-		{.parity = OMB_PARITY_NONE, .mode = OMB_SERIAL_RTS},
+		{.parity = OMB_PARITY_NONE, .direction = OMB_DIRECTION_DRIVER},
+		{.parity = OMB_PARITY_NONE, .direction = OMB_DIRECTION_LIBRARY},
 	};
 
 	pty_open(&pty);
 	client = (struct omb_client){0};
 	for (size_t i = 0U; i < sizeof(switching) / sizeof(switching[0]); i++) {
-		CHECK_INT(omb_serial_linux(&serial, pty.name, &switching[i]), OMB_OK);
+		CHECK_INT(omb_serial_linux_init(&serial, pty.name, &switching[i]), OMB_OK);
 		CHECK_INT(omb_client_open(&client, &serial.transport, NULL),
 			  OMB_ERROR_NOT_SUPPORTED);
 	}
 #ifdef __linux__
-	CHECK_INT(omb_serial_linux(&serial, pty.name, NULL), OMB_OK);
+	CHECK_INT(omb_serial_linux_init(&serial, pty.name, NULL), OMB_OK);
 	CHECK_INT(omb_client_open(&client, &serial.transport, NULL),
 		  OMB_ERROR_NOT_SUPPORTED);
 #endif
@@ -484,7 +484,7 @@ static void a_line_that_ignores_the_baud_rate_needs_the_setting(void)
 		pty_open(&pty);
 		client = (struct omb_client){0};
 		value = 0x7777U;
-		CHECK_INT(omb_serial_linux(&serial, pty.name, &settings), OMB_OK);
+		CHECK_INT(omb_serial_linux_init(&serial, pty.name, &settings), OMB_OK);
 		CHECK_INT(omb_client_open(
 				  &client, &serial.transport,
 				  &(const struct omb_client_settings){.reply_ms = 200}),
@@ -522,7 +522,7 @@ static void a_port_that_is_gone_is_opened_again(void)
 	pty_open(&pty);
 	pty_require(symlink(pty.name, link) == 0, "symlink");
 	client = (struct omb_client){0};
-	CHECK_INT(omb_serial_linux(&serial, link, &fast), OMB_OK);
+	CHECK_INT(omb_serial_linux_init(&serial, link, &fast), OMB_OK);
 	CHECK_INT(omb_client_open(&client, &serial.transport,
 				  &(const struct omb_client_settings){
 					  .reconnect = true, .reply_ms = 50}),
@@ -581,7 +581,7 @@ static void the_times_follow_from_the_settings(void)
 	};
 
 	for (size_t i = 0U; i < sizeof(times) / sizeof(times[0]); i++) {
-		CHECK_INT(omb_serial_linux(&serial, "/dev/none", &times[i].settings),
+		CHECK_INT(omb_serial_linux_init(&serial, "/dev/none", &times[i].settings),
 			  OMB_OK);
 		CHECK_INT(serial.transport.framing, OMB_FRAMING_RTU);
 		CHECK_INT(serial.transport.character_us, times[i].character_us);
@@ -589,8 +589,8 @@ static void the_times_follow_from_the_settings(void)
 		CHECK_INT(serial.transport.piece_gap_us, times[i].piece_gap_us);
 		CHECK(!serial.transport.local_echo);
 	}
-	CHECK_INT(omb_serial_linux(&serial, "/dev/none",
-				   &(const struct omb_serial_settings){.local_echo =
+	CHECK_INT(omb_serial_linux_init(&serial, "/dev/none",
+					&(const struct omb_serial_settings){.local_echo =
 									       true}),
 		  OMB_OK);
 	CHECK(serial.transport.local_echo);
@@ -601,21 +601,21 @@ static void wrong_arguments_are_refused(void)
 	static const struct omb_serial_settings wrong[] = {
 		{.stop_bits = 3U},
 		{.parity = (enum omb_parity)3},
-		{.mode = (enum omb_serial_mode)3},
+		{.direction = (enum omb_direction)3},
 		/* Nobody would call the function. */
 		{.set_direction = count_direction},
-		{.mode = OMB_SERIAL_RS485, .set_direction = count_direction},
+		{.direction = OMB_DIRECTION_DRIVER, .set_direction = count_direction},
 		{.rts_on_send = (enum omb_rts_level)3},
 		{.piece_gap_ms = UINT32_MAX / 1000U + 1U},
-		{.mode = OMB_SERIAL_RS485, .ignores_baud = true},
-		{.mode = OMB_SERIAL_RTS, .ignores_baud = true},
+		{.direction = OMB_DIRECTION_DRIVER, .ignores_baud = true},
+		{.direction = OMB_DIRECTION_LIBRARY, .ignores_baud = true},
 	};
 
-	CHECK_INT(omb_serial_linux(NULL, "/dev/none", NULL), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_serial_linux(&serial, NULL, NULL), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_serial_linux(&serial, "", NULL), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_serial_linux_init(NULL, "/dev/none", NULL), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_serial_linux_init(&serial, NULL, NULL), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_serial_linux_init(&serial, "", NULL), OMB_ERROR_ARGUMENT);
 	for (size_t i = 0U; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
-		CHECK_INT(omb_serial_linux(&serial, "/dev/none", &wrong[i]),
+		CHECK_INT(omb_serial_linux_init(&serial, "/dev/none", &wrong[i]),
 			  OMB_ERROR_ARGUMENT);
 	}
 	client = (struct omb_client){0};
@@ -632,18 +632,18 @@ static void the_name_of_the_device_is_copied(void)
 	client = (struct omb_client){0};
 	pty_require(strlen(pty.name) < sizeof(name), "name");
 	strcpy(name, pty.name);
-	CHECK_INT(omb_serial_linux(&serial, name, &fast), OMB_OK);
+	CHECK_INT(omb_serial_linux_init(&serial, name, &fast), OMB_OK);
 	memset(name, 'x', sizeof(name));
 	CHECK_INT(omb_client_open(&client, &serial.transport, NULL), OMB_OK);
 	end();
 
 	/* The longest name, and one that is longer. */
 	name[OMB_SERIAL_DEVICE_SIZE - 1U] = '\0';
-	CHECK_INT(omb_serial_linux(&serial, name, NULL), OMB_OK);
+	CHECK_INT(omb_serial_linux_init(&serial, name, NULL), OMB_OK);
 	CHECK_INT(strlen(serial.device), OMB_SERIAL_DEVICE_SIZE - 1U);
 	name[OMB_SERIAL_DEVICE_SIZE - 1U] = 'x';
 	name[OMB_SERIAL_DEVICE_SIZE] = '\0';
-	CHECK_INT(omb_serial_linux(&serial, name, NULL), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_serial_linux_init(&serial, name, NULL), OMB_ERROR_ARGUMENT);
 	CHECK(serial.transport.ops == NULL);
 }
 

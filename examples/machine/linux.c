@@ -132,7 +132,7 @@ int main(int argc, char **argv)
 	uint16_t port;
 
 	if (argc == 3 && get_number(argv[2], 0, &port)) {
-		result = omb_tcp_server(&tcp, argv[1], port, entries, CLIENTS + 1U);
+		result = omb_tcp_server_init(&tcp, argv[1], port, entries, CLIENTS + 1U);
 	}
 	if (result == OMB_ERROR_ARGUMENT) {
 		fprintf(stderr,

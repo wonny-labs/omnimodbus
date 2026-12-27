@@ -16,7 +16,7 @@ int main(void)
 	static uint16_t registers[CONFIG_EXAMPLE_QUANTITY];
 	const uint16_t value = (uint16_t)MAX(CONFIG_EXAMPLE_VALUE, 0);
 	enum omb_result result =
-		omb_tcp_client(&tcp, CONFIG_EXAMPLE_ADDRESS, CONFIG_EXAMPLE_PORT);
+		omb_tcp_client_init(&tcp, CONFIG_EXAMPLE_ADDRESS, CONFIG_EXAMPLE_PORT);
 
 	if (result == OMB_OK) {
 		result = write_and_read(&tcp.transport, CONFIG_EXAMPLE_UNIT, CONFIG_EXAMPLE_REGISTER,

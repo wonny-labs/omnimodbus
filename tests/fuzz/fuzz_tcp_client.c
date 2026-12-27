@@ -75,10 +75,10 @@ static void send_reply(uint8_t age, uint64_t gap_us)
 	}
 	server.server_id = &number;
 	server.server_id_length = 1U;
-	length = omb_server_reply(&fake_callbacks, &access,
-				  &request->frame[OMB_TCP_HEADER_LENGTH],
-				  request->length - OMB_TCP_HEADER_LENGTH,
-				  &reply[OMB_TCP_HEADER_LENGTH], OMB_PDU_MAX);
+	length = omb_pdu_answer(&fake_callbacks, &access,
+				&request->frame[OMB_TCP_HEADER_LENGTH],
+				request->length - OMB_TCP_HEADER_LENGTH,
+				&reply[OMB_TCP_HEADER_LENGTH], OMB_PDU_MAX);
 	length = omb_tcp_frame_finish(reply, sizeof(reply), transaction_of(request->frame),
 				      request->frame[6], length);
 	sim_peer_sends(&sim, reply, length, 0U, gap_us);
@@ -245,7 +245,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	const struct omb_client_settings settings = {
 		.reconnect = (setup & 1U) != 0U,
 		.retries = (setup >> 1) % 4U,
-		.reply_gap_ms = (setup & 8U) != 0U ? 50U : 0U,
+		.byte_gap_ms = (setup & 8U) != 0U ? 50U : 0U,
 	};
 
 	sim_init(&sim);

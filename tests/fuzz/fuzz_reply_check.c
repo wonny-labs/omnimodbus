@@ -20,7 +20,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	reply_length = size - request_length;
 	request = exact_copy(data, request_length);
 	reply = exact_copy(&data[request_length], reply_length);
-	result = omb_reply_check(request, request_length, reply, reply_length, &values);
+	result = omb_pdu_reply_check(request, request_length, reply, reply_length, &values);
 	if (values != NULL) {
 		REQUIRE(result == OMB_OK);
 		/* The byte count tells how many values there are, and all of them are inside. */

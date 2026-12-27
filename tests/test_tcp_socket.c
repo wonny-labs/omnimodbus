@@ -86,7 +86,7 @@ static void exchange(int listener, int *peer, uint16_t address)
 static void open_client(const char *host, uint16_t port,
 			const struct omb_client_settings *settings)
 {
-	CHECK_INT(omb_tcp_client(&tcp, host, port), OMB_OK);
+	CHECK_INT(omb_tcp_client_init(&tcp, host, port), OMB_OK);
 	client = (struct omb_client){0};
 	CHECK_INT(omb_client_open(&client, &tcp.transport, settings), OMB_OK);
 }
@@ -95,14 +95,14 @@ static void wrong_arguments_are_refused(void)
 {
 	char name[301];
 
-	CHECK_INT(omb_tcp_client(NULL, "127.0.0.1", 502), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_tcp_client(&tcp, NULL, 502), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_tcp_client(&tcp, "", 502), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_tcp_client(&tcp, "127.0.0.1", 0), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_tcp_client_init(NULL, "127.0.0.1", 502), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_tcp_client_init(&tcp, NULL, 502), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_tcp_client_init(&tcp, "", 502), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_tcp_client_init(&tcp, "127.0.0.1", 0), OMB_ERROR_ARGUMENT);
 	/* Longer than a host name can be, so that no server is asked. */
 	memset(name, 'a', sizeof(name) - 1U);
 	name[sizeof(name) - 1U] = '\0';
-	CHECK_INT(omb_tcp_client(&tcp, name, 502), OMB_ERROR_HOST);
+	CHECK_INT(omb_tcp_client_init(&tcp, name, 502), OMB_ERROR_HOST);
 }
 
 /* A program that does not look at the result gets an error again, not a crash. */
@@ -114,8 +114,8 @@ static void a_failed_preparation_cannot_be_opened(void)
 	memset(name, 'a', sizeof(name) - 1U);
 	name[sizeof(name) - 1U] = '\0';
 	for (unsigned int i = 0U; i < 2U; i++) {
-		CHECK_INT(omb_tcp_client(&tcp, "127.0.0.1", 502), OMB_OK);
-		CHECK(omb_tcp_client(&tcp, i == 0U ? name : "", 502) != OMB_OK);
+		CHECK_INT(omb_tcp_client_init(&tcp, "127.0.0.1", 502), OMB_OK);
+		CHECK(omb_tcp_client_init(&tcp, i == 0U ? name : "", 502) != OMB_OK);
 		CHECK(tcp.transport.ops == NULL);
 		CHECK_INT(omb_tcp_poll_entries(&tcp, &entry, 1), 0);
 		client = (struct omb_client){0};
@@ -189,7 +189,7 @@ static void check_refused(const char *host, uint16_t port)
 {
 	enum omb_result result;
 
-	CHECK_INT(omb_tcp_client(&tcp, host, port), OMB_OK);
+	CHECK_INT(omb_tcp_client_init(&tcp, host, port), OMB_OK);
 	client = (struct omb_client){0};
 	result = omb_client_open(&client, &tcp.transport, NULL);
 	if (result == OMB_OK) {
@@ -243,7 +243,7 @@ static int open_transport(void)
 	int peer;
 	enum omb_result result;
 
-	CHECK_INT(omb_tcp_client(&tcp, "127.0.0.1", port), OMB_OK);
+	CHECK_INT(omb_tcp_client_init(&tcp, "127.0.0.1", port), OMB_OK);
 	tcp.transport.ops->want(&tcp, 0, OMB_WANT_RECEIVE);
 	while ((result = tcp.transport.ops->open(&tcp)) == OMB_PENDING) {
 		tcp.transport.ops->wait(&tcp, now_us() + 1000000U);
@@ -381,7 +381,7 @@ static void no_socket_is_left_open(void)
 		omb_client_close(&client);
 		(void)close(peer);
 		/* Fails at once: a link-local address needs its interface. */
-		CHECK_INT(omb_tcp_client(&tcp, "fe80::1", port), OMB_OK);
+		CHECK_INT(omb_tcp_client_init(&tcp, "fe80::1", port), OMB_OK);
 		client = (struct omb_client){0};
 		CHECK_INT(omb_client_open(&client, &tcp.transport, NULL),
 			  OMB_ERROR_SYSTEM);
@@ -465,7 +465,7 @@ static void an_attempt_that_was_given_up_moves_on_to_the_next_address(void)
 	for (unsigned int i = 0U; i < 2U; i++) {
 		listeners[i] = loopback_listen(AF_INET, &ports[i], 4);
 	}
-	CHECK_INT(omb_tcp_client(&tcp, "127.0.0.1", ports[0]), OMB_OK);
+	CHECK_INT(omb_tcp_client_init(&tcp, "127.0.0.1", ports[0]), OMB_OK);
 	tcp.addresses[1] = tcp.addresses[0];
 	tcp.addresses[1].port = ports[1];
 	tcp.address_count = 2U;
@@ -512,7 +512,7 @@ static void a_silent_address_ends_in_time_and_the_next_try_takes_the_other(void)
 	if (!silent) {
 		printf("       (skipped: this system answers for a full queue)\n");
 	} else {
-		CHECK_INT(omb_tcp_client(&tcp, "127.0.0.1", port), OMB_OK);
+		CHECK_INT(omb_tcp_client_init(&tcp, "127.0.0.1", port), OMB_OK);
 		tcp.addresses[1] = tcp.addresses[0];
 		tcp.addresses[1].port = good_port;
 		tcp.address_count = 2U;

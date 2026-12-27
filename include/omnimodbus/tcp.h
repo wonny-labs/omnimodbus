@@ -50,7 +50,7 @@ typedef struct pollfd omb_pollfd;
  * private. */
 struct omb_tcp {
 	struct omb_transport transport;
-	struct omb_address addresses[OMB_TCP_ADDRESSES]; /* a server uses the first */
+	struct omb_peer_address addresses[OMB_TCP_ADDRESSES]; /* a server uses the first */
 	uint8_t address_count;
 	uint8_t current; /* the address in use, or the next one to try */
 	uint8_t untried; /* addresses left in this attempt */
@@ -73,8 +73,8 @@ struct omb_tcp {
  * omb_client_open() refuses the object. Nothing has to be freed: the only resource is the
  * socket, which omb_client_close() closes. Do not call this function for an object that a
  * client uses. */
-enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host,
-			       uint16_t port);
+enum omb_result omb_tcp_client_init(struct omb_tcp *tcp, const char *host,
+				    uint16_t port);
 
 /* Prepares a server and stores its address; omb_server_open() listens. address is the IPv4
  * or IPv6 address of one interface of this computer, not a name. The server then takes clients only
@@ -96,9 +96,9 @@ enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host,
  * omb_server_open() refuses the object. Nothing has to be freed: the only resources are
  * sockets, which omb_server_close() closes. Do not call this function for an object that a
  * server uses. */
-enum omb_result omb_tcp_server(struct omb_tcp *tcp, const char *address,
-			       uint16_t port, omb_pollfd *entries,
-			       size_t entry_count);
+enum omb_result omb_tcp_server_init(struct omb_tcp *tcp, const char *address,
+				    uint16_t port, omb_pollfd *entries,
+				    size_t entry_count);
 
 /* The port on which a server listens now, or 0 if it does not listen. */
 uint16_t omb_tcp_port(const struct omb_tcp *tcp);

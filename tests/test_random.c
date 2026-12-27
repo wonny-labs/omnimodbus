@@ -205,8 +205,8 @@ static void the_server_answers_random_requests_by_the_rules(void)
 		const uint8_t *copy = guarded_copy(&request_block, request, length);
 		uint8_t *reply = guarded_space(&reply_block, OMB_PDU_MAX);
 		unsigned int calls = server.reads + server.writes;
-		size_t reply_length = omb_server_reply(&fake_callbacks, &access, copy,
-						       length, reply, OMB_PDU_MAX);
+		size_t reply_length = omb_pdu_answer(&fake_callbacks, &access, copy,
+						     length, reply, OMB_PDU_MAX);
 		const uint8_t *data;
 		unsigned int exception;
 
@@ -225,7 +225,7 @@ static void the_server_answers_random_requests_by_the_rules(void)
 		} else {
 			/* The client must accept every reply of the server. */
 			CHECK(reply_length <= OMB_PDU_MAX);
-			CHECK_INT(omb_reply_check(copy, length, reply, reply_length, &data),
+			CHECK_INT(omb_pdu_reply_check(copy, length, reply, reply_length, &data),
 				  OMB_OK);
 		}
 		print_failed_input(i, "request", request, length);
@@ -249,29 +249,29 @@ static size_t random_client_request(uint8_t *request)
 	uint16_t address = (uint16_t)random_below(65537U - quantity);
 
 	if (function <= 4U) {
-		return omb_request_read(request, OMB_PDU_MAX, function, address,
-					quantity);
+		return omb_pdu_build_read(request, OMB_PDU_MAX, function, address,
+					  quantity);
 	}
 	values[0] = (uint16_t)random_below(65536U);
 	if (function == 17U) {
-		return omb_request_report_server_id(request, OMB_PDU_MAX);
+		return omb_pdu_build_report_server_id(request, OMB_PDU_MAX);
 	}
 	if (function == 22U) {
-		return omb_request_mask_write_register(request, OMB_PDU_MAX, address,
-						       values[0],
-						       (uint16_t)random_below(65536U));
+		return omb_pdu_build_mask_write_register(request, OMB_PDU_MAX, address,
+							 values[0],
+							 (uint16_t)random_below(65536U));
 	}
 	if (function == 23U) {
-		return omb_request_write_read_registers(
+		return omb_pdu_build_write_read_registers(
 			request, OMB_PDU_MAX, (uint16_t)random_below(65536U - 121U),
 			(uint16_t)(1U + random_below(121U)), values, address, quantity);
 	}
 	if (function == 5U || function == 15U) {
-		return omb_request_write_coils(request, OMB_PDU_MAX, function,
-					       address, quantity, (const uint8_t *)values);
+		return omb_pdu_build_write_coils(request, OMB_PDU_MAX, function,
+						 address, quantity, (const uint8_t *)values);
 	}
-	return omb_request_write_registers(request, OMB_PDU_MAX, function, address,
-					   quantity, values);
+	return omb_pdu_build_write_registers(request, OMB_PDU_MAX, function, address,
+					     quantity, values);
 }
 
 /* Whether the good reply to a request starts with a byte count. */
@@ -364,7 +364,7 @@ static void random_replies_are_checked_by_the_rules(void)
 		size_t length = random_reply(reply, request);
 		const uint8_t *copy = guarded_copy(&reply_block, reply, length);
 		const uint8_t *data = reply;
-		enum omb_result result = omb_reply_check(
+		enum omb_result result = omb_pdu_reply_check(
 			guarded_copy(&request_block, request, request_length), request_length, copy,
 			length, &data);
 

@@ -14,7 +14,7 @@ static struct fake_server server;
 static struct guarded request_block;
 static struct guarded reply_block;
 static uint8_t *reply;
-static const struct omb_address peer = {4U, {192, 0, 2, 7}, 50123U, 0U};
+static const struct omb_peer_address peer = {4U, {192, 0, 2, 7}, 50123U, 0U};
 
 static void reset(void)
 {
@@ -35,9 +35,9 @@ static size_t handle_with(const struct omb_server_callbacks *callbacks,
 
 	reply = guarded_space(&reply_block, OMB_PDU_MAX);
 	memset(reply, 0xEE, OMB_PDU_MAX);
-	return omb_server_reply(callbacks, &access,
-				guarded_copy(&request_block, request, length), length, reply,
-				OMB_PDU_MAX);
+	return omb_pdu_answer(callbacks, &access,
+			      guarded_copy(&request_block, request, length), length, reply,
+			      OMB_PDU_MAX);
 }
 
 static size_t handle(const uint8_t *request, size_t length)
@@ -648,8 +648,8 @@ static void a_refused_block_write_is_one_call(void)
 	size_t length = make_request(request, 16U, 0U, OMB_WRITE_REGISTERS_MAX);
 
 	reply = guarded_space(&reply_block, OMB_PDU_MAX);
-	CHECK_INT(omb_server_reply(&callbacks, &access, request, length, reply,
-				   OMB_PDU_MAX),
+	CHECK_INT(omb_pdu_answer(&callbacks, &access, request, length, reply,
+				 OMB_PDU_MAX),
 		  sizeof(expected));
 	CHECK_BYTES(reply, expected, sizeof(expected));
 	CHECK_INT(write.calls, 1);
@@ -780,9 +780,9 @@ static size_t handle_own(struct own_function *own, const uint8_t *request, size_
 
 	reply = guarded_space(&reply_block, OMB_PDU_MAX);
 	memset(reply, 0xEE, OMB_PDU_MAX);
-	return omb_server_reply(&callbacks, &access,
-				guarded_copy(&request_block, request, length), length, reply,
-				OMB_PDU_MAX);
+	return omb_pdu_answer(&callbacks, &access,
+			      guarded_copy(&request_block, request, length), length, reply,
+			      OMB_PDU_MAX);
 }
 
 static void the_application_serves_other_function_codes(void)
@@ -898,8 +898,8 @@ static void a_small_reply_buffer_stops_the_request(void)
 	uint8_t small[OMB_PDU_MAX - 1U];
 
 	reset();
-	CHECK_INT(omb_server_reply(&fake_callbacks, &access, request, sizeof(request), small,
-				   sizeof(small)),
+	CHECK_INT(omb_pdu_answer(&fake_callbacks, &access, request, sizeof(request), small,
+				 sizeof(small)),
 		  0);
 	CHECK_INT(server.writes, 0);
 }

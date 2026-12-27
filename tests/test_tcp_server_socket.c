@@ -42,7 +42,7 @@ static enum omb_result open_station(struct station *at, unsigned int number,
 				    struct omb_server_settings settings)
 {
 	enum omb_result result =
-		omb_tcp_server(&at->tcp, address, port, at->entries, ENTRIES);
+		omb_tcp_server_init(&at->tcp, address, port, at->entries, ENTRIES);
 
 	CHECK_INT(result, OMB_OK);
 	for (unsigned int i = 0U; i < REGISTERS; i++) {
@@ -143,17 +143,17 @@ static void wrong_arguments_are_refused(void)
 						     .connections = station.connections,
 						     .connection_count = CONNECTIONS};
 
-	CHECK_INT(omb_tcp_server(NULL, "127.0.0.1", 0, station.entries, ENTRIES),
+	CHECK_INT(omb_tcp_server_init(NULL, "127.0.0.1", 0, station.entries, ENTRIES),
 		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_tcp_server(&station.tcp, "127.0.0.1", 0, NULL, ENTRIES),
+	CHECK_INT(omb_tcp_server_init(&station.tcp, "127.0.0.1", 0, NULL, ENTRIES),
 		  OMB_ERROR_ARGUMENT);
 	/* One entry is for listening. */
-	CHECK_INT(omb_tcp_server(&station.tcp, "127.0.0.1", 0, station.entries, 0),
+	CHECK_INT(omb_tcp_server_init(&station.tcp, "127.0.0.1", 0, station.entries, 0),
 		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_tcp_server(&station.tcp, "127.0.0.1", 0, station.entries, 1),
+	CHECK_INT(omb_tcp_server_init(&station.tcp, "127.0.0.1", 0, station.entries, 1),
 		  OMB_ERROR_ARGUMENT);
 	for (size_t i = 0U; i < sizeof(bad) / sizeof(bad[0]); i++) {
-		CHECK_INT(omb_tcp_server(&station.tcp, bad[i], 0, station.entries, ENTRIES),
+		CHECK_INT(omb_tcp_server_init(&station.tcp, bad[i], 0, station.entries, ENTRIES),
 			  OMB_ERROR_ARGUMENT);
 		CHECK(station.tcp.transport.ops == NULL);
 		CHECK_INT(omb_tcp_poll_entries(&station.tcp, NULL, 0), 0);
@@ -164,16 +164,16 @@ static void wrong_arguments_are_refused(void)
 			  OMB_ERROR_ARGUMENT);
 	}
 	/* As many clients as entries leave none for listening. */
-	CHECK_INT(omb_tcp_server(&station.tcp, "127.0.0.1", 0, station.entries, CONNECTIONS),
+	CHECK_INT(omb_tcp_server_init(&station.tcp, "127.0.0.1", 0, station.entries, CONNECTIONS),
 		  OMB_OK);
 	CHECK_INT(omb_server_open(&station.server, &station.tcp.transport, &settings),
 		  OMB_ERROR_ARGUMENT);
 	CHECK_INT(omb_server_step(&station.server), OMB_ERROR_ARGUMENT);
 }
 
-static struct omb_address seen;
+static struct omb_peer_address seen;
 
-static bool look_at_client(void *context, const struct omb_address *peer)
+static bool look_at_client(void *context, const struct omb_peer_address *peer)
 {
 	(void)context;
 	seen = *peer;
@@ -213,8 +213,8 @@ static void serves_ipv4_and_ipv6_and_knows_the_client(void)
 			open_station(&station, 1U, hosts[i].address, 0U,
 				     (struct omb_server_settings){.accept = look_at_client}),
 			OMB_OK);
-		CHECK_INT(omb_tcp_client(&tcp, hosts[i].address,
-					 omb_tcp_port(&station.tcp)),
+		CHECK_INT(omb_tcp_client_init(&tcp, hosts[i].address,
+					      omb_tcp_port(&station.tcp)),
 			  OMB_OK);
 		CHECK_INT(omb_client_open(&client, &tcp.transport, NULL), OMB_OK);
 		CHECK_INT(omb_client_start(&client, &read), OMB_OK);
@@ -329,12 +329,12 @@ static uint64_t time_of_wait(uint64_t limit_us)
 static void a_wait_ends_with_a_wanted_event_or_the_time(void)
 {
 	const struct omb_transport_ops *ops;
-	struct omb_address address;
+	struct omb_peer_address address;
 	struct omb_received received;
 	uint8_t bytes[4];
 	int peers[2];
 
-	CHECK_INT(omb_tcp_server(&station.tcp, "127.0.0.1", 0, station.entries, ENTRIES),
+	CHECK_INT(omb_tcp_server_init(&station.tcp, "127.0.0.1", 0, station.entries, ENTRIES),
 		  OMB_OK);
 	ops = station.tcp.transport.ops;
 	if (ops == NULL) {
@@ -577,7 +577,7 @@ static void more_entries_than_poll_takes_are_an_error(void)
 	low = limit;
 	low.rlim_cur = 200;
 	loopback_require(setrlimit(RLIMIT_NOFILE, &low) == 0, "setrlimit");
-	CHECK_INT(omb_tcp_server(&station.tcp, "127.0.0.1", 0, many, 300), OMB_OK);
+	CHECK_INT(omb_tcp_server_init(&station.tcp, "127.0.0.1", 0, many, 300), OMB_OK);
 	station.server = (struct omb_server){0};
 	CHECK_INT(omb_server_open(&station.server, &station.tcp.transport, &settings),
 		  OMB_ERROR_SYSTEM);
@@ -673,8 +673,8 @@ static void one_thread_runs_four_clients_and_four_servers(void)
 			  OMB_OK);
 	}
 	for (unsigned int i = 0U; i < PAIRS; i++) {
-		CHECK_INT(omb_tcp_client(&masters[i].tcp, "127.0.0.1",
-					 omb_tcp_port(&stations[i].tcp)),
+		CHECK_INT(omb_tcp_client_init(&masters[i].tcp, "127.0.0.1",
+					      omb_tcp_port(&stations[i].tcp)),
 			  OMB_OK);
 		CHECK_INT(omb_client_open(&masters[i].client, &masters[i].tcp.transport,
 					  NULL),

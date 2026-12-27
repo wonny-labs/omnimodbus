@@ -65,8 +65,8 @@ static void answer(struct sim *peer, const uint8_t *frame, size_t length)
 	(void)peer;
 	CHECK_INT(omb_rtu_reply_check(frame, length, frame[0], &pdu, &pdu_length),
 		  frame[0] == 0U ? OMB_ERROR_UNIT_MISMATCH : OMB_OK);
-	length = omb_server_reply(&fake_callbacks, &access, &frame[1], length - 3U, reply,
-				  sizeof(reply));
+	length = omb_pdu_answer(&fake_callbacks, &access, &frame[1], length - 3U, reply,
+				sizeof(reply));
 	if (frame[0] != OMB_RTU_BROADCAST) {
 		slave_sends(frame[0], reply, length);
 	}

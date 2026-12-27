@@ -103,47 +103,47 @@ enum omb_result {
  * gives "unknown result". The words may change in a later release; compare results, not texts. */
 const char *omb_result_text(enum omb_result result);
 
-/* The functions omb_request_*() build a request PDU and return its length, or 0 when the
+/* The functions omb_pdu_build_*() build a request PDU and return its length, or 0 when the
  * function code does not fit the call, the quantity or address range is not valid, or the PDU does
  * not fit into size. The bits or registers to write must not overlap the PDU. */
 
 /* Codes 1 to 4. */
-size_t omb_request_read(uint8_t *pdu, size_t size, uint8_t function, uint16_t address,
-			uint16_t quantity);
+size_t omb_pdu_build_read(uint8_t *pdu, size_t size, uint8_t function, uint16_t address,
+			  uint16_t quantity);
 
 /* Codes 5 (quantity 1) and 15. */
-size_t omb_request_write_coils(uint8_t *pdu, size_t size, uint8_t function, uint16_t address,
-			       uint16_t quantity, const uint8_t *bits);
+size_t omb_pdu_build_write_coils(uint8_t *pdu, size_t size, uint8_t function, uint16_t address,
+				 uint16_t quantity, const uint8_t *bits);
 
 /* Codes 6 (quantity 1) and 16. */
-size_t omb_request_write_registers(uint8_t *pdu, size_t size, uint8_t function,
-				   uint16_t address, uint16_t quantity,
-				   const uint16_t *registers);
+size_t omb_pdu_build_write_registers(uint8_t *pdu, size_t size, uint8_t function,
+				     uint16_t address, uint16_t quantity,
+				     const uint16_t *registers);
 
 /* Code 17. */
-size_t omb_request_report_server_id(uint8_t *pdu, size_t size);
+size_t omb_pdu_build_report_server_id(uint8_t *pdu, size_t size);
 
 /* Code 22. The server keeps the bits of the register that are set in and_mask and takes the others
  * from or_mask: (register AND and_mask) OR (or_mask AND NOT and_mask). */
-size_t omb_request_mask_write_register(uint8_t *pdu, size_t size, uint16_t address,
-				       uint16_t and_mask, uint16_t or_mask);
+size_t omb_pdu_build_mask_write_register(uint8_t *pdu, size_t size, uint16_t address,
+					 uint16_t and_mask, uint16_t or_mask);
 
 /* Code 23. The server writes first and then reads. The write takes 1 to
  * OMB_WRITE_READ_REGISTERS_WRITE_MAX registers, the read 1 to OMB_READ_REGISTERS_MAX. */
-size_t omb_request_write_read_registers(uint8_t *pdu, size_t size, uint16_t write_address,
-					uint16_t write_quantity, const uint16_t *registers,
-					uint16_t read_address, uint16_t read_quantity);
+size_t omb_pdu_build_write_read_registers(uint8_t *pdu, size_t size, uint16_t write_address,
+					  uint16_t write_quantity, const uint16_t *registers,
+					  uint16_t read_address, uint16_t read_quantity);
 
-/* Checks a reply PDU against the request PDU that was sent, one that omb_request_*() built.
+/* Checks a reply PDU against the request PDU that was sent, one that omb_pdu_build_*() built.
  *
  * For a successful read (codes 1 to 4, 17 and 23), *data points to the values inside the reply;
  * otherwise it is NULL. They are exactly as many as the request asks for. For code 17, they are the
  * reply_length - 2 bytes, at least 1, of the server ID, the run indicator and any additional data;
  * how they divide depends on the device (APS 6.13). Copy coils with omb_copy_bits(), because
  * a device may set the unused bits. An exception reply returns its exception code. */
-enum omb_result omb_reply_check(const uint8_t *request, size_t request_length,
-				const uint8_t *reply, size_t reply_length,
-				const uint8_t **data);
+enum omb_result omb_pdu_reply_check(const uint8_t *request, size_t request_length,
+				    const uint8_t *reply, size_t reply_length,
+				    const uint8_t **data);
 
 /* Copies quantity bits and clears the unused bits of the last byte. The quantity may be 65536. */
 void omb_copy_bits(uint8_t *to, const uint8_t *from, size_t quantity);
@@ -159,7 +159,7 @@ enum omb_table {
 };
 
 /* The address of a TCP client. */
-struct omb_address {
+struct omb_peer_address {
 	uint8_t family;    /* 4 or 6 */
 	uint8_t bytes[16]; /* network byte order; 4 are used for IPv4 */
 	uint16_t port;
@@ -171,11 +171,11 @@ struct omb_address {
 struct omb_access {
 	void *context; /* of the application */
 	uint8_t unit;  /* from the frame of the request; 0 is a broadcast on a serial line */
-	const struct omb_address *peer; /* NULL on a serial line */
+	const struct omb_peer_address *peer; /* NULL on a serial line */
 };
 
 /* The data of a server. Each callback gets the omb_access that the caller gave to
- * omb_server_reply(). Each call has a quantity of at least 1, stays inside the quantities
+ * omb_pdu_answer(). Each call has a quantity of at least 1, stays inside the quantities
  * above and inside the addresses 0 to 65535. A caller whose table has fewer addresses refuses the
  * others itself.
  *
@@ -239,9 +239,9 @@ struct omb_server_callbacks {
  *
  * Codes 22 and 23 read and write in several callbacks: a caller whose tables have other users holds
  * its lock during the whole call, which never waits. */
-size_t omb_server_reply(const struct omb_server_callbacks *callbacks,
-			const struct omb_access *access, const uint8_t *request,
-			size_t request_length, uint8_t *reply, size_t reply_size);
+size_t omb_pdu_answer(const struct omb_server_callbacks *callbacks,
+		      const struct omb_access *access, const uint8_t *request,
+		      size_t request_length, uint8_t *reply, size_t reply_size);
 
 #ifdef __cplusplus
 }

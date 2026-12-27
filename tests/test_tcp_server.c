@@ -121,7 +121,7 @@ static bool has_reply(const struct sim_peer *peer, uint16_t transaction, uint8_t
 static struct {
 	unsigned int calls;
 	struct omb_access access;
-	struct omb_address peer;
+	struct omb_peer_address peer;
 } seen;
 
 static enum omb_result look_at_access(const struct omb_access *access,
@@ -347,7 +347,7 @@ static void the_gap_limit_counts_from_byte_to_byte(void)
 	struct sim_peer *peer;
 	uint64_t start;
 
-	begin(2, &(const struct omb_server_settings){.message_gap_ms = 100});
+	begin(2, &(const struct omb_server_settings){.byte_gap_ms = 100});
 	peer = connect_peer(0);
 	make_request(request, 1, 1);
 	sim_peer_sends(&sim, peer, request, sizeof(request), 0U, 90U * MS);
@@ -427,7 +427,7 @@ static void what_has_arrived_counts_also_after_the_limit(void)
 	uint8_t request[REQUEST_LEN];
 	struct sim_peer *peer;
 
-	begin(2, &(const struct omb_server_settings){.idle_ms = 500, .message_gap_ms = 100});
+	begin(2, &(const struct omb_server_settings){.idle_ms = 500, .byte_gap_ms = 100});
 	peer = connect_peer(0);
 	make_request(request, 3, 3);
 	sim_peer_sends(&sim, peer, request, 6, 0U, 0U);
@@ -548,10 +548,10 @@ static void a_working_client_keeps_its_place(void)
 	omb_server_close(&server);
 }
 
-static struct omb_address refused_address;
+static struct omb_peer_address refused_address;
 static unsigned int accept_calls;
 
-static bool refuse_one(void *context, const struct omb_address *peer)
+static bool refuse_one(void *context, const struct omb_peer_address *peer)
 {
 	CHECK(context == &tables);
 	accept_calls++;
@@ -718,12 +718,12 @@ static void a_fault_of_the_listener_is_the_result_and_the_clients_go_on(void)
 
 static struct {
 	unsigned int count;
-	struct omb_address peers[8];
+	struct omb_peer_address peers[8];
 	enum omb_result reasons[8];
 	bool was_closed; /* each connection was closed before its notice */
 } lost;
 
-static void note_closed(void *context, const struct omb_address *peer, enum omb_result reason)
+static void note_closed(void *context, const struct omb_peer_address *peer, enum omb_result reason)
 {
 	CHECK(context == &tables);
 	for (unsigned int i = 0U; i < SIM_PEERS; i++) {
@@ -814,7 +814,7 @@ static void a_client_that_loses_its_place_is_told_and_a_refused_one_is_not(void)
 
 static bool is_peer(size_t channel, unsigned int number)
 {
-	const struct omb_address *peer = omb_server_peer(&server, channel);
+	const struct omb_peer_address *peer = omb_server_peer(&server, channel);
 
 	return peer != NULL && peer->family == 4U && peer->port == sim.peers[number].address.port;
 }

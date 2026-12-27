@@ -11,7 +11,7 @@
 /* The bytes of one number on the line, in each order; the letters are 0xA1 for A, 0xB2 for B, 0xC3
  * for C and so on. */
 static const struct {
-	enum omb_order order;
+	enum omb_byte_order order;
 	uint8_t bytes[4];
 } numbers_32[] = {
 	{OMB_ORDER_ABCD, {0xA1, 0xB2, 0xC3, 0xD4}},
@@ -21,7 +21,7 @@ static const struct {
 };
 
 static const struct {
-	enum omb_order order;
+	enum omb_byte_order order;
 	uint8_t bytes[8];
 } numbers_64[] = {
 	{OMB_ORDER_ABCD, {0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6, 0x07, 0x18}},
@@ -32,7 +32,7 @@ static const struct {
 
 /* -118.625 is -1.853515625 * 2^6: sign 1, exponent 6 + 127 = 0x85, fraction 0x6D4000. */
 static const struct {
-	enum omb_order order;
+	enum omb_byte_order order;
 	uint8_t bytes[4];
 } floats[] = {
 	{OMB_ORDER_ABCD, {0xC2, 0xED, 0x40, 0x00}},
@@ -46,8 +46,8 @@ static void check_line(const uint16_t *registers, uint16_t quantity, const uint8
 {
 	uint8_t pdu[32] = {0};
 
-	CHECK_INT(omb_request_write_registers(pdu, sizeof(pdu), 16U, 0U, quantity,
-					      registers),
+	CHECK_INT(omb_pdu_build_write_registers(pdu, sizeof(pdu), 16U, 0U, quantity,
+						registers),
 		  6U + 2U * quantity);
 	CHECK_BYTES(&pdu[6], bytes, 2U * quantity);
 }

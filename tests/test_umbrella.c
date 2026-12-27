@@ -37,9 +37,9 @@ static void one_include_is_enough(void)
 	static struct omb_tcp tcp;
 	static struct omb_serial serial;
 
-	CHECK_INT(omb_tcp_client(&tcp, NULL, OMB_TCP_PORT),
+	CHECK_INT(omb_tcp_client_init(&tcp, NULL, OMB_TCP_PORT),
 		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_serial_linux(&serial, NULL, NULL), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_serial_linux_init(&serial, NULL, NULL), OMB_ERROR_ARGUMENT);
 #endif
 }
 

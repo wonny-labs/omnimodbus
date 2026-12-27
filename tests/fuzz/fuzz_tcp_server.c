@@ -40,7 +40,7 @@ static void end_request(void *context)
 	lock.held = false;
 }
 
-static bool accept_most(void *context, const struct omb_address *peer)
+static bool accept_most(void *context, const struct omb_peer_address *peer)
 {
 	REQUIRE(context == &data_of_server && peer->family == 4U);
 	return peer->bytes[3] != 7U;
@@ -183,7 +183,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		.accept = accept_most,
 		.begin = begin_request,
 		.end = end_request,
-		.message_gap_ms = (setup & 4U) != 0U ? 50U : 0U,
+		.byte_gap_ms = (setup & 4U) != 0U ? 50U : 0U,
 		.idle_ms = (setup & 8U) != 0U ? 700U : 0U,
 		.replace_idle_ms = (setup & 16U) != 0U ? 1U : 0U,
 		.trace = check_trace,

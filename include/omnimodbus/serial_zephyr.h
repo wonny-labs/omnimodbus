@@ -28,17 +28,16 @@
 extern "C" {
 #endif
 
-/* Whether the UART driver switches an RS-485 transceiver between sending and receiving. The names do
- * not say which line it is: RS-485 with a transceiver on GPIOs needs OMB_SERIAL_RS232.
+/* Who switches an RS-485 transceiver between sending and receiving.
  *
- * The wrong mode: if nobody switches the transceiver, requests end with OMB_ERROR_TIMEOUT. If
+ * The wrong choice: if nobody switches the transceiver, requests end with OMB_ERROR_TIMEOUT. If
  * the driver refuses to switch, opening the port returns OMB_ERROR_NOT_SUPPORTED. */
-enum omb_serial_mode {
-	/* The driver does not switch: RS-232, or RS-485 with a transceiver that switches by itself or
-	 * that the library switches with the GPIOs below. */
-	OMB_SERIAL_RS232,
-	/* The driver switches the direction (UART_CFG_FLOW_CTRL_RS485). Many drivers cannot do this. */
-	OMB_SERIAL_RS485,
+enum omb_direction {
+	/* The library, if driver_enable or receiver_enable below names a GPIO. Otherwise the
+	 * transceiver switches by itself, or there is nothing to switch, as with RS-232. */
+	OMB_DIRECTION_AUTOMATIC,
+	/* The UART driver (UART_CFG_FLOW_CTRL_RS485). Many drivers cannot do this. */
+	OMB_DIRECTION_DRIVER,
 };
 
 /* Initialise it with zeros and by member name: 0 always means the default. All devices on the line
@@ -47,12 +46,12 @@ struct omb_serial_settings {
 	uint32_t baud;          /* 19200; any rate that the driver accepts */
 	enum omb_parity parity; /* even */
 	uint8_t stop_bits;      /* 1 or 2: 1. Without parity, the specification asks for 2 */
-	enum omb_serial_mode mode;
+	enum omb_direction direction; /* OMB_DIRECTION_AUTOMATIC */
 
 	/* The pins of an RS-485 transceiver, for example from GPIO_DT_SPEC_GET(); without a port, there
-	 * is no such pin. Only for OMB_SERIAL_RS232. The driver enable (DE) is active while the
-	 * port sends, and the receiver enable (RE) while it does not. RE of most transceivers needs
-	 * GPIO_ACTIVE_LOW in the devicetree. The pins are set in interrupts, so a GPIO expander on I2C
+	 * is no such pin. Only for OMB_DIRECTION_AUTOMATIC. The driver enable (DE) is active while
+	 * the port sends, and the receiver enable (RE) while it does not. RE of most transceivers
+	 * needs GPIO_ACTIVE_LOW in the devicetree. The pins are set in interrupts, so a GPIO expander on I2C
 	 * or SPI does not work.
 	 *
 	 * The port stops sending when uart_irq_tx_complete() of the driver says that all has left. If
@@ -132,7 +131,7 @@ struct omb_serial {
  * A driver without uart_configure(), or a program without CONFIG_UART_USE_RUNTIME_CONFIGURE, leaves
  * the line as the devicetree sets it. If the driver tells the settings, they must be equal to those
  * given here. If it does not, nothing checks them, so give the same: the library takes the silence
- * from them. OMB_SERIAL_RS485 is then not supported.
+ * from them. OMB_DIRECTION_DRIVER is then not supported.
  *
  * The driver tells the library about parity, framing and overrun errors with uart_err_check(). Only the
  * checksum protects a frame if the driver has no such function, or without
@@ -164,9 +163,9 @@ struct omb_serial {
  * omb_server_open() refuse the object. Nothing has to be freed: omb_client_close() or
  * omb_server_close() closes the port. Do not call this function for an object that a client or
  * server uses. */
-enum omb_result omb_serial_zephyr(struct omb_serial *serial,
-				  const struct device *uart,
-				  const struct omb_serial_settings *settings);
+enum omb_result omb_serial_zephyr_init(struct omb_serial *serial,
+				       const struct device *uart,
+				       const struct omb_serial_settings *settings);
 
 #ifdef CONFIG_OMNIMODBUS_SERIAL_POLL
 /* For an own event loop: fills the entry of zsock_poll() with what the port waits for now, and returns

@@ -32,7 +32,7 @@ static void before(void *fixture)
 	line_reset();
 	line_driver.fast_character_us = CHARACTER_US;
 	line_driver.can_complete = false;
-	zassert_equal(omb_serial_zephyr(&serial, line_uart, &settings), OMB_OK);
+	zassert_equal(omb_serial_zephyr_init(&serial, line_uart, &settings), OMB_OK);
 	zassert_equal(serial.transport.ops->open(&serial), OMB_OK);
 }
 

@@ -45,7 +45,7 @@ union omb_server_input {
 /* The place for one client, or for the serial line. The members are private. */
 struct omb_server_connection {
 	int phase;
-	struct omb_address peer;
+	struct omb_peer_address peer;
 	union omb_server_input input;
 	bool in_message; /* the decoder holds the first part of a frame */
 	uint64_t message_start_us;
@@ -105,7 +105,7 @@ struct omb_server_settings {
 
 	/* TCP: whether a new client may connect. Refuse it by its address, before anything is read from
 	 * it: return false. Without this function, every client may. */
-	bool (*accept)(void *context, const struct omb_address *peer);
+	bool (*accept)(void *context, const struct omb_peer_address *peer);
 	/* TCP: a client that had a place has lost its connection, for example to put outputs in a safe
 	 * state. Called once for each such client, after its connection is closed, and not for one that
 	 * was refused. The address is valid only during the call. The reason:
@@ -120,7 +120,7 @@ struct omb_server_settings {
 	 *
 	 * The function must not call this server, also not omb_server_close(). It is called outside
 	 * begin and end below: if other threads use the data that it changes, it takes their lock. */
-	void (*closed)(void *context, const struct omb_address *peer, enum omb_result reason);
+	void (*closed)(void *context, const struct omb_peer_address *peer, enum omb_result reason);
 	/* Called before and after the callbacks of one request, always in pairs. The place for a lock,
 	 * if other threads use the same data: no other thread then sees half of a write. */
 	void (*begin)(void *context);
@@ -128,7 +128,7 @@ struct omb_server_settings {
 
 	/* TCP: from one byte of a request to the next: no limit. On a serial line, the transport has
 	 * this limit. */
-	uint32_t message_gap_ms;
+	uint32_t byte_gap_ms;
 	/* TCP: from the first to the last byte of a request: 5000. */
 	uint32_t whole_message_ms;
 	/* To send a reply, so for a client to take all of it: 5000. The time starts with the reply,
@@ -219,7 +219,7 @@ uint64_t omb_server_deadline(const struct omb_server *server);
  * are 0 to connection_count - 1, as in a trace; any other gives NULL, and so do a serial line and a
  * server that is not open. This is what the server knew at its last step. The address is valid until
  * the next step, run or close. */
-const struct omb_address *omb_server_peer(const struct omb_server *server, size_t channel);
+const struct omb_peer_address *omb_server_peer(const struct omb_server *server, size_t channel);
 
 /* Data in arrays. The first member of the array has the address start; a request for an address
  * outside gets exception 2 (illegal data address). A table with a count of 0 does not exist: a

@@ -15,7 +15,7 @@ The library uses Zephyr's own socket calls, so your program does not need `CONFI
 
 If other parts of the program use sockets, add theirs, too. With your own event loop, `CONFIG_ZVFS_POLL_MAX` counts all entries of one `zsock_poll()` call, and an entry that waits for sending and receiving counts twice.
 
-- **Host names** need `CONFIG_DNS_RESOLVER` and the address of a name server. The lookup in `omb_tcp_client()` ends after about 5 s. Without the resolver, or with offloaded sockets such as those of the simulator, use addresses in numbers. If several threads look up names at the same time, raise `CONFIG_DNS_NUM_CONCUR_QUERIES`: with the default of 1, the second one gets `OMB_ERROR_SYSTEM` with `EAGAIN`.
+- **Host names** need `CONFIG_DNS_RESOLVER` and the address of a name server. The lookup in `omb_tcp_client_init()` ends after about 5 s. Without the resolver, or with offloaded sockets such as those of the simulator, use addresses in numbers. If several threads look up names at the same time, raise `CONFIG_DNS_NUM_CONCUR_QUERIES`: with the default of 1, the second one gets `OMB_ERROR_SYSTEM` with `EAGAIN`.
 - **Address with an interface**, such as `fe80::1%1`: the part after `%` is the number or the exact name of the interface.
 - **Lost peers:** `CONFIG_NET_TCP_KEEPALIVE=y` lets the network find a peer that has gone without a word. The library then switches this on for each connection.
 - **Short waits:** set `CONFIG_NET_TCP_PKT_ALLOC_TIMEOUT=10`; [Exception 2](event-loop.md#exception-2-tcp-on-zephyr-without-a-free-network-buffer) says why.
@@ -38,7 +38,7 @@ Everything on the page about the [serial line](serial-line.md) holds, but the po
 };
 ```
 
-This function takes the place of `omb_serial_linux()`; the calls that follow are the same:
+This function takes the place of `omb_serial_linux_init()`; the calls that follow are the same:
 
 ```c
 #include <omnimodbus/serial_zephyr.h>
@@ -51,13 +51,13 @@ enum omb_result prepare(struct omb_serial *serial)
 		.receiver_enable = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), receiver_enable_gpios),
 	};
 
-	return omb_serial_zephyr(serial, DEVICE_DT_GET(DT_NODELABEL(uart1)), &line);
+	return omb_serial_zephyr_init(serial, DEVICE_DT_GET(DT_NODELABEL(uart1)), &line);
 }
 ```
 
 - **Settings:** `CONFIG_SERIAL`, `CONFIG_UART_INTERRUPT_DRIVEN`, and `CONFIG_GPIO` for the pins. The console must use another UART.
-- **RS-485 with pins:** keep the default mode, `OMB_SERIAL_RS232`, although the line is RS-485: the mode says only whether the UART driver switches the direction, and here the library does. Leave out a pin that your transceiver does not have, or both if it switches by itself. If the pins are missing or wrong, every request ends with `OMB_ERROR_TIMEOUT`. The pins change in interrupts, so they cannot be on an expander behind I2C or SPI.
-- **RS-485 by the UART driver:** set `mode` to `OMB_SERIAL_RS485` and give no pins; with pins, `omb_serial_zephyr()` returns `OMB_ERROR_ARGUMENT`. Few drivers can do this. If yours refuses it, opening the port returns `OMB_ERROR_NOT_SUPPORTED`.
+- **RS-485 with pins:** name them and keep the default, `OMB_DIRECTION_AUTOMATIC`. The library then switches the direction. Leave out a pin that your transceiver does not have, or both if it switches by itself. If the pins are missing or wrong, every request ends with `OMB_ERROR_TIMEOUT`. The pins change in interrupts, so they cannot be on an expander behind I2C or SPI.
+- **RS-485 by the UART driver:** set `direction` to `OMB_DIRECTION_DRIVER` and give no pins; with pins, `omb_serial_zephyr_init()` returns `OMB_ERROR_ARGUMENT`. Few drivers can do this. If yours refuses it, opening the port returns `OMB_ERROR_NOT_SUPPORTED`.
 - **Echo:** with a receiver enable, the receiver is off while the port sends, so `local_echo` is refused together with it.
 - **Clock:** above 19200 baud, a frame ends after 1.75 ms of silence. Set `CONFIG_SYS_CLOCK_TICKS_PER_SEC` to 2000 or more. With fewer ticks, replies come later.
 - **Drivers for the PL011 and Ambiq:** with too few kernel ticks, the call that sends waits; see [exception 3](event-loop.md#exception-3-a-serial-line-on-zephyr-with-a-pl011-or-ambiq-uart).

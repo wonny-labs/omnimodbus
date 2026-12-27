@@ -53,7 +53,7 @@ size_t omb_rtu_frame_finish(uint8_t *frame, size_t size, uint8_t unit, uint8_t u
  * (MSL 2.4.1); report this code if no valid reply follows.
  *
  * After OMB_ERROR_FRAME_TOO_LONG, OMB_ERROR_MALFORMED or OMB_ERROR_CHECKSUM,
- * and also when omb_reply_check() then returns OMB_ERROR_FUNCTION_MISMATCH or
+ * and also when omb_pdu_reply_check() then returns OMB_ERROR_FUNCTION_MISMATCH or
  * OMB_ERROR_MALFORMED, send nothing until the response time-out of the failed request has
  * passed; until then, the caller may go on waiting for its reply. The bytes may have come before
  * the reply, and RTU has no transaction identifier: the reply that comes after a new request would
@@ -85,8 +85,7 @@ enum omb_rtu_line {
 
 /* A request for a slave. */
 struct omb_rtu_request {
-	uint8_t unit; /* of this slave, or OMB_RTU_BROADCAST: carry it out and send no
-	               * reply */
+	uint8_t unit; /* of this slave, or OMB_RTU_BROADCAST: carry it out and send no reply */
 	const uint8_t *pdu; /* inside the received bytes */
 	size_t pdu_length;
 };

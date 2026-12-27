@@ -6,7 +6,7 @@ For a developer whose client or master must go on when a device is slow, away or
 
 ## What the result says
 
-Every request returns an `enum omb_result`, and so do `omb_tcp_client()` and `omb_client_open()`. `omb_result_text()` has a text for it. Before you send a write again, read [Was the write carried out?](#was-the-write-carried-out)
+Every request returns an `enum omb_result`, and so do `omb_tcp_client_init()` and `omb_client_open()`. `omb_result_text()` has a text for it. Before you send a write again, read [Was the write carried out?](#was-the-write-carried-out)
 
 | Result | Meaning | What to do |
 |---|---|---|
@@ -23,7 +23,7 @@ Every request returns an `enum omb_result`, and so do `omb_tcp_client()` and `om
 | `OMB_ERROR_SYSTEM` | A call of the system failed, for example because nobody listens | Read the `errno` value in `tcp.transport.system_error`, or `serial.transport.system_error`; then connect again |
 | `OMB_ERROR_NOT_SUPPORTED` | The driver of the serial port cannot do what the settings ask for | Change the [settings of the line](serial-line.md#master) |
 | `OMB_ERROR_CHECKSUM`, `OMB_ERROR_LINE` | Serial line: the reply is damaged | Try again. If it happens often, check the settings of the line, the wiring and `local_echo` |
-| `OMB_ERROR_HOST` | `omb_tcp_client()` did not find the host name | Check the name and the name server, or give the address in numbers. On Zephyr, a name needs [`CONFIG_DNS_RESOLVER`](zephyr.md#tcp) |
+| `OMB_ERROR_HOST` | `omb_tcp_client_init()` did not find the host name | Check the name and the name server, or give the address in numbers. On Zephyr, a name needs [`CONFIG_DNS_RESOLVER`](zephyr.md#tcp) |
 | Any other | The reply is wrong | Try again. If it happens always, look at the frames with a [trace](#look-at-the-frames) |
 
 The [API reference](api.md#results) lists all results.

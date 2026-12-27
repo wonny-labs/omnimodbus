@@ -53,7 +53,7 @@ void open_slave(const struct omb_serial_settings *settings)
 		.request_age_ms = request_age_ms,
 	};
 
-	zassert_equal(omb_serial_zephyr(&serial, line_uart, settings), OMB_OK);
+	zassert_equal(omb_serial_zephyr_init(&serial, line_uart, settings), OMB_OK);
 	zassert_equal(omb_server_open(&server, &serial.transport, &all), OMB_OK,
 		      "errno %d", serial.transport.system_error);
 	serve(10U);
@@ -63,7 +63,7 @@ void open_master(const struct omb_serial_settings *settings)
 {
 	const struct omb_client_settings all = {.reply_ms = 300U};
 
-	zassert_equal(omb_serial_zephyr(&serial, line_uart, settings), OMB_OK);
+	zassert_equal(omb_serial_zephyr_init(&serial, line_uart, settings), OMB_OK);
 	zassert_equal(omb_client_open(&client, &serial.transport, &all), OMB_OK);
 }
 
@@ -174,18 +174,18 @@ ZTEST(serial, test_header_in_cpp)
 
 static enum omb_result prepare(const struct omb_serial_settings settings)
 {
-	return omb_serial_zephyr(&serial, line_uart, &settings);
+	return omb_serial_zephyr_init(&serial, line_uart, &settings);
 }
 
 ZTEST(serial, test_wrong_arguments)
 {
-	zassert_equal(omb_serial_zephyr(NULL, line_uart, NULL), OMB_ERROR_ARGUMENT);
-	zassert_equal(omb_serial_zephyr(&serial, NULL, NULL), OMB_ERROR_ARGUMENT);
+	zassert_equal(omb_serial_zephyr_init(NULL, line_uart, NULL), OMB_ERROR_ARGUMENT);
+	zassert_equal(omb_serial_zephyr_init(&serial, NULL, NULL), OMB_ERROR_ARGUMENT);
 	zassert_equal(prepare((struct omb_serial_settings){.stop_bits = 3U}),
 		      OMB_ERROR_ARGUMENT);
 	zassert_equal(prepare((struct omb_serial_settings){.parity = 3}),
 		      OMB_ERROR_ARGUMENT);
-	zassert_equal(prepare((struct omb_serial_settings){.mode = 2}),
+	zassert_equal(prepare((struct omb_serial_settings){.direction = 2}),
 		      OMB_ERROR_ARGUMENT);
 	zassert_equal(prepare((struct omb_serial_settings){.piece_gap_ms = UINT32_MAX}),
 		      OMB_ERROR_ARGUMENT);
@@ -197,7 +197,8 @@ ZTEST(serial, test_wrong_arguments)
 		      OMB_ERROR_ARGUMENT);
 	/* Either the driver switches the transceiver or the library. */
 	zassert_equal(prepare((struct omb_serial_settings){
-			      .mode = OMB_SERIAL_RS485, .driver_enable = PIN(driver_enable)}),
+			      .direction = OMB_DIRECTION_DRIVER,
+			      .driver_enable = PIN(driver_enable)}),
 		      OMB_ERROR_ARGUMENT);
 	zassert_is_null(serial.transport.ops);
 	zassert_equal(omb_client_open(&client, &serial.transport, NULL),
@@ -206,7 +207,7 @@ ZTEST(serial, test_wrong_arguments)
 
 ZTEST(serial, test_times_of_the_line)
 {
-	zassert_equal(omb_serial_zephyr(&serial, line_uart, NULL), OMB_OK);
+	zassert_equal(omb_serial_zephyr_init(&serial, line_uart, NULL), OMB_OK);
 	zassert_equal(serial.transport.framing, OMB_FRAMING_RTU);
 	zassert_equal(serial.transport.channel_count, 1U);
 	zassert_true(serial.transport.knows_arrival);
@@ -256,7 +257,7 @@ ZTEST(serial, test_open_sets_the_line)
 			      .baud = 115200U,
 			      .parity = OMB_PARITY_NONE,
 			      .stop_bits = 2U,
-			      .mode = OMB_SERIAL_RS485}),
+			      .direction = OMB_DIRECTION_DRIVER}),
 		      OMB_OK);
 	check_settings(115200U, UART_CFG_PARITY_NONE, UART_CFG_STOP_BITS_2,
 		       UART_CFG_FLOW_CTRL_RS485);
@@ -277,7 +278,7 @@ ZTEST(serial, test_driver_refuses_the_settings)
 
 ZTEST(serial, test_driver_without_configure)
 {
-	const struct omb_serial_settings rs485 = {.mode = OMB_SERIAL_RS485};
+	const struct omb_serial_settings rs485 = {.direction = OMB_DIRECTION_DRIVER};
 
 	line_driver.can_configure = false;
 	line_driver.settings = (struct uart_config){.baudrate = 19200U,
@@ -1128,7 +1129,7 @@ ZTEST(serial, test_master_opens_a_port_that_is_not_there)
 	uint16_t value = 0U;
 
 	line_driver.configure_result = -EIO;
-	zassert_equal(omb_serial_zephyr(&serial, line_uart, &line_settings), OMB_OK);
+	zassert_equal(omb_serial_zephyr_init(&serial, line_uart, &line_settings), OMB_OK);
 	zassert_equal(omb_client_open(&client, &serial.transport, NULL),
 		      OMB_ERROR_SYSTEM);
 	zassert_equal(serial.transport.system_error, EIO);

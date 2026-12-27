@@ -80,7 +80,7 @@ int main(void)
 	struct omb_tcp tcp;
 	struct omb_client client = {0};
 	uint16_t values[2];
-	enum omb_result result = omb_tcp_client(&tcp, "192.0.2.10", OMB_TCP_PORT);
+	enum omb_result result = omb_tcp_client_init(&tcp, "192.0.2.10", OMB_TCP_PORT);
 
 	if (result == OMB_OK) {
 		result = omb_client_open(&client, &tcp.transport, NULL);

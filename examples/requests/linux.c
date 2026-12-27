@@ -132,7 +132,7 @@ int main(int argc, char **argv)
 			argv[0]);
 		return 2;
 	}
-	result = omb_tcp_client(&tcp, argv[1], port);
+	result = omb_tcp_client_init(&tcp, argv[1], port);
 	if (result == OMB_OK) {
 		result = omb_client_open(&client, &tcp.transport, NULL);
 	}

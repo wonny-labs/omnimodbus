@@ -206,20 +206,20 @@ static size_t build_pdu(uint8_t *pdu, const struct omb_request *request)
 	case OMB_READ_COILS:
 	case OMB_READ_DISCRETE_INPUTS:
 		return request->bits == NULL ? 0U
-					     : omb_request_read(pdu, size, function, address,
-								request->quantity);
+					     : omb_pdu_build_read(pdu, size, function, address,
+								  request->quantity);
 	case OMB_READ_HOLDING_REGISTERS:
 	case OMB_READ_INPUT_REGISTERS:
 		return request->registers == NULL
 			       ? 0U
-			       : omb_request_read(pdu, size, function, address,
-						  request->quantity);
+			       : omb_pdu_build_read(pdu, size, function, address,
+						    request->quantity);
 	case OMB_WRITE_SINGLE_COIL:
 	case OMB_WRITE_MULTIPLE_COILS:
 		if (request->write_bits == NULL) {
 			return 0U;
 		}
-		return omb_request_write_coils(
+		return omb_pdu_build_write_coils(
 			pdu, size, function, address,
 			function == OMB_WRITE_SINGLE_COIL ? 1U : request->quantity,
 			request->write_bits);
@@ -228,23 +228,23 @@ static size_t build_pdu(uint8_t *pdu, const struct omb_request *request)
 		if (request->write_registers == NULL) {
 			return 0U;
 		}
-		return omb_request_write_registers(
+		return omb_pdu_build_write_registers(
 			pdu, size, function, address,
 			function == OMB_WRITE_SINGLE_REGISTER ? 1U : request->quantity,
 			request->write_registers);
 	case OMB_REPORT_SERVER_ID:
-		return has_reply ? omb_request_report_server_id(pdu, size) : 0U;
+		return has_reply ? omb_pdu_build_report_server_id(pdu, size) : 0U;
 	case OMB_MASK_WRITE_REGISTER:
-		return omb_request_mask_write_register(pdu, size, address, request->and_mask,
-						       request->or_mask);
+		return omb_pdu_build_mask_write_register(pdu, size, address, request->and_mask,
+							 request->or_mask);
 	case OMB_WRITE_READ_REGISTERS:
 		if (request->write_registers == NULL || request->registers == NULL) {
 			return 0U;
 		}
-		return omb_request_write_read_registers(pdu, size, request->write_address,
-							request->write_quantity,
-							request->write_registers, address,
-							request->quantity);
+		return omb_pdu_build_write_read_registers(pdu, size, request->write_address,
+							  request->write_quantity,
+							  request->write_registers, address,
+							  request->quantity);
 	default:
 		return 0U;
 	}
@@ -381,7 +381,7 @@ static enum omb_result take_reply(struct omb_client *client, const uint8_t *pdu,
 		}
 		return result;
 	}
-	result = omb_reply_check(request, client->pdu_length, pdu, pdu_length, &data);
+	result = omb_pdu_reply_check(request, client->pdu_length, pdu, pdu_length, &data);
 	if (result != OMB_OK) {
 		return result;
 	}
@@ -706,9 +706,9 @@ static uint64_t message_deadline(const struct omb_client *client)
 {
 	uint64_t whole = after(client->message_start_us, client->settings.whole_reply_ms,
 			       WHOLE_REPLY_MS);
-	uint64_t gap = after(client->last_byte_us, client->settings.reply_gap_ms, 0U);
+	uint64_t gap = after(client->last_byte_us, client->settings.byte_gap_ms, 0U);
 
-	return client->settings.reply_gap_ms != 0U && gap < whole ? gap : whole;
+	return client->settings.byte_gap_ms != 0U && gap < whole ? gap : whole;
 }
 
 /* A program may step late, and then the right reply may wait behind late replies to earlier

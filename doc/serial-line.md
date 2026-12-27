@@ -21,7 +21,7 @@ int main(void)
 	struct omb_serial serial;
 	struct omb_client client = {0};
 	uint16_t values[2];
-	enum omb_result result = omb_serial_linux(&serial, "/dev/ttyUSB0", &line);
+	enum omb_result result = omb_serial_linux_init(&serial, "/dev/ttyUSB0", &line);
 
 	if (result == OMB_OK) {
 		result = omb_client_open(&client, &serial.transport, NULL);
@@ -43,7 +43,7 @@ int main(void)
 [`examples/rtu_master`](../examples/rtu_master) is a whole program with a command line.
 
 - **Line settings:** all devices on a line need the same. The defaults are those of the specification: 19200 baud, even parity, 1 stop bit. If the driver cannot do what you set, `omb_client_open()` returns `OMB_ERROR_NOT_SUPPORTED`. With the setting [`reconnect`](errors.md#connect-again), it returns `OMB_OK` all the same, and each request returns the error.
-- **RS-485:** `mode` says who switches the transceiver between sending and receiving. See [Which mode for RS-485](#which-mode-for-rs-485).
+- **RS-485:** `direction` says who switches the transceiver between sending and receiving. See [Who switches the direction](#who-switches-the-direction).
 - **Unit:** 1 to 247. A write to unit 0, `OMB_RTU_BROADCAST`, goes to all slaves. None of them replies, so `OMB_OK` then says only that it was sent. The specification reserves the units 248 to 255; if a device uses one all the same, set `unit_max` to 255 in the settings of the client.
 - **Time for the reply:** set `reply_ms` longer than the slowest device needs. RTU has no transaction identifier, so a reply that comes later can pass for the reply to the next request. It must also be longer than both RTS delays together.
 - **After a damaged reply**, the call returns at once, but the next request goes out only when the time for the reply is over. Until then, the right reply could still come. Keep the client open: closing it forgets this wait.
@@ -78,7 +78,7 @@ int main(void)
 	};
 	struct omb_serial serial;
 	struct omb_server server = {0};
-	enum omb_result result = omb_serial_linux(&serial, "/dev/ttyUSB0", &line);
+	enum omb_result result = omb_serial_linux_init(&serial, "/dev/ttyUSB0", &line);
 
 	if (result == OMB_OK) {
 		result = omb_server_open(&server, &serial.transport, &settings);
@@ -105,34 +105,34 @@ int main(void)
 - **Echo:** set `local_echo` if the line returns the sent bytes. Without it, the slave takes its own reply to code 5, 6 or 22 for a new request, and writes again for ever.
 - **Failures:** `omb_server_open()` reports a port that does not open. If the port fails later, for example because the adapter was pulled out, or if a reply has not left within 5 s, `omb_server_run()` returns an error. The latter also happens if your program does not call it for 5 s after a reply has begun. Then close the server and open it again.
 
-## Which mode for RS-485
+## Who switches the direction
 
-The names of the modes do not say which line it is. `OMB_SERIAL_RS485` means only that the **driver** switches the direction, so many RS-485 lines need another mode:
+An RS-485 transceiver either sends or receives, and something has to switch it. The library cannot find out what does this on your line:
 
-| Your port | `mode` |
+| Your port | `direction` |
 |---|---|
-| RS-232, or RS-485 with an adapter that switches by itself, as most USB adapters do | `OMB_SERIAL_RS232`, the default |
-| RS-485 with a transceiver on RTS, and the driver can switch it | `OMB_SERIAL_RS485` |
-| The same, but the driver cannot | [`OMB_SERIAL_RTS`](#rs-485-without-the-help-of-the-driver) |
-| RS-485 with a transceiver on a GPIO | `OMB_SERIAL_RTS` with `set_direction` |
+| RS-232, or RS-485 with an adapter that switches by itself, as most USB adapters do | `OMB_DIRECTION_AUTOMATIC`, the default |
+| RS-485 with a transceiver on RTS, and the driver can switch it | `OMB_DIRECTION_DRIVER` |
+| The same, but the driver cannot | [`OMB_DIRECTION_LIBRARY`](#rs-485-without-the-help-of-the-driver) |
+| RS-485 with a transceiver on a GPIO | `OMB_DIRECTION_LIBRARY` with `set_direction` |
 
-On Zephyr, the library switches with GPIOs in the default mode; see [Zephyr](zephyr.md#serial-line).
+On Zephyr, the library switches with GPIOs if you name them; see [Zephyr](zephyr.md#serial-line).
 
-A wrong mode shows like this:
+A wrong choice shows like this:
 
 - **Every request ends with `OMB_ERROR_TIMEOUT`:** nobody switches the transceiver. A wrong unit or baud rate gives the same result.
-- **Opening the port, or with `reconnect` each request, returns `OMB_ERROR_NOT_SUPPORTED`:** the driver cannot switch. If the adapter switches by itself, use the default mode; otherwise use `OMB_SERIAL_RTS`.
+- **Opening the port, or with `reconnect` each request, returns `OMB_ERROR_NOT_SUPPORTED`:** the driver cannot switch. If the adapter switches by itself, use the default; otherwise use `OMB_DIRECTION_LIBRARY`.
 
 ## RS-485 without the help of the driver
 
-This is for Linux, for master and slave. With `OMB_SERIAL_RTS`, the library itself makes RTS high before it sends, and low when the last bit has left. Use it with RTS only if `OMB_SERIAL_RS485` does not work. It is not yet tested with a real transceiver.
+This is for Linux, for master and slave. With `OMB_DIRECTION_LIBRARY`, the library itself makes RTS high before it sends, and low when the last bit has left. Use it with RTS only if `OMB_DIRECTION_DRIVER` does not work. It is not yet tested with a real transceiver.
 
 ```c
 #include <omnimodbus/serial_linux.h>
 
 const struct omb_serial_settings line = {
 	.baud = 9600,
-	.mode = OMB_SERIAL_RTS,
+	.direction = OMB_DIRECTION_LIBRARY,
 	.rts_after_ms = 1,
 };
 ```
@@ -144,4 +144,4 @@ const struct omb_serial_settings line = {
 - **When it cannot release the line:** if the program is killed while it sends, the line can stay taken until the port is opened again. With RTS high while sending, the system usually makes RTS low by itself.
 - **Another pin than RTS:** set `set_direction` to your own function, for example for a GPIO. The library calls it with `true` before it sends and with `false` after that, and when the port opens. It returns 0, or an `errno` value, and must not wait. If it cannot switch to receiving, also when the port closes, your program must release the line itself.
 - **Closing while the port sends** releases the line at once and cuts the frame off.
-- **`OMB_ERROR_NOT_SUPPORTED`** means that the port has no RTS that a program can switch, or that the driver switches already, for example because the devicetree says so. Then use `OMB_SERIAL_RS485`.
+- **`OMB_ERROR_NOT_SUPPORTED`** means that the port has no RTS that a program can switch, or that the driver switches already, for example because the devicetree says so. Then use `OMB_DIRECTION_DRIVER`.

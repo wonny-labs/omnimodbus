@@ -149,23 +149,23 @@ static void *work(void *argument)
 	struct worker *worker = argument;
 
 	expect(worker,
-	       omb_tcp_server(&worker->tcp_server, "127.0.0.1", 0U, worker->entries, 2U) ==
+	       omb_tcp_server_init(&worker->tcp_server, "127.0.0.1", 0U, worker->entries, 2U) ==
 		       OMB_OK,
 	       "prepare the TCP server");
 	open_server(worker, &worker->on_tcp, &worker->tcp_server.transport);
 	expect(worker,
-	       omb_tcp_client(&worker->tcp_client, "127.0.0.1",
-			      omb_tcp_port(&worker->tcp_server)) == OMB_OK,
+	       omb_tcp_client_init(&worker->tcp_client, "127.0.0.1",
+				   omb_tcp_port(&worker->tcp_server)) == OMB_OK,
 	       "prepare the TCP client");
 	open_client(worker, &worker->on_tcp, &worker->tcp_client.transport);
 
 	expect(worker,
-	       omb_serial_linux(&worker->slave, worker->slave_end.name, &line) ==
+	       omb_serial_linux_init(&worker->slave, worker->slave_end.name, &line) ==
 		       OMB_OK,
 	       "prepare the slave");
 	open_server(worker, &worker->on_line, &worker->slave.transport);
 	expect(worker,
-	       omb_serial_linux(&worker->master, worker->master_end.name, &line) ==
+	       omb_serial_linux_init(&worker->master, worker->master_end.name, &line) ==
 		       OMB_OK,
 	       "prepare the master");
 	open_client(worker, &worker->on_line, &worker->master.transport);

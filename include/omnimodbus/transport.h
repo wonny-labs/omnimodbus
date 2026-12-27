@@ -74,7 +74,7 @@ struct omb_transport_ops {
 	 * one gave up in the meantime. OMB_ERROR_BUSY when the system has no descriptor or
 	 * memory for it now; the server then asks again after a pause. Any other error when no
 	 * client can come any more. */
-	enum omb_result (*accept)(void *context, struct omb_address *peer);
+	enum omb_result (*accept)(void *context, struct omb_peer_address *peer);
 	void (*assign)(void *context, size_t channel);
 	void (*reject)(void *context);
 

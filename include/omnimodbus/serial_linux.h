@@ -24,34 +24,35 @@ extern "C" {
 /* The longest name of a device, with the zero at its end. */
 #define OMB_SERIAL_DEVICE_SIZE 256U
 
-/* Who switches an RS-485 transceiver between sending and receiving. The names do not say which line it
- * is: most RS-485 lines on a USB adapter need OMB_SERIAL_RS232.
+/* Who switches an RS-485 transceiver between sending and receiving. The library cannot find this
+ * out by itself.
  *
- * The wrong mode: if nobody switches the transceiver, requests end with OMB_ERROR_TIMEOUT. If
- * the driver cannot switch, opening the port returns OMB_ERROR_NOT_SUPPORTED. */
-enum omb_serial_mode {
-	/* Neither the driver nor the library: RS-232, or RS-485 with an adapter that switches by
-	 * itself, as most USB adapters do. */
-	OMB_SERIAL_RS232,
+ * The wrong choice: if nobody switches the transceiver, requests end with OMB_ERROR_TIMEOUT. If the
+ * driver cannot switch, opening the port returns OMB_ERROR_NOT_SUPPORTED. */
+enum omb_direction {
+	/* The adapter switches by itself, as most USB adapters for RS-485 do, or there is nothing
+	 * to switch, as with RS-232. Neither the driver nor the library does anything. */
+	OMB_DIRECTION_AUTOMATIC,
 	/* The driver switches the direction, with the RTS line of the port. The best way for a
 	 * transceiver on RTS, because the driver knows when the last bit has left, but many drivers
-	 * cannot do this. The mode stays set after the port is closed. */
-	OMB_SERIAL_RS485,
+	 * cannot do this. The driver keeps this mode after the port is closed. */
+	OMB_DIRECTION_DRIVER,
 	/* The library switches, with RTS, or with set_direction for a transceiver on a GPIO. With RTS,
 	 * only for a driver that cannot do it: the library releases the line some milliseconds after
 	 * the last bit, and only if the program steps at the deadline. Until then it hears no reply, so
 	 * a device that answers faster is not understood. Linux can also raise RTS for a moment when it
-	 * opens the port. Not supported while the mode OMB_SERIAL_RS485 of the driver is on. */
-	OMB_SERIAL_RTS,
+	 * opens the port. Not supported while the RS-485 mode of the driver is on, which
+	 * OMB_DIRECTION_DRIVER leaves behind. */
+	OMB_DIRECTION_LIBRARY,
 };
 
 /* The level of RTS while an RS-485 port sends. High means that RTS is active (TIOCM_RTS). */
 enum omb_rts_level {
-	OMB_RTS_UNCHANGED, /* as the driver has it, for example from the devicetree, or else
-	                           * high. With OMB_SERIAL_RTS always high */
+	OMB_RTS_UNCHANGED, /* as the driver has it, for example from the devicetree, or else high.
+	                    * With OMB_DIRECTION_LIBRARY always high */
 	OMB_RTS_HIGH,
-	/* With OMB_SERIAL_RTS, this switches HUPCL of the port off, and it stays off after the
-	 * port is closed. Otherwise RTS would go low then, and the port would hold the line. */
+	/* With OMB_DIRECTION_LIBRARY, this switches HUPCL of the port off, and it stays off after
+	 * the port is closed. Otherwise RTS would go low then, and the port would hold the line. */
 	OMB_RTS_LOW,
 };
 
@@ -61,19 +62,19 @@ struct omb_serial_settings {
 	uint32_t baud;          /* 19200; any rate that the driver accepts */
 	enum omb_parity parity; /* even */
 	uint8_t stop_bits;      /* 1 or 2: 1. Without parity, the specification asks for 2 */
-	enum omb_serial_mode mode;
+	enum omb_direction direction; /* OMB_DIRECTION_AUTOMATIC */
 
-	/* Only for OMB_SERIAL_RS485 and OMB_SERIAL_RTS. The delays are between the
+	/* Only for OMB_DIRECTION_DRIVER and OMB_DIRECTION_LIBRARY. The delays are between the
 	 * switch of RTS and the first bit, and between the last bit and the switch back: 0 keeps those
 	 * that the driver has. A driver that shortens a delay is not supported, because the end of a
-	 * request could be cut off. With OMB_SERIAL_RTS, 0 is no delay, and a delay can take
+	 * request could be cut off. With OMB_DIRECTION_LIBRARY, 0 is no delay, and a delay can take
 	 * some milliseconds more. If the driver cannot tell when the transmitter is empty, as with
 	 * some USB adapters, set rts_after_ms so that the last characters are not cut off. */
 	enum omb_rts_level rts_on_send;
 	uint32_t rts_before_ms;
 	uint32_t rts_after_ms;
-	/* Only for OMB_SERIAL_RTS: switches the transceiver in place of RTS, for example with a
-	 * GPIO. sending is true before the port sends. It is false after that, when the port opens,
+	/* Only for OMB_DIRECTION_LIBRARY: switches the transceiver in place of RTS, for example with
+	 * a GPIO. sending is true before the port sends. It is false after that, when the port opens,
 	 * and when it closes while it sends. Returns 0, or an errno value, which ends the request or
 	 * the server with OMB_ERROR_SYSTEM. If it cannot switch to receiving, it is called again
 	 * at once and when the port closes. If that fails too, the library can do no more: the program
@@ -105,7 +106,7 @@ struct omb_serial_settings {
 	 * when the request has left.
 	 *
 	 * Not for a real line: an echo that nobody expects can then pass for the reply to codes 5 and
-	 * 6. So it is only for OMB_SERIAL_RS232. */
+	 * 6. So it is only for OMB_DIRECTION_AUTOMATIC. */
 	bool ignores_baud;
 };
 
@@ -120,7 +121,7 @@ struct omb_serial {
 	uint32_t turnaround_us; /* the RTS delays that the driver uses */
 	uint8_t mark;           /* how much of the mark of a damaged character has come */
 
-	/* OMB_SERIAL_RTS only. */
+	/* OMB_DIRECTION_LIBRARY only. */
 	const uint8_t *unwritten; /* the rest of the frame that send() took */
 	size_t unwritten_length;
 	bool driving; /* the transceiver is switched to sending */
@@ -134,7 +135,7 @@ struct omb_serial {
  *     such device, EACCES when the user may not use it, or ENOTTY when it is no serial port.
  * OMB_ERROR_NOT_SUPPORTED: the driver does not accept the baud rate, the parity or the stop
  *     bits, or cannot switch RS-485 or RTS. For an adapter that switches by itself, use
- *     OMB_SERIAL_RS232. The pseudo terminals of Linux have no parity: use
+ *     OMB_DIRECTION_AUTOMATIC. The pseudo terminals of Linux have no parity: use
  *     OMB_PARITY_NONE there.
  *
  * No slave can answer before the whole request has left at the baud rate, so a master drops earlier
@@ -148,8 +149,8 @@ struct omb_serial {
  * omb_server_open() refuse the object. Nothing has to be freed: the only resource is the
  * open port, which omb_client_close() or omb_server_close() closes. Do not call this
  * function for an object that a client or server uses. */
-enum omb_result omb_serial_linux(struct omb_serial *serial, const char *device,
-				 const struct omb_serial_settings *settings);
+enum omb_result omb_serial_linux_init(struct omb_serial *serial, const char *device,
+				      const struct omb_serial_settings *settings);
 
 /* For an own event loop: fills the entry of poll() with what the port waits for now, and returns the
  * number of entries, 0 or 1. If that is more than size, nothing is filled. Call it again after each

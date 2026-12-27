@@ -6,7 +6,7 @@ For a developer whose program reads or writes the data of a Modbus device. This 
 
 The [first program](../README.md#your-first-program) of the README is a whole client. It has these steps:
 
-1. `omb_tcp_client()` stores the address of the device.
+1. `omb_tcp_client_init()` stores the address of the device.
 2. `omb_client_open()` starts to connect and does not wait. It reports only what fails at once; if the connection fails later, the first request reports that. So check both results. With the setting [`reconnect`](errors.md#connect-again), it returns `OMB_OK` also for an error that lasts, and only the requests report it.
 3. One call for each request. Make as many as you like.
 4. `omb_client_close()` closes the connection.

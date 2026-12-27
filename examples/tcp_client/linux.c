@@ -97,7 +97,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, USAGE, argv[0]);
 		return 2;
 	}
-	result = omb_tcp_client(&tcp, arguments.host, arguments.port);
+	result = omb_tcp_client_init(&tcp, arguments.host, arguments.port);
 	if (result == OMB_OK) {
 		result = write_and_read(&tcp.transport, arguments.unit, arguments.address,
 					arguments.values, arguments.value_count, registers,

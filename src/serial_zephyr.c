@@ -677,11 +677,11 @@ static bool settings_are_valid(const struct omb_serial_settings *settings)
 		settings->driver_enable.port != NULL || settings->receiver_enable.port != NULL;
 
 	return serial_line_is_valid(settings->parity, settings->stop_bits) &&
-	       (unsigned int)settings->mode <= OMB_SERIAL_RS485 &&
+	       (unsigned int)settings->direction <= OMB_DIRECTION_DRIVER &&
 	       /* So that a time still fits after it is rounded up to ticks. */
 	       settings->silence_us <= UINT32_MAX / 2U &&
 	       settings->piece_gap_ms <= UINT32_MAX / 2U / 1000U &&
-	       !(has_pins && settings->mode == OMB_SERIAL_RS485) &&
+	       !(has_pins && settings->direction == OMB_DIRECTION_DRIVER) &&
 	       !(settings->local_echo && settings->receiver_enable.port != NULL);
 }
 
@@ -692,9 +692,9 @@ static uint32_t whole_ticks(uint32_t us)
 	return k_ticks_to_us_floor32(k_us_to_ticks_ceil32(us) + 1U);
 }
 
-enum omb_result omb_serial_zephyr(struct omb_serial *serial,
-				  const struct device *uart,
-				  const struct omb_serial_settings *settings)
+enum omb_result omb_serial_zephyr_init(struct omb_serial *serial,
+				       const struct device *uart,
+				       const struct omb_serial_settings *settings)
 {
 	static const struct omb_serial_settings defaults;
 	struct omb_transport *transport;
@@ -723,7 +723,7 @@ enum omb_result omb_serial_zephyr(struct omb_serial *serial,
 							       : UART_CFG_PARITY_NONE,
 		.stop_bits = line.stop_bits == 2U ? UART_CFG_STOP_BITS_2 : UART_CFG_STOP_BITS_1,
 		.data_bits = UART_CFG_DATA_BITS_8,
-		.flow_ctrl = settings->mode == OMB_SERIAL_RS485 ? UART_CFG_FLOW_CTRL_RS485
+		.flow_ctrl = settings->direction == OMB_DIRECTION_DRIVER ? UART_CFG_FLOW_CTRL_RS485
 								: UART_CFG_FLOW_CTRL_NONE,
 	};
 	k_timer_init(&serial->timer, handle_timer, NULL);

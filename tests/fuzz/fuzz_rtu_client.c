@@ -78,8 +78,8 @@ static void send_reply(uint8_t unit, uint8_t changed, uint64_t gap_us)
 	}
 	server.server_id = &number;
 	server.server_id_length = 1U;
-	length = omb_server_reply(&fake_callbacks, &access, &request_frame[1],
-				  request_length - 3U, &reply[1], OMB_PDU_MAX);
+	length = omb_pdu_answer(&fake_callbacks, &access, &request_frame[1],
+				request_length - 3U, &reply[1], OMB_PDU_MAX);
 	length = omb_rtu_frame_finish(reply, sizeof(reply), unit, UINT8_MAX, length);
 	if (length == 0U) {
 		return;

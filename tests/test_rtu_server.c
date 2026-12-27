@@ -1211,7 +1211,7 @@ static void the_trace_gets_each_frame_and_each_dropped_part(void)
 	check_event(7U, false, OMB_ERROR_CLOSED, &sim.bytes[48], 2U);
 }
 
-static void note_closed(void *context, const struct omb_address *peer, enum omb_result reason)
+static void note_closed(void *context, const struct omb_peer_address *peer, enum omb_result reason)
 {
 	(void)context;
 	(void)peer;

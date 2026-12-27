@@ -336,7 +336,7 @@ static void wrong_arguments_send_nothing(void)
 	omb_client_close(&client);
 }
 
-static enum omb_result no_client(void *context, struct omb_address *peer)
+static enum omb_result no_client(void *context, struct omb_peer_address *peer)
 {
 	(void)context;
 	(void)peer;

@@ -16,8 +16,8 @@ int main(void)
 	static struct omb_tcp tcp;
 	static struct omb_serial serial;
 
-	if (omb_tcp_client(&tcp, NULL, OMB_TCP_PORT) != OMB_ERROR_ARGUMENT ||
-	    omb_serial_linux(&serial, NULL, NULL) != OMB_ERROR_ARGUMENT ||
+	if (omb_tcp_client_init(&tcp, NULL, OMB_TCP_PORT) != OMB_ERROR_ARGUMENT ||
+	    omb_serial_linux_init(&serial, NULL, NULL) != OMB_ERROR_ARGUMENT ||
 	    omb_client_open(&client, NULL, NULL) != OMB_ERROR_ARGUMENT) {
 		return 1;
 	}

@@ -165,8 +165,8 @@ static size_t carry_out(const struct omb_server_settings *settings,
 	if (settings->begin != NULL) {
 		settings->begin(settings->context);
 	}
-	length = omb_server_reply(settings->callbacks, access, request, request_length,
-				  reply, OMB_PDU_MAX);
+	length = omb_pdu_answer(settings->callbacks, access, request, request_length,
+				reply, OMB_PDU_MAX);
 	if (settings->end != NULL) {
 		settings->end(settings->context);
 	}
@@ -207,9 +207,9 @@ static uint64_t message_deadline(const struct omb_server_settings *settings,
 {
 	uint64_t whole = after(connection->message_start_us, settings->whole_message_ms,
 			       WHOLE_MESSAGE_MS);
-	uint64_t gap = after(connection->last_byte_us, settings->message_gap_ms, 0U);
+	uint64_t gap = after(connection->last_byte_us, settings->byte_gap_ms, 0U);
 
-	return settings->message_gap_ms != 0U && gap < whole ? gap : whole;
+	return settings->byte_gap_ms != 0U && gap < whole ? gap : whole;
 }
 
 /* Each of the next two goes on with one phase. What has happened counts before the time: a program
@@ -313,7 +313,7 @@ static size_t find_place(const struct omb_server *server)
 
 /* Gives a new client its place, or refuses it. */
 static void place_client(const struct omb_server *server,
-			 const struct omb_address *peer)
+			 const struct omb_peer_address *peer)
 {
 	const struct omb_transport *transport = server->transport;
 	const struct omb_server_settings *settings = &server->settings;
@@ -783,7 +783,7 @@ static enum omb_result step_opening(struct omb_server *server)
 static enum omb_result step_listening(struct omb_server *server)
 {
 	const struct omb_transport *transport = server->transport;
-	struct omb_address peer = {0};
+	struct omb_peer_address peer = {0};
 	enum omb_result result;
 
 	if (server->pause_ms != 0U && now_us(server) < server->pause_end_us) {
@@ -919,7 +919,7 @@ uint64_t omb_server_deadline(const struct omb_server *server)
 	return deadline_us;
 }
 
-const struct omb_address *omb_server_peer(const struct omb_server *server, size_t channel)
+const struct omb_peer_address *omb_server_peer(const struct omb_server *server, size_t channel)
 {
 	if (channel >= server->settings.connection_count || is_serial(server->transport) ||
 	    server->settings.connections[channel].phase == FREE) {

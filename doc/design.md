@@ -64,7 +64,7 @@ A blocking call is: start, then step and wait in turn until the result is there.
 - `step` never waits, with two exceptions on Zephyr: TCP (section 5, "Zephyr's own network") and a serial line with some UART drivers (section 6, "Drivers that call the handler in a loop"). It takes what has arrived, sends what fits, checks the time limits and returns.
 - A step does a limited amount of work, so that no peer can hold it: at most one new client, and one request for each connection; for a client, at most 16 messages, so it finds the reply behind at most 15 others. The next step starts with the next connection. What is left makes the next wait return at once.
 - The time is a 64-bit count of microseconds from a clock that never goes back. It does not wrap, so no comparison needs care.
-- Apart from these, only the lookup of a host name waits. It happens once, in `omb_tcp_client()`. A reconnect uses the addresses that it found; otherwise a step could wait.
+- Apart from these, only the lookup of a host name waits. It happens once, in `omb_tcp_client_init()`. A reconnect uses the addresses that it found; otherwise a step could wait.
 
 **Stopping a server.** There is no call for it (*project-specific*). `omb_server_run()` returns after `wait_ms`, so a flag of the program ends its loop. On Linux, a signal handler also ends the wait, because `poll()` is never restarted after one, also with `SA_RESTART` (*standard* on Linux, signal(7); POSIX leaves this open for `poll()`). Only the moment between the look at the flag and the wait stays open, and `wait_ms` limits it. Who must stop at once has an own event loop and adds a descriptor: the self-pipe of select(2) (*documented but optional*) on Linux, `zvfs_eventfd()` on Zephyr. Rejected:
 
@@ -83,7 +83,7 @@ Sketches leave out the include guards and the `extern "C"` block that every head
 ### Transport
 
 ```c
-struct omb_address {
+struct omb_peer_address {
 	uint8_t family;      /* 4 or 6 */
 	uint8_t bytes[16];   /* network byte order; 4 are used for IPv4 */
 	uint16_t port;
@@ -106,7 +106,7 @@ struct omb_transport_ops {
 	/* TCP server. accept() takes one new client from the system and tells its address. Then
 	 * exactly one of the other two follows. OMB_PENDING: there is none. OMB_ERROR_BUSY: no
 	 * descriptor or memory now. */
-	enum omb_result (*accept)(void *context, struct omb_address *peer);
+	enum omb_result (*accept)(void *context, struct omb_peer_address *peer);
 	void (*assign)(void *context, size_t channel);
 	void (*reject)(void *context);
 
@@ -155,20 +155,20 @@ The library's transports live in the caller's memory:
 
 ```c
 /* tcp.h, Linux and Zephyr */
-enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host, uint16_t port);
-enum omb_result omb_tcp_server(struct omb_tcp *tcp, const char *address, uint16_t port,
+enum omb_result omb_tcp_client_init(struct omb_tcp *tcp, const char *host, uint16_t port);
+enum omb_result omb_tcp_server_init(struct omb_tcp *tcp, const char *address, uint16_t port,
 			       omb_pollfd *entries, size_t entry_count);
 uint16_t omb_tcp_port(const struct omb_tcp *tcp); /* on which a server listens now */
 
 /* serial_linux.h; settings: baud, parity, stop bits, who switches RS-485 (nobody, the driver, or the
  * library with RTS or a function of the caller), the level and the delays of RTS, silence_us,
  * piece_gap_ms, local_echo, ignores_baud */
-enum omb_result omb_serial_linux(struct omb_serial *serial, const char *device,
+enum omb_result omb_serial_linux_init(struct omb_serial *serial, const char *device,
 				 const struct omb_serial_settings *settings);
 
 /* serial_zephyr.h; settings: the same without RTS, the function and ignores_baud, and the GPIOs for
  * driver and receiver enable. The poll call takes a struct zsock_pollfd. */
-enum omb_result omb_serial_zephyr(struct omb_serial *serial, const struct device *uart,
+enum omb_result omb_serial_zephyr_init(struct omb_serial *serial, const struct device *uart,
 				  const struct omb_serial_settings *settings);
 
 /* Entries for the caller's own poll(). omb_pollfd is struct pollfd or struct zsock_pollfd. */
@@ -181,7 +181,7 @@ int omb_poll_timeout(const struct omb_transport *transport, uint64_t until_us);
 
 `serial_linux.h` names `struct pollfd` itself, because C99 does not allow the type name `omb_pollfd` in two headers.
 
-`struct omb_tcp` and `struct omb_serial` start with a `struct omb_transport`. `omb_serial_linux()` copies the name of the device, up to 255 bytes, because a name that the program built in a local array would be gone when the port opens again (*project-specific*). `omb_tcp_server()` needs memory for one entry of `poll()` for each connection, and one more for listening. It takes its address only in numbers, because a name could mean another interface than the caller thinks (SEC-5, *project-specific*). With port 0 the system chooses the port (common practice, but *not verified*: the POSIX pages in section 12 do not define it), and `omb_tcp_port()` tells it; the tests need this (*project-specific*).
+`struct omb_tcp` and `struct omb_serial` start with a `struct omb_transport`. `omb_serial_linux_init()` copies the name of the device, up to 255 bytes, because a name that the program built in a local array would be gone when the port opens again (*project-specific*). `omb_tcp_server_init()` needs memory for one entry of `poll()` for each connection, and one more for listening. It takes its address only in numbers, because a name could mean another interface than the caller thinks (SEC-5, *project-specific*). With port 0 the system chooses the port (common practice, but *not verified*: the POSIX pages in section 12 do not define it), and `omb_tcp_port()` tells it; the tests need this (*project-specific*).
 
 ### Client (TCP client, RTU master)
 
@@ -190,8 +190,8 @@ struct omb_tcp tcp;
 struct omb_client client = {0}; /* so that close is allowed at any time */
 uint16_t values[2];
 
-result = omb_tcp_client(&tcp, "192.0.2.10", OMB_TCP_PORT);
-/* RTU: result = omb_serial_linux(&serial, "/dev/ttyUSB0", &settings); */
+result = omb_tcp_client_init(&tcp, "192.0.2.10", OMB_TCP_PORT);
+/* RTU: result = omb_serial_linux_init(&serial, "/dev/ttyUSB0", &settings); */
 if (result == OMB_OK) {
 	result = omb_client_open(&client, &tcp.transport, NULL); /* NULL: default settings */
 }
@@ -282,7 +282,7 @@ const struct omb_server_settings settings = {
 	.connection_count = 4,
 };
 
-result = omb_tcp_server(&tcp, "0.0.0.0", OMB_TCP_PORT, entries, 5);
+result = omb_tcp_server_init(&tcp, "0.0.0.0", OMB_TCP_PORT, entries, 5);
 if (result == OMB_OK) {
 	result = omb_server_open(&server, &tcp.transport, &settings);
 }
@@ -292,7 +292,7 @@ while (result == OMB_OK) {
 omb_server_close(&server);
 ```
 
-A slave uses one connection, `omb_serial_linux()` or `omb_serial_zephyr()`, and sets `.unit`, which has no default. `.unit_max` allows a reserved unit, as for the client. `.request_age_ms` changes the limit of SER-10 (section 6). Both have no effect on TCP. A failure of one client never ends `omb_server_run()`; only a failure of the listening socket or of the serial port does.
+A slave uses one connection, `omb_serial_linux_init()` or `omb_serial_zephyr_init()`, and sets `.unit`, which has no default. `.unit_max` allows a reserved unit, as for the client. `.request_age_ms` changes the limit of SER-10 (section 6). Both have no effect on TCP. A failure of one client never ends `omb_server_run()`; only a failure of the listening socket or of the serial port does.
 
 **Data functions.** The callbacks need the application's context and the unit (SRV-1), so their first argument is a structure. It can grow later without a change of every function (*project-specific*):
 
@@ -300,14 +300,14 @@ A slave uses one connection, `omb_serial_linux()` or `omb_serial_zephyr()`, and 
 struct omb_access {
 	void *context;
 	uint8_t unit;
-	const struct omb_address *peer;   /* NULL on a serial line */
+	const struct omb_peer_address *peer;   /* NULL on a serial line */
 };
 
 enum omb_result (*read_registers)(const struct omb_access *access,
 				  enum omb_table table, uint16_t address,
 				  uint16_t quantity, uint16_t *registers);
 
-size_t omb_server_reply(const struct omb_server_callbacks *callbacks,
+size_t omb_pdu_answer(const struct omb_server_callbacks *callbacks,
 			const struct omb_access *access, const uint8_t *request,
 			size_t request_length, uint8_t *reply, size_t reply_size);
 ```
@@ -501,7 +501,7 @@ How the slave keeps them (*project-specific*):
 | Other baud rates | The `termios2` interface of the kernel, in a source file of its own, because its header conflicts with `<termios.h>`. A rate that the driver misses by more than 2 percent is refused; this limit is *project-specific*. The baud rates with a name use `<termios.h>` | *documented but optional* |
 | Settings that the driver does not take | The transport reads parity, stop bits and baud rate back, because `tcsetattr()` also succeeds when only a part was taken. Opening then fails with "not supported". Pseudo terminals of Linux have no parity, so tests on them use none | *standard* (POSIX) |
 | Damaged characters | `INPCK` and `PARMRK`: the system replaces a damaged character by three bytes, 0xFF 0x00 and the character, and doubles a good 0xFF. The transport removes all three bytes and reports `damaged`, and makes one 0xFF of two, also when they are split between two reads. Without the marks, a damaged character reads as 0 and would pass if a 0 was sent | *standard* (POSIX) |
-| RS-485 | The kernel switches the direction (`TIOCSRS485`). The level of RTS and the delays that the caller does not set stay as the driver has them, for example from the devicetree. If the driver refuses the mode, or a level or delay that the caller set, opening fails with "not supported", and the port gets its earlier mode back. The name `OMB_SERIAL_RS485` means that the driver switches; RS-485 lines that something else switches do not use it (*project-specific*). The headers and the [guide](serial-line.md#which-mode-for-rs-485) say so | *standard* |
+| RS-485 | The kernel switches the direction (`TIOCSRS485`). The level of RTS and the delays that the caller does not set stay as the driver has them, for example from the devicetree. If the driver refuses the mode, or a level or delay that the caller set, opening fails with "not supported", and the port gets its earlier mode back. The names of `enum omb_direction` say who switches, not which line it is: most RS-485 lines on a USB adapter do not use the driver for it (*project-specific*). The [guide](serial-line.md#who-switches-the-direction) helps to choose | *standard* |
 | RTS by the library or by the caller's function (API-7) | For drivers without RS-485 support, see below. The delay of the system adds to the switching time, so the documentation recommends the kernel's way | *project-specific workaround* |
 
 `tcdrain()` waits until everything is sent, so the library does not use it. It computes the end of sending from length and baud rate, and then asks the driver whether its buffers are empty (`TIOCOUTQ`). A driver that cannot tell counts as empty. `close` first discards what is not sent (`tcflush()`), because closing a terminal can otherwise wait for its output.
@@ -601,7 +601,7 @@ After exception 0x0B for a write, the device may still have carried it out. The 
 | The same on a serial line of Zephyr, without the kernel and the drivers: slave, master, interrupt handler | 0.9, 0.6 and 0.1 KiB | *measured*, the same |
 | Code: codec, client, server with tables, TCP, serial line on Zephyr | 5, 4, 4, 3 and 3 KiB | *measured*, the same |
 
-All are inside QUA-6. The tests check the limit at compile time on the 32-bit build, and also lengths and offsets. `omb_tcp_client()` stores up to four addresses of a host name in 24 bytes each and frees the system's list at once.
+All are inside QUA-6. The tests check the limit at compile time on the 32-bit build, and also lengths and offsets. `omb_tcp_client_init()` stores up to four addresses of a host name in 24 bytes each and frees the system's list at once.
 
 The build leaves out roles and transports by source file: `OMNIMODBUS_CLIENT`, `_SERVER`, `_TCP`, `_SERIAL` in CMake and `CONFIG_OMNIMODBUS_...` in Kconfig (ROL-3).
 

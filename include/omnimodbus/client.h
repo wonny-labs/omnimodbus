@@ -43,7 +43,7 @@ struct omb_client_settings {
 	uint32_t reply_ms;
 	/* TCP: from one byte of a reply to the next: no limit. On a serial line, the transport has
 	 * this limit. */
-	uint32_t reply_gap_ms;
+	uint32_t byte_gap_ms;
 	/* TCP: from the first to the last byte of a reply: 5000. */
 	uint32_t whole_reply_ms;
 	/* Serial line: after a broadcast, before the call returns: 100. No slave replies to a

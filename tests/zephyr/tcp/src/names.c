@@ -108,7 +108,7 @@ static void check_name(const char *address, const char *host)
 	uint16_t value = 0U;
 
 	open_server(address, 0U);
-	zassert_equal(omb_tcp_client(&client_tcp, host, omb_tcp_port(&server_tcp)),
+	zassert_equal(omb_tcp_client_init(&client_tcp, host, omb_tcp_port(&server_tcp)),
 		      OMB_OK);
 	zassert_equal(omb_client_open(&client, &client_tcp.transport, NULL), OMB_OK);
 	zassert_equal(ask(3U, &value), OMB_OK);
@@ -133,7 +133,7 @@ ZTEST(tcp, test_a_name_with_ipv6_only)
 
 ZTEST(tcp, test_a_name_with_several_addresses)
 {
-	zassert_equal(omb_tcp_client(&client_tcp, "many.example", 502U), OMB_OK);
+	zassert_equal(omb_tcp_client_init(&client_tcp, "many.example", 502U), OMB_OK);
 	zassert_equal(client_tcp.address_count, OMB_TCP_ADDRESSES);
 	zassert_equal(client_tcp.addresses[OMB_TCP_ADDRESSES - 1U].bytes[3], 1U);
 	zassert_equal(client_tcp.addresses[OMB_TCP_ADDRESSES - 1U].port, 502U);
@@ -143,7 +143,7 @@ ZTEST(tcp, test_an_unknown_name)
 {
 	uint64_t start = now_us();
 
-	zassert_equal(omb_tcp_client(&client_tcp, "unknown.example", 502U),
+	zassert_equal(omb_tcp_client_init(&client_tcp, "unknown.example", 502U),
 		      OMB_ERROR_HOST);
 	zassert_true(now_us() - start < 1000U * MS);
 	zassert_is_null(client_tcp.transport.ops);
@@ -153,7 +153,7 @@ ZTEST(tcp, test_an_unknown_name)
 ZTEST(tcp, test_a_lost_question_is_asked_again)
 {
 	questions = 0U;
-	zassert_equal(omb_tcp_client(&client_tcp, "lost.example", 502U), OMB_OK);
+	zassert_equal(omb_tcp_client_init(&client_tcp, "lost.example", 502U), OMB_OK);
 	zassert_equal(client_tcp.address_count, 1U);
 	zassert_equal(client_tcp.addresses[0].family, 4U);
 }
@@ -174,12 +174,12 @@ ZTEST(tcp, test_a_busy_resolver_is_an_error_of_the_system)
 {
 	zassert_ok(dns_get_addr_info("silent.example", DNS_QUERY_TYPE_A, NULL, end_other_lookup,
 				     NULL, 300));
-	zassert_equal(omb_tcp_client(&client_tcp, "6.example", 502U),
+	zassert_equal(omb_tcp_client_init(&client_tcp, "6.example", 502U),
 		      OMB_ERROR_SYSTEM);
 	zassert_equal(client_tcp.transport.system_error, EAGAIN, "errno %d",
 		      client_tcp.transport.system_error);
 	zassert_ok(k_sem_take(&other_lookup, K_SECONDS(2)));
-	zassert_equal(omb_tcp_client(&client_tcp, "6.example", 502U), OMB_OK);
+	zassert_equal(omb_tcp_client_init(&client_tcp, "6.example", 502U), OMB_OK);
 }
 
 /* The only call that waits has a limit, and leaves nothing behind that the resolver would use. */
@@ -188,10 +188,10 @@ ZTEST(tcp, test_a_silent_name_server)
 	uint64_t took = now_us();
 
 	questions = 0U;
-	zassert_equal(omb_tcp_client(&client_tcp, "silent.example", 502U),
+	zassert_equal(omb_tcp_client_init(&client_tcp, "silent.example", 502U),
 		      OMB_ERROR_HOST);
 	took = now_us() - took;
 	zassert_true(questions > 0U);
 	zassert_between_inclusive(took, 4000U * MS, 6000U * MS, "%u ms", (unsigned int)(took / MS));
-	zassert_equal(omb_tcp_client(&client_tcp, "6.example", 502U), OMB_OK);
+	zassert_equal(omb_tcp_client_init(&client_tcp, "6.example", 502U), OMB_OK);
 }
