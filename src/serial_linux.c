@@ -31,6 +31,8 @@
 #define NO_PORT        (-1)
 #define DEFAULT_GAP_MS 20U
 #define MARK           0xFFU /* begins the mark of a damaged character */
+/* In entry.revents; see reserve_port(). */
+#define OWN_RESERVATION 1
 
 static enum omb_result system_error(struct omb_serial *serial, int error)
 {
@@ -255,11 +257,35 @@ static enum omb_result begin_to_listen(struct omb_serial *serial)
 						      : setup_error(serial, error);
 }
 
+/* From now on, the system refuses other programs with EBUSY. A driver without this can do all the
+ * rest, so a failure is no error.
+ *
+ * The mode belongs to the terminal and not to who set it. Root can open a port that another program has
+ * reserved, and must not end that when it closes. entry.revents remembers whether the mode is the
+ * library's own: poll() works on copies of the entry, so nothing else uses this member. Where the
+ * system cannot tell (no TIOCGEXCL), the mode counts as the library's own. */
+static void reserve_port(struct omb_serial *serial)
+{
+	int reserved = 0;
+
+#ifdef TIOCGEXCL
+	if (ioctl(serial->entry.fd, TIOCGEXCL, &reserved) != 0) {
+		reserved = 0;
+	}
+#endif
+	if (reserved == 0) {
+		(void)ioctl(serial->entry.fd, TIOCEXCL);
+		serial->entry.revents = OWN_RESERVATION;
+	}
+}
+
 static void close_port(struct omb_serial *serial)
 {
 	if (serial->entry.fd != NO_PORT) {
 		/* A pseudo terminal keeps this mode for as long as its other end is open. */
-		(void)ioctl(serial->entry.fd, TIOCNXCL);
+		if (serial->entry.revents == OWN_RESERVATION) {
+			(void)ioctl(serial->entry.fd, TIOCNXCL);
+		}
 		(void)close(serial->entry.fd);
 	}
 	serial->entry = (struct pollfd){.fd = NO_PORT};
@@ -287,9 +313,7 @@ static enum omb_result serial_open(void *context)
 		serial->entry.fd = NO_PORT;
 		return system_error(serial, errno);
 	}
-	/* From now on, the system refuses other programs with EBUSY. A driver without this can do
-	 * all the rest, so a failure is no error. */
-	(void)ioctl(serial->entry.fd, TIOCEXCL);
+	reserve_port(serial);
 	result = set_line(serial);
 	if (result == OMB_OK && serial->settings.direction == OMB_DIRECTION_DRIVER) {
 		result = set_rs485(serial);

@@ -131,6 +131,12 @@ static int fake_ioctl(int descriptor, unsigned long request, ...)
 	va_start(arguments, request);
 	argument = va_arg(arguments, void *);
 	va_end(arguments);
+#ifdef TIOCGEXCL
+	if (request == (unsigned long)TIOCGEXCL) {
+		*(int *)argument = driver.exclusive ? 1 : 0;
+		return 0;
+	}
+#endif
 	if (request == (unsigned long)TIOCOUTQ) {
 		*(int *)argument = driver.unsent;
 		errno = driver.unsent_error;
@@ -218,6 +224,31 @@ static void no_other_program_can_open_the_port_until_it_is_closed(void)
 	CHECK_INT(open_with(NULL), OMB_ERROR_SYSTEM);
 	CHECK(!driver.exclusive);
 }
+
+#ifdef TIOCGEXCL
+/* The system lets root open a port that another program has reserved. */
+static void the_reservation_of_another_program_stays(void)
+{
+	begin();
+	driver.exclusive = true;
+	CHECK_INT(open_with(NULL), OMB_OK);
+	serial_close(&serial, 0U);
+	CHECK(driver.exclusive);
+
+	/* Also when the port does not take the settings. */
+	driver.set_error = EIO;
+	CHECK_INT(open_with(NULL), OMB_ERROR_SYSTEM);
+	CHECK(driver.exclusive);
+
+	/* The next time, the port is free, and the reservation is the library's own. */
+	driver.set_error = 0;
+	driver.exclusive = false;
+	CHECK_INT(serial_open(&serial), OMB_OK);
+	CHECK(driver.exclusive);
+	serial_close(&serial, 0U);
+	CHECK(!driver.exclusive);
+}
+#endif
 
 static void the_port_is_raw_with_the_settings_of_the_caller(void)
 {
@@ -586,6 +617,9 @@ static void a_driver_with_a_shorter_delay_is_not_supported(void)
 int main(void)
 {
 	RUN(no_other_program_can_open_the_port_until_it_is_closed);
+#ifdef TIOCGEXCL
+	RUN(the_reservation_of_another_program_stays);
+#endif
 	RUN(the_port_is_raw_with_the_settings_of_the_caller);
 	RUN(a_rate_without_a_name_is_set_as_a_number);
 	RUN(settings_that_the_driver_does_not_take_are_an_error);
