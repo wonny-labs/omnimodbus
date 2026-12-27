@@ -24,9 +24,9 @@ uint64_t now_us(void)
 	return (uint64_t)k_ticks_to_us_floor64(k_uptime_ticks());
 }
 
-static struct omb_address seen;
+static struct omb_peer_address seen;
 
-static bool look_at_client(void *context, const struct omb_address *peer)
+static bool look_at_client(void *context, const struct omb_peer_address *peer)
 {
 	ARG_UNUSED(context);
 	seen = *peer;
@@ -38,7 +38,7 @@ static struct {
 	enum omb_result reason;
 } lost;
 
-static void note_closed(void *context, const struct omb_address *peer, enum omb_result reason)
+static void note_closed(void *context, const struct omb_peer_address *peer, enum omb_result reason)
 {
 	ARG_UNUSED(context);
 	zassert_true(peer->family == 4U || peer->family == 6U);
@@ -65,7 +65,7 @@ void open_server(const char *address, uint16_t port)
 	for (size_t i = 0U; i < ARRAY_SIZE(registers); i++) {
 		registers[i] = (uint16_t)(1000U + i);
 	}
-	zassert_equal(omb_tcp_server(&server_tcp, address, port, server_entries, ENTRIES),
+	zassert_equal(omb_tcp_server_init(&server_tcp, address, port, server_entries, ENTRIES),
 		      OMB_OK);
 	zassert_equal(omb_server_open(&server, &server_tcp.transport, &all), OMB_OK,
 		      "errno %d", server_tcp.transport.system_error);
@@ -113,7 +113,7 @@ ZTEST_SUITE(tcp, NULL, NULL, NULL, close_all, NULL);
 
 static void open_client(const char *host, uint16_t port)
 {
-	zassert_equal(omb_tcp_client(&client_tcp, host, port), OMB_OK);
+	zassert_equal(omb_tcp_client_init(&client_tcp, host, port), OMB_OK);
 	zassert_equal(omb_client_open(&client, &client_tcp.transport, NULL), OMB_OK);
 }
 
@@ -203,7 +203,7 @@ static int open_transport(int receive_buffer)
 		zassert_ok(zsock_setsockopt(listener, ZSOCK_SOL_SOCKET, ZSOCK_SO_RCVBUF,
 					    &receive_buffer, sizeof(receive_buffer)));
 	}
-	zassert_equal(omb_tcp_client(&client_tcp, "127.0.0.1", port), OMB_OK);
+	zassert_equal(omb_tcp_client_init(&client_tcp, "127.0.0.1", port), OMB_OK);
 	ops = client_tcp.transport.ops;
 	ops->want(&client_tcp, 0U, OMB_WANT_RECEIVE);
 	while ((result = ops->open(&client_tcp)) == OMB_PENDING) {
@@ -230,23 +230,23 @@ ZTEST(tcp, test_wrong_arguments_are_refused)
 	const struct omb_server_settings all = settings();
 
 	for (size_t i = 0U; i < ARRAY_SIZE(bad); i++) {
-		zassert_equal(omb_tcp_server(&server_tcp, bad[i], 0U, server_entries, ENTRIES),
+		zassert_equal(omb_tcp_server_init(&server_tcp, bad[i], 0U, server_entries, ENTRIES),
 			      OMB_ERROR_ARGUMENT, "address %zu", i);
 		zassert_equal(omb_server_open(&server, &server_tcp.transport, &all),
 			      OMB_ERROR_ARGUMENT);
 		zassert_equal(omb_tcp_port(&server_tcp), 0U);
 	}
-	zassert_equal(omb_tcp_server(&server_tcp, "127.0.0.1", 0U, server_entries, 1U),
+	zassert_equal(omb_tcp_server_init(&server_tcp, "127.0.0.1", 0U, server_entries, 1U),
 		      OMB_ERROR_ARGUMENT);
-	zassert_equal(omb_tcp_client(&client_tcp, NULL, 1U), OMB_ERROR_ARGUMENT);
-	zassert_equal(omb_tcp_client(&client_tcp, "", 1U), OMB_ERROR_ARGUMENT);
-	zassert_equal(omb_tcp_client(&client_tcp, "127.0.0.1", 0U),
+	zassert_equal(omb_tcp_client_init(&client_tcp, NULL, 1U), OMB_ERROR_ARGUMENT);
+	zassert_equal(omb_tcp_client_init(&client_tcp, "", 1U), OMB_ERROR_ARGUMENT);
+	zassert_equal(omb_tcp_client_init(&client_tcp, "127.0.0.1", 0U),
 		      OMB_ERROR_ARGUMENT);
 	/* No host name has these characters. A port here must not be ignored. */
-	zassert_equal(omb_tcp_client(&client_tcp, "127.0.0.1:502", 1U),
+	zassert_equal(omb_tcp_client_init(&client_tcp, "127.0.0.1:502", 1U),
 		      OMB_ERROR_HOST);
-	zassert_equal(omb_tcp_client(&client_tcp, "[::1]:502", 1U), OMB_ERROR_HOST);
-	zassert_equal(omb_tcp_client(&client_tcp, "fe80::1%lo2", 1U), OMB_ERROR_HOST);
+	zassert_equal(omb_tcp_client_init(&client_tcp, "[::1]:502", 1U), OMB_ERROR_HOST);
+	zassert_equal(omb_tcp_client_init(&client_tcp, "fe80::1%lo2", 1U), OMB_ERROR_HOST);
 }
 
 /* The two together */
@@ -287,7 +287,7 @@ ZTEST(tcp, test_ipv6)
 		return;
 	}
 	/* The library knows the address, the stack does not. */
-	zassert_equal(omb_tcp_client(&client_tcp, "::1", 502U), OMB_OK);
+	zassert_equal(omb_tcp_client_init(&client_tcp, "::1", 502U), OMB_OK);
 	zassert_equal(omb_client_open(&client, &client_tcp.transport, NULL),
 		      OMB_ERROR_SYSTEM);
 	zassert_equal(client_tcp.transport.system_error, EPFNOSUPPORT, "errno %d",
@@ -298,7 +298,7 @@ ZTEST(tcp, test_ipv6)
 ZTEST(tcp, test_an_address_with_its_interface)
 {
 	Z_TEST_SKIP_IFNDEF(CONFIG_NET_IPV6);
-	zassert_equal(omb_tcp_client(&client_tcp, "fe80::1%1", 1U), OMB_OK);
+	zassert_equal(omb_tcp_client_init(&client_tcp, "fe80::1%1", 1U), OMB_OK);
 	zassert_equal(client_tcp.addresses[0].scope, 1U);
 	zassert_equal(client_tcp.addresses[0].bytes[0], 0xFEU);
 	zassert_equal(client_tcp.addresses[0].bytes[15], 1U);
@@ -316,7 +316,7 @@ ZTEST(tcp, test_the_name_of_this_device)
 	if (IS_ENABLED(CONFIG_DNS_RESOLVER)) {
 		check_client_and_server("127.0.0.1", "localhost");
 	} else {
-		zassert_equal(omb_tcp_client(&client_tcp, "localhost", 1U),
+		zassert_equal(omb_tcp_client_init(&client_tcp, "localhost", 1U),
 			      OMB_ERROR_HOST);
 	}
 }
@@ -365,7 +365,7 @@ ZTEST(tcp, test_a_refused_connection_ends_at_once_and_tells_the_reason)
 	enum omb_result result;
 
 	(void)zsock_close(listen_here(&port));
-	zassert_equal(omb_tcp_client(&client_tcp, "127.0.0.1", port), OMB_OK);
+	zassert_equal(omb_tcp_client_init(&client_tcp, "127.0.0.1", port), OMB_OK);
 	/* The refusal may come at once or a moment later. */
 	result = omb_client_open(&client, &client_tcp.transport, NULL);
 	if (result == OMB_OK) {
@@ -383,7 +383,7 @@ ZTEST(tcp, test_a_silent_address_ends_in_time)
 	const struct omb_client_settings limits = {.connect_ms = 60U};
 	uint64_t took;
 
-	zassert_equal(omb_tcp_client(&client_tcp, "127.0.0.1", 1U), OMB_OK);
+	zassert_equal(omb_tcp_client_init(&client_tcp, "127.0.0.1", 1U), OMB_OK);
 	zassert_equal(omb_client_open(&client, &client_tcp.transport, &limits),
 		      OMB_OK);
 	zassert_ok(loopback_set_packet_drop_ratio(1.0f));
@@ -773,7 +773,7 @@ ZTEST(tcp, test_a_port_that_is_in_use_is_an_error)
 	uint16_t port;
 	int other = listen_here(&port);
 
-	zassert_equal(omb_tcp_server(&server_tcp, "127.0.0.1", port, server_entries, ENTRIES),
+	zassert_equal(omb_tcp_server_init(&server_tcp, "127.0.0.1", port, server_entries, ENTRIES),
 		      OMB_OK);
 	zassert_equal(omb_server_open(&server, &server_tcp.transport, &all),
 		      OMB_ERROR_SYSTEM);
@@ -810,13 +810,13 @@ ZTEST(tcp, test_more_entries_than_the_poll_call_takes_are_an_error)
 	static omb_pollfd many[CONFIG_ZVFS_POLL_MAX + 1];
 	const struct omb_server_settings all = settings();
 
-	zassert_equal(omb_tcp_server(&server_tcp, "127.0.0.1", 0U, many, ARRAY_SIZE(many)),
+	zassert_equal(omb_tcp_server_init(&server_tcp, "127.0.0.1", 0U, many, ARRAY_SIZE(many)),
 		      OMB_OK);
 	zassert_equal(omb_server_open(&server, &server_tcp.transport, &all),
 		      OMB_ERROR_SYSTEM);
 	zassert_equal(server_tcp.transport.system_error, ENOMEM);
-	zassert_equal(omb_tcp_server(&server_tcp, "127.0.0.1", 0U, many,
-				     CONFIG_ZVFS_POLL_MAX),
+	zassert_equal(omb_tcp_server_init(&server_tcp, "127.0.0.1", 0U, many,
+					  CONFIG_ZVFS_POLL_MAX),
 		      OMB_OK);
 	zassert_equal(omb_server_open(&server, &server_tcp.transport, &all), OMB_OK);
 }

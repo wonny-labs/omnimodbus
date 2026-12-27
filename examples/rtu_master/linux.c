@@ -128,7 +128,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, USAGE, argv[0]);
 		return 2;
 	}
-	result = omb_serial_linux(&serial, arguments.device, &arguments.line);
+	result = omb_serial_linux_init(&serial, arguments.device, &arguments.line);
 	if (result == OMB_OK) {
 		result = write_and_read(&serial.transport, arguments.unit, arguments.address,
 					arguments.values, arguments.value_count, registers,

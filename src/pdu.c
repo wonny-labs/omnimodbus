@@ -13,7 +13,6 @@
 
 #define ADDRESS_COUNT          65536U
 #define EXCEPTION_REPLY_LENGTH 2U
-#define EXCEPTION_CODE_MAX     0x0BU
 #define COIL_ON                0xFF00U
 #define COIL_OFF               0x0000U
 
@@ -84,8 +83,8 @@ static size_t put_short_pdu(uint8_t *pdu, uint8_t function, uint16_t address, ui
 	return SHORT_PDU_LENGTH;
 }
 
-size_t omb_request_read(uint8_t *pdu, size_t size, uint8_t function, uint16_t address,
-			uint16_t quantity)
+size_t omb_pdu_build_read(uint8_t *pdu, size_t size, uint8_t function, uint16_t address,
+			  uint16_t quantity)
 {
 	uint16_t max;
 
@@ -121,8 +120,8 @@ static size_t put_write_header(uint8_t *pdu, size_t size, uint8_t function, uint
 	return WRITE_HEADER_LENGTH;
 }
 
-size_t omb_request_write_coils(uint8_t *pdu, size_t size, uint8_t function, uint16_t address,
-			       uint16_t quantity, const uint8_t *bits)
+size_t omb_pdu_build_write_coils(uint8_t *pdu, size_t size, uint8_t function, uint16_t address,
+				 uint16_t quantity, const uint8_t *bits)
 {
 	size_t bytes = OMB_BITS_TO_BYTES(quantity);
 
@@ -142,9 +141,9 @@ size_t omb_request_write_coils(uint8_t *pdu, size_t size, uint8_t function, uint
 	return WRITE_HEADER_LENGTH + bytes;
 }
 
-size_t omb_request_write_registers(uint8_t *pdu, size_t size, uint8_t function,
-				   uint16_t address, uint16_t quantity,
-				   const uint16_t *registers)
+size_t omb_pdu_build_write_registers(uint8_t *pdu, size_t size, uint8_t function,
+				     uint16_t address, uint16_t quantity,
+				     const uint16_t *registers)
 {
 	size_t bytes = 2U * (size_t)quantity;
 
@@ -163,7 +162,7 @@ size_t omb_request_write_registers(uint8_t *pdu, size_t size, uint8_t function,
 	return WRITE_HEADER_LENGTH + bytes;
 }
 
-size_t omb_request_report_server_id(uint8_t *pdu, size_t size)
+size_t omb_pdu_build_report_server_id(uint8_t *pdu, size_t size)
 {
 	if (size < 1U) {
 		return 0U;
@@ -172,8 +171,8 @@ size_t omb_request_report_server_id(uint8_t *pdu, size_t size)
 	return 1U;
 }
 
-size_t omb_request_mask_write_register(uint8_t *pdu, size_t size, uint16_t address,
-				       uint16_t and_mask, uint16_t or_mask)
+size_t omb_pdu_build_mask_write_register(uint8_t *pdu, size_t size, uint16_t address,
+					 uint16_t and_mask, uint16_t or_mask)
 {
 	if (size < MASK_WRITE_LENGTH) {
 		return 0U;
@@ -183,9 +182,9 @@ size_t omb_request_mask_write_register(uint8_t *pdu, size_t size, uint16_t addre
 	return MASK_WRITE_LENGTH;
 }
 
-size_t omb_request_write_read_registers(uint8_t *pdu, size_t size, uint16_t write_address,
-					uint16_t write_quantity, const uint16_t *registers,
-					uint16_t read_address, uint16_t read_quantity)
+size_t omb_pdu_build_write_read_registers(uint8_t *pdu, size_t size, uint16_t write_address,
+					  uint16_t write_quantity, const uint16_t *registers,
+					  uint16_t read_address, uint16_t read_quantity)
 {
 	size_t bytes = 2U * (size_t)write_quantity;
 
@@ -205,7 +204,7 @@ size_t omb_request_write_read_registers(uint8_t *pdu, size_t size, uint16_t writ
 	return WRITE_READ_HEADER_LENGTH + bytes;
 }
 
-/* The bytes of a request that omb_reply_check() reads. */
+/* The bytes of a request that omb_pdu_reply_check() reads. */
 static size_t request_length_needed(uint8_t function)
 {
 	switch (function) {
@@ -228,9 +227,9 @@ static enum omb_result check_echo(const uint8_t *request, const uint8_t *reply,
 	return OMB_OK;
 }
 
-enum omb_result omb_reply_check(const uint8_t *request, size_t request_length,
-				const uint8_t *reply, size_t reply_length,
-				const uint8_t **data)
+enum omb_result omb_pdu_reply_check(const uint8_t *request, size_t request_length,
+				    const uint8_t *reply, size_t reply_length,
+				    const uint8_t **data)
 {
 	size_t bytes;
 
@@ -299,11 +298,10 @@ struct exchange {
 	size_t reply_length;
 };
 
-/* What the client gets for the result that a callback returned. */
+/* What the client gets for the result of a callback. An exception code has one byte. */
 static enum omb_result callback_result(enum omb_result result)
 {
-	return (unsigned int)result <= EXCEPTION_CODE_MAX ? result
-							  : OMB_SERVER_DEVICE_FAILURE;
+	return (unsigned int)result <= UINT8_MAX ? result : OMB_SERVER_DEVICE_FAILURE;
 }
 
 static enum omb_result serve_read_bits(struct exchange *exchange,
@@ -604,7 +602,7 @@ static enum omb_result serve_other_function(struct exchange *exchange)
 	}
 	if (length == EXCEPTION_REPLY_LENGTH &&
 	    reply[0] == (function | OMB_EXCEPTION_FLAG) && reply[1] != 0U) {
-		return callback_result((enum omb_result)reply[1]);
+		return (enum omb_result)reply[1];
 	}
 	if (length > OMB_PDU_MAX || reply[0] != function) {
 		return OMB_SERVER_DEVICE_FAILURE;
@@ -674,9 +672,9 @@ static enum omb_result serve(struct exchange *exchange)
 	}
 }
 
-size_t omb_server_reply(const struct omb_server_callbacks *callbacks,
-			const struct omb_access *access, const uint8_t *request,
-			size_t request_length, uint8_t *reply, size_t reply_size)
+size_t omb_pdu_answer(const struct omb_server_callbacks *callbacks,
+		      const struct omb_access *access, const uint8_t *request,
+		      size_t request_length, uint8_t *reply, size_t reply_size)
 {
 	struct exchange exchange = {
 		.callbacks = callbacks,

@@ -465,7 +465,7 @@ static enum omb_result serial_open(void *context)
 	enum omb_result result;
 
 	if (serial->open) {
-		return OMB_ERROR_ARGUMENT;
+		return OMB_ERROR_ALREADY_OPEN;
 	}
 	result = set_up(serial);
 	if (result != OMB_OK) {
@@ -692,9 +692,9 @@ static uint32_t whole_ticks(uint32_t us)
 	return k_ticks_to_us_floor32(k_us_to_ticks_ceil32(us) + 1U);
 }
 
-enum omb_result omb_serial_zephyr(struct omb_serial *serial,
-				  const struct device *uart,
-				  const struct omb_serial_settings *settings)
+enum omb_result omb_serial_zephyr_init(struct omb_serial *serial,
+				       const struct device *uart,
+				       const struct omb_serial_settings *settings)
 {
 	static const struct omb_serial_settings defaults;
 	struct omb_transport *transport;

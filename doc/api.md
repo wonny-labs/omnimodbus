@@ -22,7 +22,7 @@ For a developer who looks for a call, a setting or a result. This page lists wha
 
 ## Results
 
-Most calls that can fail return `enum omb_result`. **The calls that build a message return its length instead, and 0 when they fail:** `omb_request_*()`, `omb_tcp_frame_finish()`, `omb_rtu_frame_finish()` and `omb_server_reply()`. `omb_result_text()` gives a short English text for a result. Do not store a result in 8 bits.
+Most calls that can fail return `enum omb_result`. **The calls that build a message return its length instead, and 0 when they fail:** `omb_pdu_build_*()`, `omb_tcp_frame_finish()`, `omb_rtu_frame_finish()` and `omb_pdu_answer()`. `omb_result_text()` gives a short English text for a result. Do not store a result in 8 bits.
 
 | Value | Name | Meaning |
 |---|---|---|
@@ -51,6 +51,8 @@ Most calls that can fail return `enum omb_result`. **The calls that build a mess
 | 0x10C | `OMB_ERROR_NOT_SUPPORTED` | The driver cannot do this |
 | 0x10D | `OMB_ERROR_HOST` | The host name was not found |
 | 0x10E | `OMB_ERROR_LINE` | Serial line: parity, framing, overrun or a wrong echo |
+| 0x10F | `OMB_ERROR_NOT_OPEN` | The client or server is not open; nothing was sent. A lost connection is `OMB_ERROR_CLOSED` |
+| 0x110 | `OMB_ERROR_ALREADY_OPEN` | The client, server or transport is open already, or a client or server was not initialised with zeros |
 | 0x200 | `OMB_PENDING` | Not finished yet, and not an error |
 
 Any other value from 1 to 0xFF is an exception code that the specification does not define. Some devices send such codes; look in the manual of the device.
@@ -97,7 +99,7 @@ In the settings, 0 means the default. Pass `NULL` for all defaults.
 |---|---|---|
 | `connect_ms` | 5000 | TCP: time for one attempt to connect |
 | `reply_ms` | 1000 | From the end of the request to the first byte of the reply |
-| `reply_gap_ms` | no limit | TCP: from one byte of a reply to the next |
+| `byte_gap_ms` | no limit | TCP: from one byte of a reply to the next |
 | `whole_reply_ms` | 5000 | TCP: from the first to the last byte of a reply |
 | `broadcast_ms` | 100 | Serial line: wait after a broadcast |
 | `retries` | 0 | How often to repeat a request without a valid reply. A repeated write can be carried out twice |
@@ -135,7 +137,7 @@ In the settings, 0 means the default. `callbacks`, `connections` and `connection
 | `accept` | every client | TCP: whether a new client may connect |
 | `closed` | none | TCP: a client has lost its connection, and why |
 | `begin`, `end` | none | Called around each request, for a lock |
-| `message_gap_ms` | no limit | TCP: from one byte of a request to the next |
+| `byte_gap_ms` | no limit | TCP: from one byte of a request to the next |
 | `whole_message_ms` | 5000 | TCP: from the first to the last byte of a request |
 | `send_ms` | 5000 | Time to send a reply: for a TCP client to take it, or for the serial driver to send it |
 | `idle_ms` | never | TCP: closes a connection without a request for this time |
@@ -148,8 +150,8 @@ In the settings, 0 means the default. `callbacks`, `connections` and `connection
 
 | Name | Purpose |
 |---|---|
-| `omb_tcp_client()` | Stores the address of a server. It [waits](event-loop.md#exception-1-the-lookup-of-a-host-name) if it must look up a name |
-| `omb_tcp_server()` | Stores the address on which a server listens |
+| `omb_tcp_client_init()` | Stores the address of a server. It [waits](event-loop.md#exception-1-the-lookup-of-a-host-name) if it must look up a name |
+| `omb_tcp_server_init()` | Stores the address on which a server listens |
 | `omb_tcp_port()` | The port on which a server listens now |
 | `omb_tcp_poll_entries()` | What to wait for, for your own `poll()` |
 | `struct omb_tcp` | The connection; give its member `transport` to the open call |
@@ -164,7 +166,7 @@ In the settings, 0 means the default. `callbacks`, `connections` and `connection
 
 | Name | Purpose |
 |---|---|
-| `omb_serial_linux()` | Copies the name of the port and its settings |
+| `omb_serial_linux_init()` | Copies the name of the port and its settings |
 | `omb_serial_poll_entries()` | What to wait for, for your own `poll()` |
 | `struct omb_serial` | The port; give its member `transport` to the open call |
 | `struct omb_serial_settings` | Settings, see below |
@@ -177,14 +179,14 @@ In the settings, 0 means the default. Pass `NULL` for all defaults. There are al
 | `baud` | 19200 | Any rate that the driver accepts |
 | `parity` | `OMB_PARITY_EVEN` | Also `OMB_PARITY_ODD`, `OMB_PARITY_NONE` |
 | `stop_bits` | 1 | 1 or 2 |
-| `mode` | `OMB_SERIAL_RS232` | [Who switches the direction](serial-line.md#which-mode-for-rs-485) of an RS-485 transceiver: nobody or the adapter. `OMB_SERIAL_RS485`: the driver, with RTS. `OMB_SERIAL_RTS`: the library |
+| `mode` | `OMB_SERIAL_NORMAL` | The [mode in which the UART is used](serial-line.md#the-serial-mode): the ordinary UART mode, for RS-232 or an adapter that switches by itself. `OMB_SERIAL_RS485`: the RS-485 mode of the driver, with RTS. `OMB_SERIAL_RTS`: the library toggles RTS |
 | `rts_on_send` | `OMB_RTS_UNCHANGED` | The level of RTS while the port sends: `OMB_RTS_HIGH`, `OMB_RTS_LOW` |
 | `rts_before_ms`, `rts_after_ms` | as the driver has them, or 0 | Delays around the sent bytes |
 | `set_direction`, `direction_context` | none | Only for `OMB_SERIAL_RTS`: your function that switches in place of RTS |
 | `silence_us` | 3.5 characters, or 1750 above 19200 baud | The silence that ends a frame |
 | `piece_gap_ms` | 20 | The longest delay that the adapter or driver adds inside a frame |
 | `local_echo` | off | The line returns the sent bytes |
-| `ignores_baud` | off | The line is faster than the baud rate, as with simulators, `socat` and devices with a USB port of their own; only with `OMB_SERIAL_RS232` |
+| `ignores_baud` | off | The line is faster than the baud rate, as with simulators, `socat` and devices with a USB port of their own; only with `OMB_SERIAL_NORMAL` |
 
 ## `serial_zephyr.h`
 
@@ -192,7 +194,7 @@ In the settings, 0 means the default. Pass `NULL` for all defaults. There are al
 
 | Name | Purpose |
 |---|---|
-| `omb_serial_zephyr()` | Stores the UART and its settings |
+| `omb_serial_zephyr_init()` | Stores the UART and its settings |
 | `omb_serial_poll_entries()` | What to wait for, for your own `zsock_poll()`; only with `CONFIG_OMNIMODBUS_SERIAL_POLL` |
 | `struct omb_serial` | The port; give its member `transport` to the open call |
 | `struct omb_serial_settings` | Settings, see below |
@@ -201,7 +203,7 @@ The settings `baud`, `parity`, `stop_bits`, `silence_us` and `local_echo` are th
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `mode` | `OMB_SERIAL_RS232` | The UART driver does not switch the direction; use this also with the two pins below. `OMB_SERIAL_RS485`: the UART driver switches it |
+| `mode` | `OMB_SERIAL_NORMAL` | The ordinary UART mode. The library does not touch the direction, except that it drives the two pins below if you name them. `OMB_SERIAL_RS485`: the RS-485 mode of the UART driver |
 | `driver_enable`, `receiver_enable` | no pin | RS-485: the pins with which the library switches the transceiver |
 | `piece_gap_ms` | 0 | The longest delay that the UART adds inside a frame |
 
@@ -223,18 +225,18 @@ The settings `baud`, `parity`, `stop_bits`, `silence_us` and `local_echo` are th
 | Name | Purpose |
 |---|---|
 | `omb_result_text()` | A text for a result |
-| `omb_request_read()` | Builds a request with code 1 to 4 |
-| `omb_request_write_coils()` | The same for codes 5 and 15 |
-| `omb_request_write_registers()` | The same for codes 6 and 16 |
-| `omb_request_report_server_id()` | The same for code 17 |
-| `omb_request_mask_write_register()` | The same for code 22 |
-| `omb_request_write_read_registers()` | The same for code 23 |
-| `omb_reply_check()` | Checks a reply against its request and finds the data in it |
+| `omb_pdu_build_read()` | Builds a request with code 1 to 4 |
+| `omb_pdu_build_write_coils()` | The same for codes 5 and 15 |
+| `omb_pdu_build_write_registers()` | The same for codes 6 and 16 |
+| `omb_pdu_build_report_server_id()` | The same for code 17 |
+| `omb_pdu_build_mask_write_register()` | The same for code 22 |
+| `omb_pdu_build_write_read_registers()` | The same for code 23 |
+| `omb_pdu_reply_check()` | Checks a reply against its request and finds the data in it |
 | `omb_copy_bits()`, `omb_get_registers()` | Copy the data of a reply |
-| `omb_server_reply()` | Answers a request with your callbacks |
+| `omb_pdu_answer()` | Answers a request with your callbacks |
 | `struct omb_server_callbacks` | The data functions of a server |
 | `struct omb_access` | What each callback gets: context, unit and address of the client |
-| `struct omb_address` | The address of a TCP client |
+| `struct omb_peer_address` | The address of a TCP client |
 | `enum omb_function`, `enum omb_table` | Names for function codes and for the four tables |
 
 | Limit of one request | Value |

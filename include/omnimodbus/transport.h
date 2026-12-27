@@ -5,6 +5,8 @@
  * How a client or server reaches its connection or serial line. tcp.h, serial_linux.h and
  * serial_zephyr.h supply such transports. Implement this interface only to use another system or
  * medium; every call of client.h and server.h then works on it. It may change with each 0.x release.
+ *
+ * Cited below: MSL is "MODBUS over Serial Line V1.02".
  */
 #ifndef OMB_TRANSPORT_H_
 #define OMB_TRANSPORT_H_
@@ -62,7 +64,7 @@ struct omb_received {
 struct omb_transport_ops {
 	uint64_t (*now_us)(void *context);
 	/* Starts to open, or continues: OMB_PENDING while it goes on. For a TCP server, this
-	 * starts to listen. OMB_ERROR_ARGUMENT, for every transport: it is open already, and
+	 * starts to listen. OMB_ERROR_ALREADY_OPEN, for every transport: it is open already, and
 	 * nothing changes. After any other error, and after close(), the next call starts again. */
 	enum omb_result (*open)(void *context);
 
@@ -74,7 +76,7 @@ struct omb_transport_ops {
 	 * one gave up in the meantime. OMB_ERROR_BUSY when the system has no descriptor or
 	 * memory for it now; the server then asks again after a pause. Any other error when no
 	 * client can come any more. */
-	enum omb_result (*accept)(void *context, struct omb_address *peer);
+	enum omb_result (*accept)(void *context, struct omb_peer_address *peer);
 	void (*assign)(void *context, size_t channel);
 	void (*reject)(void *context);
 
@@ -128,13 +130,18 @@ struct omb_transport {
 	uint64_t step_us;
 };
 
-/* For an own event loop: the time from now until until_us as the time-out of poll(), or of
- * zsock_poll() on Zephyr. until_us is the result of omb_client_deadline() or omb_server_deadline(), or
- * the earliest of several times on the clock now_us() of the transport, which must be prepared.
+/**
+ * @brief For an own event loop: the time from now until until_us as the time-out of poll(), or of
+ * zsock_poll() on Zephyr.
  *
- * Returns milliseconds: -1, no limit, for OMB_NEVER; 0 for a time that has come. A part of a
- * millisecond counts as a whole one, so that the loop does not spin. A time beyond the range of int
- * gives INT_MAX; step after poll() as always, and ask again. */
+ * A time beyond the range of int gives INT_MAX; step after poll() as always, and ask again.
+ *
+ * @param transport  A prepared transport.
+ * @param until_us   The result of omb_client_deadline() or omb_server_deadline(), or the earliest of
+ *                   several times on the clock now_us() of the transport.
+ * @return Milliseconds: -1, no limit, for OMB_NEVER; 0 for a time that has come. A part of a
+ * millisecond counts as a whole one, so that the loop does not spin.
+ */
 int omb_poll_timeout(const struct omb_transport *transport, uint64_t until_us);
 
 /* One sent or received frame, for a trace. */

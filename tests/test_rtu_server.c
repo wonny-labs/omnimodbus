@@ -950,10 +950,10 @@ static void check_that_others_are_refused(void)
 	struct omb_client master = {0};
 
 	CHECK_INT(omb_server_open(&other, &sim.transport, &settings),
-		  OMB_ERROR_ARGUMENT);
+		  OMB_ERROR_ALREADY_OPEN);
 	omb_server_close(&other);
 	CHECK_INT(omb_client_open(&master, &sim.transport, &reconnect),
-		  OMB_ERROR_ARGUMENT);
+		  OMB_ERROR_ALREADY_OPEN);
 	omb_client_close(&master);
 	CHECK_INT(sim.opens, opens);
 	CHECK_INT(sim.closes, closes);
@@ -997,7 +997,7 @@ static void a_port_that_does_not_open_is_reported_at_once(void)
 	server = (struct omb_server){0};
 	CHECK_INT(omb_server_open(&server, &sim.transport, &settings),
 		  OMB_ERROR_NOT_SUPPORTED);
-	CHECK_INT(omb_server_step(&server), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_server_step(&server), OMB_ERROR_NOT_OPEN);
 	/* A transport of a user may need time. */
 	sim.script[1] = (struct sim_open){OMB_OK, 50U * MS};
 	start(NULL);
@@ -1038,7 +1038,7 @@ static void wrong_arguments_are_refused(void)
 	settings.connection_count = 4U;
 	CHECK_INT(omb_server_open(&server, &sim.transport, &settings), OMB_OK);
 	CHECK_INT(omb_server_open(&server, &sim.transport, &settings),
-		  OMB_ERROR_ARGUMENT);
+		  OMB_ERROR_ALREADY_OPEN);
 	a_good_request_follows();
 	omb_server_close(&server);
 	CHECK_INT(sim.closes, 1);
@@ -1211,7 +1211,7 @@ static void the_trace_gets_each_frame_and_each_dropped_part(void)
 	check_event(7U, false, OMB_ERROR_CLOSED, &sim.bytes[48], 2U);
 }
 
-static void note_closed(void *context, const struct omb_address *peer, enum omb_result reason)
+static void note_closed(void *context, const struct omb_peer_address *peer, enum omb_result reason)
 {
 	(void)context;
 	(void)peer;

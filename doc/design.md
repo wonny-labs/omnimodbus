@@ -64,7 +64,7 @@ A blocking call is: start, then step and wait in turn until the result is there.
 - `step` never waits, with two exceptions on Zephyr: TCP (section 5, "Zephyr's own network") and a serial line with some UART drivers (section 6, "Drivers that call the handler in a loop"). It takes what has arrived, sends what fits, checks the time limits and returns.
 - A step does a limited amount of work, so that no peer can hold it: at most one new client, and one request for each connection; for a client, at most 16 messages, so it finds the reply behind at most 15 others. The next step starts with the next connection. What is left makes the next wait return at once.
 - The time is a 64-bit count of microseconds from a clock that never goes back. It does not wrap, so no comparison needs care.
-- Apart from these, only the lookup of a host name waits. It happens once, in `omb_tcp_client()`. A reconnect uses the addresses that it found; otherwise a step could wait.
+- Apart from these, only the lookup of a host name waits. It happens once, in `omb_tcp_client_init()`. A reconnect uses the addresses that it found; otherwise a step could wait.
 
 **Stopping a server.** There is no call for it (*project-specific*). `omb_server_run()` returns after `wait_ms`, so a flag of the program ends its loop. On Linux, a signal handler also ends the wait, because `poll()` is never restarted after one, also with `SA_RESTART` (*standard* on Linux, signal(7); POSIX leaves this open for `poll()`). Only the moment between the look at the flag and the wait stays open, and `wait_ms` limits it. Who must stop at once has an own event loop and adds a descriptor: the self-pipe of select(2) (*documented but optional*) on Linux, `zvfs_eventfd()` on Zephyr. Rejected:
 
@@ -78,12 +78,14 @@ A blocking call is: start, then step and wait in turn until the result is there.
 
 ## 4. Public API
 
+**Names (*project-specific*).** A call that only prepares an object ends with `_init`; opening is always `omb_client_open()` or `omb_server_open()`. What works on a PDU without a connection begins with `omb_pdu_`, on both sides. A setting for a delay says between what: `byte_gap_ms` is the longest pause that the other side may make, and `piece_gap_ms` a delay that the adapter adds.
+
 Sketches leave out the include guards and the `extern "C"` block that every header has. Until 1.0, every header may change with a release, and the release notes list it. Only the numbers of `enum omb_result` stay, because applications may store them.
 
 ### Transport
 
 ```c
-struct omb_address {
+struct omb_peer_address {
 	uint8_t family;      /* 4 or 6 */
 	uint8_t bytes[16];   /* network byte order; 4 are used for IPv4 */
 	uint16_t port;
@@ -106,7 +108,7 @@ struct omb_transport_ops {
 	/* TCP server. accept() takes one new client from the system and tells its address. Then
 	 * exactly one of the other two follows. OMB_PENDING: there is none. OMB_ERROR_BUSY: no
 	 * descriptor or memory now. */
-	enum omb_result (*accept)(void *context, struct omb_address *peer);
+	enum omb_result (*accept)(void *context, struct omb_peer_address *peer);
 	void (*assign)(void *context, size_t channel);
 	void (*reject)(void *context);
 
@@ -147,7 +149,7 @@ struct omb_transport {
 
 A *channel* is one connection. A client and a serial line use channel 0. A TCP server uses the channels from 0 to `channel_count - 1`, and `OMB_LISTENER` for `want` and `close` of the listening socket. A server without interest in a connection, for example while a gateway waits for the serial line, sets `want` to 0. Otherwise bytes that nobody takes would end every wait at once. A client without a request does the same, also while its connection is still opening: nobody would act on the end of that wait, so the program's loop would spin.
 
-A transport serves one client or server from its `open` to its `close`; another one gets `OMB_ERROR_ARGUMENT` (*project-specific*). `in_use` says so, because the transport's own `open` cannot: while it connects, a further call goes on with the attempt, and after a lost connection it starts again. The member has no pointer to the client or server, because only the one that has the transport open ever closes it.
+A transport serves one client or server from its `open` to its `close`; another one gets `OMB_ERROR_ALREADY_OPEN` (*project-specific*). `in_use` says so, because the transport's own `open` cannot: while it connects, a further call goes on with the attempt, and after a lost connection it starts again. The member has no pointer to the client or server, because only the one that has the transport open ever closes it.
 
 A transport that has work at a time of its own, such as switching the direction of a line, sets `step_us`. The deadline of the client or server is then not later, so an own event loop needs nothing new (*project-specific*). After the calculated end of sending, the state machine still asks `sent()` every millisecond, also during a delay. The rejected alternative, to rely on these questions alone: the first one comes only after that calculated end, which is too late to begin the frame.
 
@@ -155,21 +157,21 @@ The library's transports live in the caller's memory:
 
 ```c
 /* tcp.h, Linux and Zephyr */
-enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host, uint16_t port);
-enum omb_result omb_tcp_server(struct omb_tcp *tcp, const char *address, uint16_t port,
-			       omb_pollfd *entries, size_t entry_count);
+enum omb_result omb_tcp_client_init(struct omb_tcp *tcp, const char *host, uint16_t port);
+enum omb_result omb_tcp_server_init(struct omb_tcp *tcp, const char *address, uint16_t port,
+				    omb_pollfd *entries, size_t entry_count);
 uint16_t omb_tcp_port(const struct omb_tcp *tcp); /* on which a server listens now */
 
-/* serial_linux.h; settings: baud, parity, stop bits, who switches RS-485 (nobody, the driver, or the
- * library with RTS or a function of the caller), the level and the delays of RTS, silence_us,
+/* serial_linux.h; settings: baud, parity, stop bits, the serial mode (normal, RS-485 of the driver,
+ * or RTS or a function of the caller, by the library), the level and the delays of RTS, silence_us,
  * piece_gap_ms, local_echo, ignores_baud */
-enum omb_result omb_serial_linux(struct omb_serial *serial, const char *device,
-				 const struct omb_serial_settings *settings);
+enum omb_result omb_serial_linux_init(struct omb_serial *serial, const char *device,
+				      const struct omb_serial_settings *settings);
 
 /* serial_zephyr.h; settings: the same without RTS, the function and ignores_baud, and the GPIOs for
  * driver and receiver enable. The poll call takes a struct zsock_pollfd. */
-enum omb_result omb_serial_zephyr(struct omb_serial *serial, const struct device *uart,
-				  const struct omb_serial_settings *settings);
+enum omb_result omb_serial_zephyr_init(struct omb_serial *serial, const struct device *uart,
+				       const struct omb_serial_settings *settings);
 
 /* Entries for the caller's own poll(). omb_pollfd is struct pollfd or struct zsock_pollfd. */
 size_t omb_tcp_poll_entries(const struct omb_tcp *tcp, omb_pollfd *entries, size_t size);
@@ -181,7 +183,7 @@ int omb_poll_timeout(const struct omb_transport *transport, uint64_t until_us);
 
 `serial_linux.h` names `struct pollfd` itself, because C99 does not allow the type name `omb_pollfd` in two headers.
 
-`struct omb_tcp` and `struct omb_serial` start with a `struct omb_transport`. `omb_serial_linux()` copies the name of the device, up to 255 bytes, because a name that the program built in a local array would be gone when the port opens again (*project-specific*). `omb_tcp_server()` needs memory for one entry of `poll()` for each connection, and one more for listening. It takes its address only in numbers, because a name could mean another interface than the caller thinks (SEC-5, *project-specific*). With port 0 the system chooses the port (common practice, but *not verified*: the POSIX pages in section 12 do not define it), and `omb_tcp_port()` tells it; the tests need this (*project-specific*).
+`struct omb_tcp` and `struct omb_serial` start with a `struct omb_transport`. `omb_serial_linux_init()` copies the name of the device, up to 255 bytes, because a name that the program built in a local array would be gone when the port opens again (*project-specific*). `omb_tcp_server_init()` needs memory for one entry of `poll()` for each connection, and one more for listening. It takes its address only in numbers, because a name could mean another interface than the caller thinks (SEC-5, *project-specific*). With port 0 the system chooses the port (common practice, but *not verified*: the POSIX pages in section 12 do not define it), and `omb_tcp_port()` tells it; the tests need this (*project-specific*).
 
 ### Client (TCP client, RTU master)
 
@@ -190,8 +192,8 @@ struct omb_tcp tcp;
 struct omb_client client = {0}; /* so that close is allowed at any time */
 uint16_t values[2];
 
-result = omb_tcp_client(&tcp, "192.0.2.10", OMB_TCP_PORT);
-/* RTU: result = omb_serial_linux(&serial, "/dev/ttyUSB0", &settings); */
+result = omb_tcp_client_init(&tcp, "192.0.2.10", OMB_TCP_PORT);
+/* RTU: result = omb_serial_linux_init(&serial, "/dev/ttyUSB0", &settings); */
 if (result == OMB_OK) {
 	result = omb_client_open(&client, &tcp.transport, NULL); /* NULL: default settings */
 }
@@ -282,7 +284,7 @@ const struct omb_server_settings settings = {
 	.connection_count = 4,
 };
 
-result = omb_tcp_server(&tcp, "0.0.0.0", OMB_TCP_PORT, entries, 5);
+result = omb_tcp_server_init(&tcp, "0.0.0.0", OMB_TCP_PORT, entries, 5);
 if (result == OMB_OK) {
 	result = omb_server_open(&server, &tcp.transport, &settings);
 }
@@ -292,7 +294,7 @@ while (result == OMB_OK) {
 omb_server_close(&server);
 ```
 
-A slave uses one connection, `omb_serial_linux()` or `omb_serial_zephyr()`, and sets `.unit`, which has no default. `.unit_max` allows a reserved unit, as for the client. `.request_age_ms` changes the limit of SER-10 (section 6). Both have no effect on TCP. A failure of one client never ends `omb_server_run()`; only a failure of the listening socket or of the serial port does.
+A slave uses one connection, `omb_serial_linux_init()` or `omb_serial_zephyr_init()`, and sets `.unit`, which has no default. `.unit_max` allows a reserved unit, as for the client. `.request_age_ms` changes the limit of SER-10 (section 6). Both have no effect on TCP. A failure of one client never ends `omb_server_run()`; only a failure of the listening socket or of the serial port does.
 
 **Data functions.** The callbacks need the application's context and the unit (SRV-1), so their first argument is a structure. It can grow later without a change of every function (*project-specific*):
 
@@ -300,16 +302,16 @@ A slave uses one connection, `omb_serial_linux()` or `omb_serial_zephyr()`, and 
 struct omb_access {
 	void *context;
 	uint8_t unit;
-	const struct omb_address *peer;   /* NULL on a serial line */
+	const struct omb_peer_address *peer;   /* NULL on a serial line */
 };
 
 enum omb_result (*read_registers)(const struct omb_access *access,
 				  enum omb_table table, uint16_t address,
 				  uint16_t quantity, uint16_t *registers);
 
-size_t omb_server_reply(const struct omb_server_callbacks *callbacks,
-			const struct omb_access *access, const uint8_t *request,
-			size_t request_length, uint8_t *reply, size_t reply_size);
+size_t omb_pdu_answer(const struct omb_server_callbacks *callbacks,
+		      const struct omb_access *access, const uint8_t *request,
+		      size_t request_length, uint8_t *reply, size_t reply_size);
 ```
 
 They return `OMB_OK` or an exception code; any other result gives exception 4. The type is the enum and not a byte, because a byte would cut 0x100, an error of the library, to 0, and a failed access would pass for a good one (*project-specific*).
@@ -355,7 +357,7 @@ It runs in the thread that calls `step`, once for each frame: when the transport
 
 ### Results
 
-One type for all calls, `enum omb_result`. 0 is success, 1 to 0xFF is the exception from the other side, and the library's own errors start at 0x100. The client hands on every exception code but 0, because devices also use codes that the specification does not define (*project-specific*). A server of this library sends only 1 to 0x0B.
+One type for all calls, `enum omb_result`. 0 is success, 1 to 0xFF is the exception from the other side, and the library's own errors start at 0x100. Client and server hand on every exception code but 0, because devices also use codes that the specification does not define; its section 7 lists the codes and does not forbid others (*project-specific*). A callback can so pass on the exception of a device unchanged. Rejected: exception 4 in place of an unknown code, because the cause is lost.
 
 | Value | Name | Meaning |
 |---|---|---|
@@ -369,7 +371,11 @@ One type for all calls, `enum omb_result`. 0 is success, 1 to 0xFF is the except
 | 0x10C | `OMB_ERROR_NOT_SUPPORTED` | The driver cannot do this, for example RS-485 |
 | 0x10D | `OMB_ERROR_HOST` | The host name was not found |
 | 0x10E | `OMB_ERROR_LINE` | Serial line: parity, framing, overrun or a wrong echo |
+| 0x10F | `OMB_ERROR_NOT_OPEN` | The client or server is not open; nothing was sent. A lost connection is `OMB_ERROR_CLOSED` |
+| 0x110 | `OMB_ERROR_ALREADY_OPEN` | The client, server or transport is open already, or a client or server was not initialised with zeros |
 | 0x200 | `OMB_PENDING` | Not finished; not an error |
+
+The library has two results of its own for "not open" and "already open" (*project-specific*). A new user makes these mistakes easily, and with `OMB_ERROR_ARGUMENT` would look for a wrong address or quantity instead. A step without an open request stays `OMB_ERROR_ARGUMENT`: only a program with its own loop can meet it. Rejected: a result for each wrong argument, because all have the same remedy.
 
 The library does not report errors through `errno`, because an exception from a device is not a system error.
 
@@ -501,7 +507,8 @@ How the slave keeps them (*project-specific*):
 | Other baud rates | The `termios2` interface of the kernel, in a source file of its own, because its header conflicts with `<termios.h>`. A rate that the driver misses by more than 2 percent is refused; this limit is *project-specific*. The baud rates with a name use `<termios.h>` | *documented but optional* |
 | Settings that the driver does not take | The transport reads parity, stop bits and baud rate back, because `tcsetattr()` also succeeds when only a part was taken. Opening then fails with "not supported". Pseudo terminals of Linux have no parity, so tests on them use none | *standard* (POSIX) |
 | Damaged characters | `INPCK` and `PARMRK`: the system replaces a damaged character by three bytes, 0xFF 0x00 and the character, and doubles a good 0xFF. The transport removes all three bytes and reports `damaged`, and makes one 0xFF of two, also when they are split between two reads. Without the marks, a damaged character reads as 0 and would pass if a 0 was sent | *standard* (POSIX) |
-| RS-485 | The kernel switches the direction (`TIOCSRS485`). The level of RTS and the delays that the caller does not set stay as the driver has them, for example from the devicetree. If the driver refuses the mode, or a level or delay that the caller set, opening fails with "not supported", and the port gets its earlier mode back. The name `OMB_SERIAL_RS485` means that the driver switches; RS-485 lines that something else switches do not use it (*project-specific*). The headers and the [guide](serial-line.md#which-mode-for-rs-485) say so | *standard* |
+| Other programs | `TIOCEXCL` after opening: the system refuses the next program with `EBUSY`, except one with `CAP_SYS_ADMIN` (ioctl_tty(2)). `TIOCNXCL` before closing, because a pseudo terminal keeps the state for as long as its other end is open. A driver without it works all the same. Rejected: `flock()`, which only programs notice that also use it | *documented but optional* |
+| RS-485 | The kernel switches the direction (`TIOCSRS485`). The level of RTS and the delays that the caller does not set stay as the driver has them, for example from the devicetree. If the driver refuses the mode, or a level or delay that the caller set, opening fails with "not supported", and the port gets its earlier mode back. The names of `enum omb_serial_mode` say in which mode the UART is used, not which line it is: most RS-485 lines on a USB adapter need `OMB_SERIAL_NORMAL` (*project-specific*). The [guide](serial-line.md#the-serial-mode) helps to choose | *standard* |
 | RTS by the library or by the caller's function (API-7) | For drivers without RS-485 support, see below. The delay of the system adds to the switching time, so the documentation recommends the kernel's way | *project-specific workaround* |
 
 `tcdrain()` waits until everything is sent, so the library does not use it. It computes the end of sending from length and baud rate, and then asks the driver whether its buffers are empty (`TIOCOUTQ`). A driver that cannot tell counts as empty. `close` first discards what is not sent (`tcflush()`), because closing a terminal can otherwise wait for its output.
@@ -601,7 +608,7 @@ After exception 0x0B for a write, the device may still have carried it out. The 
 | The same on a serial line of Zephyr, without the kernel and the drivers: slave, master, interrupt handler | 0.9, 0.6 and 0.1 KiB | *measured*, the same |
 | Code: codec, client, server with tables, TCP, serial line on Zephyr | 5, 4, 4, 3 and 3 KiB | *measured*, the same |
 
-All are inside QUA-6. The tests check the limit at compile time on the 32-bit build, and also lengths and offsets. `omb_tcp_client()` stores up to four addresses of a host name in 24 bytes each and frees the system's list at once.
+All are inside QUA-6. The tests check the limit at compile time on the 32-bit build, and also lengths and offsets. `omb_tcp_client_init()` stores up to four addresses of a host name in 24 bytes each and frees the system's list at once.
 
 The build leaves out roles and transports by source file: `OMNIMODBUS_CLIENT`, `_SERVER`, `_TCP`, `_SERIAL` in CMake and `CONFIG_OMNIMODBUS_...` in Kconfig (ROL-3).
 
@@ -709,6 +716,7 @@ Besides the [sources of the requirements](requirements.md#9-sources), read on 20
 - Linux, read on 2026-12-26: [RS-485](https://docs.kernel.org/driver-api/serial/serial-rs485.html), [termios2](https://man7.org/linux/man-pages/man2/TCSETS2.2const.html), [TIOCOUTQ and TIOCSERGETLSR](https://man7.org/linux/man-pages/man2/TIOCOUTQ.2const.html), [TIOCMBIS and TIOCMBIC](https://man7.org/linux/man-pages/man2/TIOCMSET.2const.html), [HUPCL](https://man7.org/linux/man-pages/man3/termios.3.html), RTS when a port [opens and closes](https://docs.kernel.org/driver-api/tty/tty_port.html), [what "transmitter empty" means for a driver](https://docs.kernel.org/driver-api/serial/driver.html)
 - Waiting and connections, read on 2026-12-27: Linux [poll](https://man7.org/linux/man-pages/man2/poll.2.html), [signals](https://man7.org/linux/man-pages/man7/signal.7.html), [functions that a signal handler may call](https://man7.org/linux/man-pages/man7/signal-safety.7.html), [self-pipe](https://man7.org/linux/man-pages/man2/select.2.html); [curl_multi_timeout](https://curl.se/libcurl/c/curl_multi_timeout.html); [Eclipse Paho C client](https://eclipse.dev/paho/files/mqttdoc/MQTTClient/html/_m_q_t_t_client_8h.html). The public references of [libmodbus](https://libmodbus.org/reference/) and of [Zephyr's Modbus](https://docs.zephyrproject.org/latest/doxygen/html/group__modbus.html) list no call for any of these four; Zephyr has `modbus_disable()` for a whole interface
 - [libFuzzer](https://llvm.org/docs/LibFuzzer.html)
+- Linux, exclusive use of a port, read on 2026-12-27: [ioctl_tty(2)](https://man7.org/linux/man-pages/man2/ioctl_tty.2.html), which refers to [TIOCEXCL(2const)](https://man7.org/linux/man-pages/man2/TIOCEXCL.2const.html) for the mode, and [the source of the terminal layer](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_io.c) (only `TIOCNXCL` ends the mode while the port stays open)
 - Zephyr 4.5.0, network, read on 2026-12-26: [TCP](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/ip/tcp.c) (`tcp_out_ext()`, `tcp_pkt_append()`, `net_tcp_queue()`, `net_tcp_put()`, `tcp_update_recv_wnd()`, and no half-close), [its option for the wait](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/ip/Kconfig.tcp), [sockets](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/lib/sockets/sockets_inet.c), [network limits](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/ip/Kconfig), [poll](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/lib/os/zvfs/zvfs_poll.c), [resolver](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/lib/dns/resolve.c) (every callback of a query runs under the lock of the resolver, and the last one comes before the query is released: `dispatcher_cb()`, `query_timeout()`, `dns_resolve_cancel_with_orig_hash()`, `dns_resolve_close_locked()`), [new names in 4.4](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/doc/releases/migration-guide-4.4.rst)
 - Zephyr, waiting: [event descriptor](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/include/zephyr/zvfs/eventfd.h), [work queues](https://docs.zephyrproject.org/4.5.0/kernel/services/threads/workqueue.html), [timers](https://docs.zephyrproject.org/4.5.0/kernel/services/timing/timers.html), driver for the [serial ports of the computer](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_native_tty.c)
 - Zephyr 4.5.0, UART drivers, read on 2026-12-26: [PL011](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_pl011.c) (calls the handler in a loop inside `uart_irq_tx_enable()`, and reports only the errors of the last byte), [Ambiq](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_ambiq.c) (the same loop, and never clears the errors), [STM32](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_stm32.c) (on F1, F2 and F4, clearing the errors reads the data register), [NS16550](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_ns16550.c) (a look at the state clears the errors), [Kinetis UART](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_mcux.c) with `UART_ClearStatusFlags()` of NXP's [hal](https://github.com/zephyrproject-rtos/hal_nxp) (it also empties the FIFO), and [Renesas RA SAU](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_renesas_ra_sau.c) (both read the data register in `uart_err_check()`), [APBUART](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_apbuart.c), [EM32](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_em32.c) and [SAM](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/usart_sam.c) (never clear the errors), [LPSCI](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_mcux_lpsci.c), [RV32M1 LPUART](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_rv32m1_lpuart.c) and [Renesas RX SCI](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_renesas_rx_sci.c) (clear the errors only in `uart_err_check()`)

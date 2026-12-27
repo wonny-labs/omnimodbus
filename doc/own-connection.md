@@ -19,8 +19,8 @@ Build the PDU behind the space for the header, then finish the frame in place:
 /* Returns the number of bytes to send. */
 size_t make_request(uint8_t frame[OMB_TCP_FRAME_MAX], uint16_t transaction, size_t *pdu_length)
 {
-	*pdu_length = omb_request_read(&frame[OMB_TCP_HEADER_LENGTH], OMB_PDU_MAX,
-				       OMB_READ_HOLDING_REGISTERS, 100, 2);
+	*pdu_length = omb_pdu_build_read(&frame[OMB_TCP_HEADER_LENGTH], OMB_PDU_MAX,
+					 OMB_READ_HOLDING_REGISTERS, 100, 2);
 
 	return omb_tcp_frame_finish(frame, OMB_TCP_FRAME_MAX, transaction, 1, *pdu_length);
 }
@@ -45,8 +45,8 @@ bool take_bytes(struct omb_tcp_decoder *decoder, const uint8_t *data, size_t len
 		if (reply.pdu == NULL || !omb_tcp_reply_matches(&reply, transaction)) {
 			continue; /* Not complete yet, or the late reply to an earlier request. */
 		}
-		*result = omb_reply_check(request, request_length, reply.pdu, reply.pdu_length,
-					  &values);
+		*result = omb_pdu_reply_check(request, request_length, reply.pdu, reply.pdu_length,
+					      &values);
 		if (*result == OMB_OK) {
 			omb_get_registers(registers, values, 2);
 		}
@@ -64,7 +64,7 @@ A result from 1 to 0xFF is the exception code that the server sent. The errors t
 
 ## TCP server with your own connection
 
-`omb_server_reply()` checks a request PDU, calls [your callbacks](server.md#your-own-data-functions) for the data and writes the reply PDU:
+`omb_pdu_answer()` checks a request PDU, calls [your callbacks](server.md#your-own-data-functions) for the data and writes the reply PDU:
 
 ```c
 #include <omnimodbus/tcp_frame.h>
@@ -73,12 +73,12 @@ extern const struct omb_server_callbacks callbacks;
 
 /* Answers one received frame. Returns the number of bytes to send, or 0 for no reply. */
 size_t answer(const struct omb_tcp_frame *request, void *context,
-	      const struct omb_address *peer, uint8_t frame[OMB_TCP_FRAME_MAX])
+	      const struct omb_peer_address *peer, uint8_t frame[OMB_TCP_FRAME_MAX])
 {
 	const struct omb_access access = {
 		.context = context, .unit = request->unit, .peer = peer};
-	size_t length = omb_server_reply(&callbacks, &access, request->pdu, request->pdu_length,
-					 &frame[OMB_TCP_HEADER_LENGTH], OMB_PDU_MAX);
+	size_t length = omb_pdu_answer(&callbacks, &access, request->pdu, request->pdu_length,
+				       &frame[OMB_TCP_HEADER_LENGTH], OMB_PDU_MAX);
 
 	return omb_tcp_frame_finish(frame, OMB_TCP_FRAME_MAX, request->transaction,
 				    request->unit, length);
@@ -90,11 +90,11 @@ size_t answer(const struct omb_tcp_frame *request, void *context,
 
 ## Serial master with your own port
 
-Build the PDU at offset `OMB_RTU_HEADER_LENGTH` and call `omb_rtu_frame_finish()`, which adds the unit and the checksum. Its argument `unit_max` is the highest unit that you allow: `OMB_RTU_UNIT_MAX`, unless a device uses the reserved units 248 to 255. While you receive, `omb_rtu_reply_missing()` says how many bytes the reply still needs. Receive no more than that. When it returns 0, the reply has ended; if the line pauses earlier, the reply is damaged. For `OMB_RTU_LENGTH_UNKNOWN`, only a pause ends the reply. Then call `omb_rtu_reply_check()`, and give the PDU that it returns to `omb_reply_check()`.
+Build the PDU at offset `OMB_RTU_HEADER_LENGTH` and call `omb_rtu_frame_finish()`, which adds the unit and the checksum. Its argument `unit_max` is the highest unit that you allow: `OMB_RTU_UNIT_MAX`, unless a device uses the reserved units 248 to 255. While you receive, `omb_rtu_reply_missing()` says how many bytes the reply still needs. Receive no more than that. When it returns 0, the reply has ended; if the line pauses earlier, the reply is damaged. For `OMB_RTU_LENGTH_UNKNOWN`, only a pause ends the reply. Then call `omb_rtu_reply_check()`, and give the PDU that it returns to `omb_pdu_reply_check()`.
 
 - Discard received bytes before you send, and any echo of your own bytes.
 - After `OMB_ERROR_UNIT_MISMATCH`, go on waiting until your timeout ends.
-- After `OMB_ERROR_FRAME_TOO_LONG`, `OMB_ERROR_MALFORMED` or `OMB_ERROR_CHECKSUM` from `omb_rtu_reply_check()`, and after `OMB_ERROR_FUNCTION_MISMATCH` or `OMB_ERROR_MALFORMED` from `omb_reply_check()`, send nothing until your timeout ends. The reply may still come, and it would pass for the reply to a new request.
+- After `OMB_ERROR_FRAME_TOO_LONG`, `OMB_ERROR_MALFORMED` or `OMB_ERROR_CHECKSUM` from `omb_rtu_reply_check()`, and after `OMB_ERROR_FUNCTION_MISMATCH` or `OMB_ERROR_MALFORMED` from `omb_pdu_reply_check()`, send nothing until your timeout ends. The reply may still come, and it would pass for the reply to a new request.
 - Do not wait for a reply to a broadcast (unit 0).
 
 ## Serial slave with your own port
@@ -121,8 +121,8 @@ size_t take_request(const struct omb_server_callbacks *callbacks, void *context,
 		return used;
 	}
 	access.unit = request.unit;
-	*reply_length = omb_server_reply(callbacks, &access, request.pdu, request.pdu_length,
-					 &reply[OMB_RTU_HEADER_LENGTH], OMB_PDU_MAX);
+	*reply_length = omb_pdu_answer(callbacks, &access, request.pdu, request.pdu_length,
+				       &reply[OMB_RTU_HEADER_LENGTH], OMB_PDU_MAX);
 	if (request.unit == OMB_RTU_BROADCAST) {
 		*reply_length = 0; /* Every slave carries it out, and nobody replies. */
 	} else {

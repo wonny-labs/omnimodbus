@@ -108,10 +108,10 @@ static void another_thread_never_sees_half_of_a_write(void)
 		for (size_t j = 0U; j < REGISTERS; j++) {
 			values[j] = (uint16_t)i;
 		}
-		length = omb_request_write_registers(&request[OMB_TCP_HEADER_LENGTH],
-						     OMB_PDU_MAX,
-						     OMB_WRITE_MULTIPLE_REGISTERS, 0U,
-						     REGISTERS, values);
+		length = omb_pdu_build_write_registers(&request[OMB_TCP_HEADER_LENGTH],
+						       OMB_PDU_MAX,
+						       OMB_WRITE_MULTIPLE_REGISTERS, 0U,
+						       REGISTERS, values);
 		length = omb_tcp_frame_finish(request, sizeof(request), (uint16_t)i, 1U,
 					      length);
 		peer->count = 0U;

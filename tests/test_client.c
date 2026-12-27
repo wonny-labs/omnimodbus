@@ -68,9 +68,9 @@ static struct guarded values_block;
 static enum omb_result check(const struct bytes *request, const uint8_t *reply,
 			     size_t length, const uint8_t **data)
 {
-	return omb_reply_check(guarded_copy(&request_block, request->data, request->length),
-			       request->length, guarded_copy(&reply_block, reply, length),
-			       length, data);
+	return omb_pdu_reply_check(guarded_copy(&request_block, request->data, request->length),
+				   request->length, guarded_copy(&reply_block, reply, length),
+				   length, data);
 }
 
 /* The result for a reply that must be refused: it may hand out no data. */
@@ -99,33 +99,33 @@ static void requests_have_the_formats_of_the_specification(void)
 	const uint16_t three_registers[] = {0x8A01, 0x8A02, 0x8A03};
 	uint8_t pdu[OMB_PDU_MAX] = {0};
 
-	check_request(pdu, omb_request_read(pdu, sizeof(pdu), 1, 0x25, 0x15),
+	check_request(pdu, omb_pdu_build_read(pdu, sizeof(pdu), 1, 0x25, 0x15),
 		      &examples[0].request);
-	check_request(pdu, omb_request_read(pdu, sizeof(pdu), 2, 0x136, 0x14),
+	check_request(pdu, omb_pdu_build_read(pdu, sizeof(pdu), 2, 0x136, 0x14),
 		      &examples[1].request);
-	check_request(pdu, omb_request_read(pdu, sizeof(pdu), 3, 0x210, 3),
+	check_request(pdu, omb_pdu_build_read(pdu, sizeof(pdu), 3, 0x210, 3),
 		      &examples[2].request);
-	check_request(pdu, omb_request_read(pdu, sizeof(pdu), 4, 0x21, 1),
+	check_request(pdu, omb_pdu_build_read(pdu, sizeof(pdu), 4, 0x21, 1),
 		      &examples[3].request);
-	check_request(pdu, omb_request_write_coils(pdu, sizeof(pdu), 5, 0xD5, 1, coil_on),
+	check_request(pdu, omb_pdu_build_write_coils(pdu, sizeof(pdu), 5, 0xD5, 1, coil_on),
 		      &examples[4].request);
 	check_request(
-		pdu, omb_request_write_registers(pdu, sizeof(pdu), 6, 0x29, 1, one_register),
+		pdu, omb_pdu_build_write_registers(pdu, sizeof(pdu), 6, 0x29, 1, one_register),
 		&examples[5].request);
-	check_request(pdu, omb_request_write_coils(pdu, sizeof(pdu), 15, 0x47, 11, coils),
+	check_request(pdu, omb_pdu_build_write_coils(pdu, sizeof(pdu), 15, 0x47, 11, coils),
 		      &examples[6].request);
 	check_request(pdu,
-		      omb_request_write_registers(pdu, sizeof(pdu), 16, 0x29, 2,
-						  two_registers),
+		      omb_pdu_build_write_registers(pdu, sizeof(pdu), 16, 0x29, 2,
+						    two_registers),
 		      &examples[7].request);
-	check_request(pdu, omb_request_report_server_id(pdu, sizeof(pdu)),
+	check_request(pdu, omb_pdu_build_report_server_id(pdu, sizeof(pdu)),
 		      &examples[8].request);
 	check_request(pdu,
-		      omb_request_mask_write_register(pdu, sizeof(pdu), 0x33, 0xCC, 0x71),
+		      omb_pdu_build_mask_write_register(pdu, sizeof(pdu), 0x33, 0xCC, 0x71),
 		      &examples[9].request);
 	check_request(pdu,
-		      omb_request_write_read_registers(pdu, sizeof(pdu), 0x62, 3,
-						       three_registers, 0x50, 2),
+		      omb_pdu_build_write_read_registers(pdu, sizeof(pdu), 0x62, 3,
+							 three_registers, 0x50, 2),
 		      &examples[10].request);
 }
 
@@ -135,7 +135,7 @@ static void single_coil_off_is_zero(void)
 	const uint8_t expected[] = {0x05, 0x00, 0xD5, 0x00, 0x00};
 	uint8_t pdu[OMB_PDU_MAX] = {0};
 
-	CHECK_INT(omb_request_write_coils(pdu, sizeof(pdu), 5, 0xD5, 1, other_bits_only), 5);
+	CHECK_INT(omb_pdu_build_write_coils(pdu, sizeof(pdu), 5, 0xD5, 1, other_bits_only), 5);
 	CHECK_BYTES(pdu, expected, 5U);
 }
 
@@ -144,7 +144,7 @@ static void unused_bits_of_a_request_are_zero(void)
 	const uint8_t all_ones[] = {0xFF, 0xFF};
 	uint8_t pdu[OMB_PDU_MAX] = {0};
 
-	CHECK_INT(omb_request_write_coils(pdu, sizeof(pdu), 15, 0, 10, all_ones), 8);
+	CHECK_INT(omb_pdu_build_write_coils(pdu, sizeof(pdu), 15, 0, 10, all_ones), 8);
 	CHECK_INT(pdu[6], 0xFF);
 	CHECK_INT(pdu[7], 0x03);
 }
@@ -160,16 +160,16 @@ static size_t request_length(uint8_t function, uint16_t address, uint16_t quanti
 	case 15:
 		values = guarded_space(&values_block, OMB_BITS_TO_BYTES(quantity));
 		memset(values, 0xFF, OMB_BITS_TO_BYTES(quantity));
-		return omb_request_write_coils(pdu, sizeof(pdu), function, address, quantity,
-					       values);
+		return omb_pdu_build_write_coils(pdu, sizeof(pdu), function, address, quantity,
+						 values);
 	case 6:
 	case 16:
 		values = guarded_space(&values_block, quantity * sizeof(uint16_t));
 		memset(values, 0xFF, quantity * sizeof(uint16_t));
-		return omb_request_write_registers(pdu, sizeof(pdu), function, address,
-						   quantity, values);
+		return omb_pdu_build_write_registers(pdu, sizeof(pdu), function, address,
+						     quantity, values);
 	default:
-		return omb_request_read(pdu, sizeof(pdu), function, address, quantity);
+		return omb_pdu_build_read(pdu, sizeof(pdu), function, address, quantity);
 	}
 }
 
@@ -203,9 +203,9 @@ static size_t write_read_length(uint16_t write_address, uint16_t write_quantity,
 	void *values = guarded_space(&values_block, write_quantity * sizeof(uint16_t));
 
 	memset(values, 0xFF, write_quantity * sizeof(uint16_t));
-	return omb_request_write_read_registers(pdu, sizeof(pdu), write_address,
-						write_quantity, values, read_address,
-						read_quantity);
+	return omb_pdu_build_write_read_registers(pdu, sizeof(pdu), write_address,
+						  write_quantity, values, read_address,
+						  read_quantity);
 }
 
 static void each_quantity_limit_of_write_read_is_kept(void)
@@ -251,12 +251,12 @@ static void a_function_code_of_another_call_is_refused(void)
 	for (unsigned int code = 0U; code <= 0xFFU; code++) {
 		uint8_t function = (uint8_t)code;
 
-		CHECK((omb_request_read(pdu, sizeof(pdu), function, 0, 1) > 0U) ==
+		CHECK((omb_pdu_build_read(pdu, sizeof(pdu), function, 0, 1) > 0U) ==
 		      (code >= 1U && code <= 4U));
-		CHECK((omb_request_write_coils(pdu, sizeof(pdu), function, 0, 1, coils) >
+		CHECK((omb_pdu_build_write_coils(pdu, sizeof(pdu), function, 0, 1, coils) >
 		       0U) == (code == 5U || code == 15U));
-		CHECK((omb_request_write_registers(pdu, sizeof(pdu), function, 0, 1,
-						   registers) > 0U) ==
+		CHECK((omb_pdu_build_write_registers(pdu, sizeof(pdu), function, 0, 1,
+						     registers) > 0U) ==
 		      (code == 6U || code == 16U));
 	}
 }
@@ -269,19 +269,19 @@ static void a_request_needs_a_buffer_of_its_length(void)
 	for (size_t size = 0U; size <= 16U; size++) {
 		uint8_t *pdu = guarded_space(&request_block, size);
 
-		CHECK_INT(omb_request_read(pdu, size, 3, 0, 1), size >= 5U ? 5 : 0);
-		CHECK_INT(omb_request_write_coils(pdu, size, 5, 0, 1, coils),
+		CHECK_INT(omb_pdu_build_read(pdu, size, 3, 0, 1), size >= 5U ? 5 : 0);
+		CHECK_INT(omb_pdu_build_write_coils(pdu, size, 5, 0, 1, coils),
 			  size >= 5U ? 5 : 0);
-		CHECK_INT(omb_request_write_coils(pdu, size, 15, 0, 10, coils),
+		CHECK_INT(omb_pdu_build_write_coils(pdu, size, 15, 0, 10, coils),
 			  size >= 8U ? 8 : 0);
-		CHECK_INT(omb_request_write_registers(pdu, size, 6, 0, 1, registers),
+		CHECK_INT(omb_pdu_build_write_registers(pdu, size, 6, 0, 1, registers),
 			  size >= 5U ? 5 : 0);
-		CHECK_INT(omb_request_write_registers(pdu, size, 16, 0, 2, registers),
+		CHECK_INT(omb_pdu_build_write_registers(pdu, size, 16, 0, 2, registers),
 			  size >= 10U ? 10 : 0);
-		CHECK_INT(omb_request_report_server_id(pdu, size), size >= 1U ? 1 : 0);
-		CHECK_INT(omb_request_mask_write_register(pdu, size, 0, 0, 0),
+		CHECK_INT(omb_pdu_build_report_server_id(pdu, size), size >= 1U ? 1 : 0);
+		CHECK_INT(omb_pdu_build_mask_write_register(pdu, size, 0, 0, 0),
 			  size >= 7U ? 7 : 0);
-		CHECK_INT(omb_request_write_read_registers(pdu, size, 0, 2, registers, 0, 1),
+		CHECK_INT(omb_pdu_build_write_read_registers(pdu, size, 0, 2, registers, 0, 1),
 			  size >= 14U ? 14 : 0);
 	}
 }

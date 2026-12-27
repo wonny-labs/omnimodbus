@@ -74,13 +74,14 @@ This program reads two holding registers, 100 and 101, from a device:
 ```c
 #include <omnimodbus.h>
 #include <stdio.h>
+#include <string.h>
 
 int main(void)
 {
 	struct omb_tcp tcp;
 	struct omb_client client = {0};
 	uint16_t values[2];
-	enum omb_result result = omb_tcp_client(&tcp, "192.0.2.10", OMB_TCP_PORT);
+	enum omb_result result = omb_tcp_client_init(&tcp, "192.0.2.10", OMB_TCP_PORT);
 
 	if (result == OMB_OK) {
 		result = omb_client_open(&client, &tcp.transport, NULL);
@@ -92,6 +93,10 @@ int main(void)
 		printf("%u %u\n", values[0], values[1]);
 	} else {
 		fprintf(stderr, "%s\n", omb_result_text(result));
+	}
+	if (result == OMB_ERROR_SYSTEM) {
+		/* For example that nobody listens at this address. */
+		fprintf(stderr, "%s\n", strerror(tcp.transport.system_error));
 	}
 	omb_client_close(&client);
 	return result == OMB_OK ? 0 : 1;
@@ -114,6 +119,7 @@ target_link_libraries(my_program PRIVATE omnimodbus::omnimodbus)
 | Offer data to clients | [Write a server](doc/server.md) |
 | Write a master or slave, or use RS-485 | [Use a serial line](doc/serial-line.md) |
 | Go on after a time-out or a lost connection | [Handle errors](doc/errors.md) |
+| Find out why it does not work | [Troubleshooting](doc/errors.md#troubleshooting) |
 | Look up a call, a setting or a result | [API reference](doc/api.md) |
 | See everything, also the design and the plan | [Documentation map](doc/README.md) |
 

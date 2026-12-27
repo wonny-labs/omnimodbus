@@ -17,8 +17,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	size_t length;
 
 	REQUIRE(reply != NULL);
-	length = omb_server_reply(&fake_callbacks, &access, request, size, reply,
-				  OMB_PDU_MAX);
+	length = omb_pdu_answer(&fake_callbacks, &access, request, size, reply,
+				OMB_PDU_MAX);
 	REQUIRE(length <= OMB_PDU_MAX && (length == 0U) == (size == 0U));
 	if (length > 0U) {
 		REQUIRE((reply[0] & 0x7FU) == (request[0] & 0x7FU));

@@ -46,11 +46,11 @@ static void open_both(void *fixture)
 						.unit = UNIT};
 
 	ARG_UNUSED(fixture);
-	zassert_equal(omb_serial_zephyr(&slave_serial, DEVICE_DT_GET(DT_NODELABEL(uart1)),
-					&settings),
+	zassert_equal(omb_serial_zephyr_init(&slave_serial, DEVICE_DT_GET(DT_NODELABEL(uart1)),
+					     &settings),
 		      OMB_OK);
-	zassert_equal(omb_serial_zephyr(&master_serial, DEVICE_DT_GET(DT_NODELABEL(uart2)),
-					&settings),
+	zassert_equal(omb_serial_zephyr_init(&master_serial, DEVICE_DT_GET(DT_NODELABEL(uart2)),
+					     &settings),
 		      OMB_OK);
 	zassert_equal(omb_server_open(&slave, &slave_serial.transport, &all), OMB_OK);
 	zassert_equal(omb_client_open(&master, &master_serial.transport, NULL),

@@ -152,7 +152,7 @@ build parts $arm tests/zephyr/parts -DCONFIG_ZVFS_EVENTFD=y \
 	-DCONFIG_OMNIMODBUS_SERIAL_POLL=y "$@"
 nm "$(find "$work/parts" -name libomnimodbus.a)" >"$work/names" 2>&1
 clean parts
-if ! grep -q " T omb_tcp_client$" "$work/names" ||
+if ! grep -q " T omb_tcp_client_init$" "$work/names" ||
 	! grep -q " T omb_serial_poll_entries$" "$work/names"; then
 	bad "the library has no names to check" "$work/names"
 elif grep -E " U (k_)?(malloc|calloc|realloc|free|aligned_alloc)$| [BbCDdGgSs] " "$work/names"; then

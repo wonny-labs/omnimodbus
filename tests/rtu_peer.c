@@ -40,10 +40,10 @@ static void answer(void)
 	if (length > 0U && omb_rtu_next_request(data, length, OMB_RTU_PAUSED, UNIT,
 						&used, &request) == OMB_OK) {
 		access.unit = request.unit;
-		reply_length = omb_server_reply(&peer_callbacks, &access, request.pdu,
-						request.pdu_length,
-						&reply[OMB_RTU_HEADER_LENGTH],
-						OMB_PDU_MAX);
+		reply_length = omb_pdu_answer(&peer_callbacks, &access, request.pdu,
+					      request.pdu_length,
+					      &reply[OMB_RTU_HEADER_LENGTH],
+					      OMB_PDU_MAX);
 		if (request.unit != OMB_RTU_BROADCAST) {
 			pty_line_time(&pty, length);
 			pty_send(&pty, reply,

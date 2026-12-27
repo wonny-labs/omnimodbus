@@ -190,12 +190,12 @@ static void answer_with_gaps_of_90_ms(struct sim *peer, const uint8_t *frame, si
 
 static void the_gap_limit_counts_from_byte_to_byte(void)
 {
-	begin(&(const struct omb_client_settings){.reply_gap_ms = 91});
+	begin(&(const struct omb_client_settings){.byte_gap_ms = 91});
 	sim.on_request = answer_with_gaps_of_90_ms;
 	CHECK_INT(read_one(5), OMB_OK);
 	omb_client_close(&client);
 
-	begin(&(const struct omb_client_settings){.reply_gap_ms = 89});
+	begin(&(const struct omb_client_settings){.byte_gap_ms = 89});
 	sim.on_request = answer_with_gaps_of_90_ms;
 	CHECK_INT(time_until(OMB_ERROR_TIMEOUT), 89U * MS);
 	CHECK_INT(sim.closes, 1);
@@ -207,7 +207,7 @@ static void the_gap_limit_counts_from_byte_to_byte(void)
 	CHECK_INT(read_one(5), OMB_OK);
 	omb_client_close(&client);
 	begin(&(const struct omb_client_settings){.whole_reply_ms = 899,
-						  .reply_gap_ms = 2000});
+						  .byte_gap_ms = 2000});
 	sim.on_request = answer_with_gaps_of_90_ms;
 	CHECK_INT(time_until(OMB_ERROR_TIMEOUT), 899U * MS);
 	omb_client_close(&client);
@@ -416,7 +416,7 @@ static void open_reports_why_there_is_no_connection(void)
 	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_ERROR_SYSTEM);
 	CHECK_INT(sim.events, 0);
 	/* The client is as before, so that it can be opened once more without a close. */
-	CHECK_INT(read_one(1), OMB_ERROR_ARGUMENT);
+	CHECK_INT(read_one(1), OMB_ERROR_NOT_OPEN);
 	CHECK(omb_client_deadline(&client) == OMB_NEVER);
 	sim.on_request = answer;
 	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_OK);

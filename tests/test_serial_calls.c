@@ -16,6 +16,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <sys/ioctl.h>
 #include <termios.h>
@@ -44,6 +45,7 @@ static struct {
 	int unsent;
 	int unsent_error;
 	int flushed; /* the last queue of tcflush() */
+	bool exclusive; /* TIOCEXCL */
 #ifdef __linux__
 	struct serial_rs485 rs485;
 	uint32_t rs485_refused; /* flags that the driver clears */
@@ -121,6 +123,11 @@ static int fake_ioctl(int descriptor, unsigned long request, ...)
 	void *argument;
 
 	(void)descriptor;
+	/* These two have no argument. */
+	if (request == (unsigned long)TIOCEXCL || request == (unsigned long)TIOCNXCL) {
+		driver.exclusive = request == (unsigned long)TIOCEXCL;
+		return 0;
+	}
 	va_start(arguments, request);
 	argument = va_arg(arguments, void *);
 	va_end(arguments);
@@ -176,7 +183,7 @@ static enum omb_result open_with(const struct omb_serial_settings *settings)
 {
 	enum omb_result result;
 
-	CHECK_INT(omb_serial_linux(&serial, "/dev/null", settings), OMB_OK);
+	CHECK_INT(omb_serial_linux_init(&serial, "/dev/null", settings), OMB_OK);
 	result = serial_open(&serial);
 	CHECK((result == OMB_OK) == (serial.entry.fd >= 0));
 	return result;
@@ -195,6 +202,22 @@ static void begin(void)
 }
 
 /* Settings of the port */
+
+/* A pseudo terminal keeps this mode after the port is closed, so close must end it. */
+static void no_other_program_can_open_the_port_until_it_is_closed(void)
+{
+	begin();
+	CHECK_INT(open_with(NULL), OMB_OK);
+	CHECK(driver.exclusive);
+	serial_close(&serial, 0U);
+	CHECK(!driver.exclusive);
+
+	/* Also when the port opens, but does not take the settings. */
+	begin();
+	driver.set_error = EIO;
+	CHECK_INT(open_with(NULL), OMB_ERROR_SYSTEM);
+	CHECK(!driver.exclusive);
+}
 
 static void the_port_is_raw_with_the_settings_of_the_caller(void)
 {
@@ -562,6 +585,7 @@ static void a_driver_with_a_shorter_delay_is_not_supported(void)
 
 int main(void)
 {
+	RUN(no_other_program_can_open_the_port_until_it_is_closed);
 	RUN(the_port_is_raw_with_the_settings_of_the_caller);
 	RUN(a_rate_without_a_name_is_set_as_a_number);
 	RUN(settings_that_the_driver_does_not_take_are_an_error);

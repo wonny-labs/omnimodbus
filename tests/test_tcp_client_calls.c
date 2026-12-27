@@ -336,7 +336,7 @@ static void wrong_arguments_send_nothing(void)
 	omb_client_close(&client);
 }
 
-static enum omb_result no_client(void *context, struct omb_address *peer)
+static enum omb_result no_client(void *context, struct omb_peer_address *peer)
 {
 	(void)context;
 	(void)peer;
@@ -353,8 +353,8 @@ static void a_client_that_is_not_open_refuses_calls(void)
 	client = (struct omb_client){0};
 	omb_client_close(&client);
 	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 1, &value),
-		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_client_step(&client), OMB_ERROR_ARGUMENT);
+		  OMB_ERROR_NOT_OPEN);
+	CHECK_INT(omb_client_step(&client), OMB_ERROR_NOT_OPEN);
 	CHECK(omb_client_deadline(&client) == OMB_NEVER);
 
 	CHECK_INT(omb_client_open(&client, NULL, NULL), OMB_ERROR_ARGUMENT);
@@ -377,7 +377,7 @@ static void a_closed_client_can_be_opened_again(void)
 	omb_client_close(&client);
 	CHECK_INT(sim.closes, 1);
 	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 1, &value),
-		  OMB_ERROR_ARGUMENT);
+		  OMB_ERROR_NOT_OPEN);
 	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_OK);
 	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 1, &value), OMB_OK);
 	CHECK_INT(sim.opens, 2);
@@ -390,7 +390,7 @@ static void an_open_client_refuses_a_second_open_and_goes_on(void)
 	uint16_t value = 0;
 
 	OPEN_WITH_REPLY(0x03, 0x02, 0x00, 0x01);
-	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_ERROR_ALREADY_OPEN);
 	CHECK_INT(sim.opens, 1);
 	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 1, &value), OMB_OK);
 	CHECK_INT(value, 1);
@@ -398,7 +398,7 @@ static void an_open_client_refuses_a_second_open_and_goes_on(void)
 	sim.closed_us = sim.now_us;
 	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 1, &value),
 		  OMB_ERROR_CLOSED);
-	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_ERROR_ALREADY_OPEN);
 	CHECK_INT(sim.opens, 1);
 	omb_client_close(&client);
 	CHECK_INT(sim.closes, 1);
@@ -464,7 +464,7 @@ static void check_that_others_are_refused(void)
 		struct omb_client other = {0};
 
 		CHECK_INT(omb_client_open(&other, &sim.transport, &settings[i]),
-			  OMB_ERROR_ARGUMENT);
+			  OMB_ERROR_ALREADY_OPEN);
 		omb_client_close(&other);
 	}
 	CHECK_INT(sim.opens, opens);

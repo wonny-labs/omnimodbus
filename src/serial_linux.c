@@ -258,6 +258,8 @@ static enum omb_result begin_to_listen(struct omb_serial *serial)
 static void close_port(struct omb_serial *serial)
 {
 	if (serial->entry.fd != NO_PORT) {
+		/* A pseudo terminal keeps this mode for as long as its other end is open. */
+		(void)ioctl(serial->entry.fd, TIOCNXCL);
 		(void)close(serial->entry.fd);
 	}
 	serial->entry = (struct pollfd){.fd = NO_PORT};
@@ -277,7 +279,7 @@ static enum omb_result serial_open(void *context)
 	enum omb_result result;
 
 	if (serial->entry.fd != NO_PORT) {
-		return OMB_ERROR_ARGUMENT;
+		return OMB_ERROR_ALREADY_OPEN;
 	}
 	/* Without O_NONBLOCK, this could wait for a modem. */
 	serial->entry.fd = open(serial->device, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
@@ -285,6 +287,9 @@ static enum omb_result serial_open(void *context)
 		serial->entry.fd = NO_PORT;
 		return system_error(serial, errno);
 	}
+	/* From now on, the system refuses other programs with EBUSY. A driver without this can do
+	 * all the rest, so a failure is no error. */
+	(void)ioctl(serial->entry.fd, TIOCEXCL);
 	result = set_line(serial);
 	if (result == OMB_OK && serial->settings.mode == OMB_SERIAL_RS485) {
 		result = set_rs485(serial);
@@ -579,12 +584,12 @@ static bool settings_are_valid(const struct omb_serial_settings *settings)
 	       (unsigned int)settings->mode <= OMB_SERIAL_RTS &&
 	       (unsigned int)settings->rts_on_send <= OMB_RTS_LOW &&
 	       (settings->set_direction == NULL || settings->mode == OMB_SERIAL_RTS) &&
-	       (!settings->ignores_baud || settings->mode == OMB_SERIAL_RS232) &&
+	       (!settings->ignores_baud || settings->mode == OMB_SERIAL_NORMAL) &&
 	       settings->piece_gap_ms <= UINT32_MAX / 1000U;
 }
 
-enum omb_result omb_serial_linux(struct omb_serial *serial, const char *device,
-				 const struct omb_serial_settings *settings)
+enum omb_result omb_serial_linux_init(struct omb_serial *serial, const char *device,
+				      const struct omb_serial_settings *settings)
 {
 	struct omb_transport *transport;
 	struct serial_line line;

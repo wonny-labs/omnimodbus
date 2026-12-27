@@ -19,8 +19,8 @@ static bool answer(int connection, const struct omb_tcp_frame *request)
 	const struct omb_access access = {.unit = request->unit};
 	uint8_t reply[OMB_TCP_FRAME_MAX];
 	size_t length =
-		omb_server_reply(&peer_callbacks, &access, request->pdu, request->pdu_length,
-				 &reply[OMB_TCP_HEADER_LENGTH], OMB_PDU_MAX);
+		omb_pdu_answer(&peer_callbacks, &access, request->pdu, request->pdu_length,
+			       &reply[OMB_TCP_HEADER_LENGTH], OMB_PDU_MAX);
 
 	length = omb_tcp_frame_finish(reply, sizeof(reply), request->transaction,
 				      request->unit, length);

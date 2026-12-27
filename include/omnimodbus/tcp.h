@@ -10,6 +10,8 @@
  * although the socket is non-blocking: each time for about CONFIG_NET_TCP_PKT_ALLOC_TIMEOUT, which is
  * 100 ms by default and 10 ms at the shortest. In one call of the library, the waits of all its
  * connections add up, and those of all addresses that a client tries.
+ *
+ * Cited below: MTG is "MODBUS Messaging on TCP/IP Implementation Guide V1.0b".
  */
 #ifndef OMB_TCP_H_
 #define OMB_TCP_H_
@@ -46,11 +48,11 @@ typedef struct zsock_pollfd omb_pollfd;
 typedef struct pollfd omb_pollfd;
 #endif
 
-/* The object must stay in place while a client or server uses it. The members except transport are
- * private. */
+/* Prepare it where it is used, and do not copy or move it after that: it has pointers to itself.
+ * The members except transport are private. */
 struct omb_tcp {
 	struct omb_transport transport;
-	struct omb_address addresses[OMB_TCP_ADDRESSES]; /* a server uses the first */
+	struct omb_peer_address addresses[OMB_TCP_ADDRESSES]; /* a server uses the first */
 	uint8_t address_count;
 	uint8_t current; /* the address in use, or the next one to try */
 	uint8_t untried; /* addresses left in this attempt */
@@ -63,49 +65,74 @@ struct omb_tcp {
 	int accepted; /* a new client before assign() or reject(), else -1 */
 };
 
-/* Prepares a connection to a server and stores its address; omb_client_open() connects. host
- * is an IPv4 or IPv6 address, or a name. A name is looked up here, once, and this function waits
- * for the answer. If it has several addresses, a connection tries them in turn. On Zephyr, the
+/**
+ * @brief Prepares a connection to a server and stores its address; omb_client_open() connects.
+ *
+ * A name is looked up here, once, and this function waits for the answer. If it has several
+ * addresses, a connection tries them in turn, see omb_client_settings.connect_ms. On Zephyr, the
  * lookup ends after about 5 s and needs CONFIG_DNS_RESOLVER; without it, only addresses work.
  *
- * Returns OMB_OK, OMB_ERROR_ARGUMENT, OMB_ERROR_HOST when the name has no
- * address, or OMB_ERROR_SYSTEM; see tcp->transport.system_error. After an error,
- * omb_client_open() refuses the object. Nothing has to be freed: the only resource is the
- * socket, which omb_client_close() closes. Do not call this function for an object that a
- * client uses. */
-enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host,
-			       uint16_t port);
+ * After an error, omb_client_open() refuses the object. Nothing has to be freed: the only resource is
+ * the socket, which omb_client_close() closes. Do not call this function for an object that a client
+ * uses.
+ *
+ * @param tcp   The object to prepare.
+ * @param host  An IPv4 or IPv6 address, or a name.
+ * @param port  The port of the server, not 0, for example OMB_TCP_PORT.
+ * @return OMB_OK, OMB_ERROR_ARGUMENT, OMB_ERROR_HOST when the name has no address, or
+ * OMB_ERROR_SYSTEM; see tcp->transport.system_error.
+ */
+enum omb_result omb_tcp_client_init(struct omb_tcp *tcp, const char *host,
+				    uint16_t port);
 
-/* Prepares a server and stores its address; omb_server_open() listens. address is the IPv4
- * or IPv6 address of one interface of this computer, not a name. The server then takes clients only
- * there: "127.0.0.1" and "::1" for clients on this computer only. "0.0.0.0" means all IPv4
- * addresses, and "::" all IPv6 addresses. An IPv6 server takes no IPv4 clients; open two servers
- * for both.
+/**
+ * @brief Prepares a server and stores its address; omb_server_open() listens.
  *
- * With port 0, the system chooses a free port each time the server opens; omb_tcp_port()
- * tells it. On many systems, a port below 1024 needs a special right, and also OMB_TCP_PORT
- * is one.
+ * On many systems, a port below 1024 needs a special right, and also OMB_TCP_PORT is one. On Zephyr,
+ * CONFIG_ZVFS_POLL_MAX is the largest number of entries; with more, omb_server_open() returns
+ * OMB_ERROR_SYSTEM and system_error is ENOMEM.
  *
- * entries is memory for the sockets: one entry for each client that can be connected, and one more
- * for listening, so at least 2. It must stay in place as long as tcp, and only the library uses it;
- * for an own poll(), see omb_tcp_poll_entries(). On Zephyr, CONFIG_ZVFS_POLL_MAX is the
- * largest number; with more, omb_server_open() returns OMB_ERROR_SYSTEM and
- * system_error is ENOMEM.
+ * After an error, omb_server_open() refuses the object. Nothing has to be freed: the only resources
+ * are sockets, which omb_server_close() closes. Do not call this function for an object that a server
+ * uses.
  *
- * Returns OMB_OK, OMB_ERROR_ARGUMENT, or OMB_ERROR_SYSTEM. After an error,
- * omb_server_open() refuses the object. Nothing has to be freed: the only resources are
- * sockets, which omb_server_close() closes. Do not call this function for an object that a
- * server uses. */
-enum omb_result omb_tcp_server(struct omb_tcp *tcp, const char *address,
-			       uint16_t port, omb_pollfd *entries,
-			       size_t entry_count);
+ * @param tcp          The object to prepare.
+ * @param address      The IPv4 or IPv6 address of one interface of this computer, not a name. The
+ *                     server then takes clients only there: "127.0.0.1" and "::1" for clients on
+ *                     this computer only. "0.0.0.0" means all IPv4 addresses, and "::" all IPv6
+ *                     addresses. An IPv6 server takes no IPv4 clients; open two servers for both.
+ * @param port         The port; with 0, the system chooses a free port each time the server opens,
+ *                     and omb_tcp_port() tells it.
+ * @param entries      Memory for the sockets: one entry for each client that can be connected, and
+ *                     one more for listening. It must stay in place as long as tcp, and only the
+ *                     library uses it; for an own poll(), see omb_tcp_poll_entries().
+ * @param entry_count  The number of entries, at least 2.
+ * @return OMB_OK, OMB_ERROR_ARGUMENT, or OMB_ERROR_SYSTEM.
+ */
+enum omb_result omb_tcp_server_init(struct omb_tcp *tcp, const char *address,
+				    uint16_t port, omb_pollfd *entries,
+				    size_t entry_count);
 
-/* The port on which a server listens now, or 0 if it does not listen. */
+/**
+ * @brief The port on which a server listens now.
+ *
+ * @param tcp  A prepared object.
+ * @return The port, or 0 if it does not listen.
+ */
 uint16_t omb_tcp_port(const struct omb_tcp *tcp);
 
-/* For an own event loop: fills the entries of poll(), or of zsock_poll() on Zephyr, with what the
- * connections wait for now, and returns their number: up to 1 for a client, up to entry_count for a
- * server. If that is more than size, only size entries are filled. Call it again after each step. */
+/**
+ * @brief For an own event loop: fills the entries of poll(), or of zsock_poll() on Zephyr, with what
+ * the connections wait for now.
+ *
+ * Call it again after each step.
+ *
+ * @param tcp      A prepared object.
+ * @param entries  Gets the entries.
+ * @param size     The number of entries that fit.
+ * @return The number of entries: up to 1 for a client, up to entry_count for a server. If that is
+ * more than size, only size entries are filled.
+ */
 size_t omb_tcp_poll_entries(const struct omb_tcp *tcp, omb_pollfd *entries,
 			    size_t size);
 

@@ -8,23 +8,23 @@
  * A request passes the phases below in their order. A step goes on from phase to phase until
  * nothing more can happen without waiting.
  */
+#include "times.h"
 #include <omnimodbus/client.h>
 
-#include <omnimodbus/rtu_frame.h>
 #include <string.h>
 
 #define CHANNEL 0U
 
-#define CONNECT_MS     5000U
-#define REPLY_MS       1000U
-#define WHOLE_REPLY_MS 5000U
-#define BROADCAST_MS   100U
+#define CONNECT_MS         5000U
+#define REPLY_MS           1000U
+#define WHOLE_REPLY_MS     5000U
+#define BROADCAST_MS       100U
 /* How often to ask a serial line whether a request has left, when it should have by its length. */
-#define SENT_AGAIN_US  1000U
+#define SENT_AGAIN_US      1000U
 /* How often one step receives bytes that came too early; together more than the longest frame. */
-#define EARLY_ROUNDS   64U
-/* How many frames one step takes while it looks for the reply to the open request. */
-#define PASSED_MAX     16U
+#define EARLY_ROUNDS       64U
+/* How many frames one step skips while it looks for the reply to the open request. */
+#define SKIPPED_FRAMES_MAX 16U
 
 #define FUNCTION_MAX           0x7FU
 #define EXCEPTION_REPLY_LENGTH 2U
@@ -40,22 +40,12 @@ enum phase {
 	CONNECTING,
 	CLEARING, /* takes what came before the request, such as late replies; line: also silence */
 	SENDING,
-	LEAVING, /* the transport has the whole request, and a serial line still sends it */
+	DRAINING, /* the transport has the whole request, and a serial line still sends it */
 	RECEIVING,
 };
 
 /* The deadline of a phase that has not begun: step at once. */
 #define AT_ONCE 0U
-
-static uint64_t after(uint64_t start_us, uint32_t ms, uint32_t default_ms)
-{
-	return start_us + (uint64_t)(ms != 0U ? ms : default_ms) * 1000U;
-}
-
-static uint64_t later(uint64_t a_us, uint64_t b_us)
-{
-	return a_us > b_us ? a_us : b_us;
-}
 
 static bool is_serial(const struct omb_client *client)
 {
@@ -102,6 +92,17 @@ static void trace_received(const struct omb_client *client, enum omb_result resu
 	      OMB_TCP_HEADER_LENGTH + frame->pdu_length);
 }
 
+/* What came of a message so far. */
+static void trace_message(const struct omb_client *client, enum omb_result result)
+{
+	if (is_serial(client)) {
+		trace(client, false, result, client->input.line, client->line_length);
+	} else {
+		trace(client, false, result, client->input.decoder.buffer,
+		      client->input.decoder.length);
+	}
+}
+
 static enum omb_result try_open(struct omb_client *client)
 {
 	const struct omb_transport *transport = client->transport;
@@ -119,10 +120,11 @@ static enum omb_result try_open(struct omb_client *client)
 	return result;
 }
 
-/* Forgets the message in the decoder. */
+/* Forgets what came of a message. */
 static void end_message(struct omb_client *client)
 {
-	client->decoder = (struct omb_tcp_decoder){0};
+	client->input = (union omb_client_input){.decoder = {.length = 0U}};
+	client->line_length = 0U;
 	client->in_message = false;
 }
 
@@ -148,12 +150,15 @@ enum omb_result omb_client_open(struct omb_client *client,
 	}
 	/* An open client would lose its connection or its port. */
 	if (client->transport != NULL) {
+		return OMB_ERROR_ALREADY_OPEN;
+	}
+	/* A server's transport listens; it does not connect. */
+	if (transport->ops->accept != NULL) {
 		return OMB_ERROR_ARGUMENT;
 	}
-	/* A server's transport listens; it does not connect. One in use can be without a connection
-	 * at the moment, so that its open() would not refuse. */
-	if (transport->ops->accept != NULL || transport->in_use) {
-		return OMB_ERROR_ARGUMENT;
+	/* It can be without a connection at the moment, so that its open() would not refuse. */
+	if (transport->in_use) {
+		return OMB_ERROR_ALREADY_OPEN;
 	}
 	*client = (struct omb_client){.transport = transport};
 	if (settings != NULL) {
@@ -163,7 +168,7 @@ enum omb_result omb_client_open(struct omb_client *client,
 	/* With reconnect, the first request tries again, so nothing has failed for good yet. But
 	 * a transport that the program itself has opened is a mistake. */
 	if (result == OMB_OK || result == OMB_PENDING ||
-	    (client->settings.reconnect && result != OMB_ERROR_ARGUMENT)) {
+	    (client->settings.reconnect && result != OMB_ERROR_ALREADY_OPEN)) {
 		transport->in_use = true;
 		return OMB_OK;
 	}
@@ -206,20 +211,20 @@ static size_t build_pdu(uint8_t *pdu, const struct omb_request *request)
 	case OMB_READ_COILS:
 	case OMB_READ_DISCRETE_INPUTS:
 		return request->bits == NULL ? 0U
-					     : omb_request_read(pdu, size, function, address,
-								request->quantity);
+					     : omb_pdu_build_read(pdu, size, function, address,
+								  request->quantity);
 	case OMB_READ_HOLDING_REGISTERS:
 	case OMB_READ_INPUT_REGISTERS:
 		return request->registers == NULL
 			       ? 0U
-			       : omb_request_read(pdu, size, function, address,
-						  request->quantity);
+			       : omb_pdu_build_read(pdu, size, function, address,
+						    request->quantity);
 	case OMB_WRITE_SINGLE_COIL:
 	case OMB_WRITE_MULTIPLE_COILS:
 		if (request->write_bits == NULL) {
 			return 0U;
 		}
-		return omb_request_write_coils(
+		return omb_pdu_build_write_coils(
 			pdu, size, function, address,
 			function == OMB_WRITE_SINGLE_COIL ? 1U : request->quantity,
 			request->write_bits);
@@ -228,23 +233,23 @@ static size_t build_pdu(uint8_t *pdu, const struct omb_request *request)
 		if (request->write_registers == NULL) {
 			return 0U;
 		}
-		return omb_request_write_registers(
+		return omb_pdu_build_write_registers(
 			pdu, size, function, address,
 			function == OMB_WRITE_SINGLE_REGISTER ? 1U : request->quantity,
 			request->write_registers);
 	case OMB_REPORT_SERVER_ID:
-		return has_reply ? omb_request_report_server_id(pdu, size) : 0U;
+		return has_reply ? omb_pdu_build_report_server_id(pdu, size) : 0U;
 	case OMB_MASK_WRITE_REGISTER:
-		return omb_request_mask_write_register(pdu, size, address, request->and_mask,
-						       request->or_mask);
+		return omb_pdu_build_mask_write_register(pdu, size, address, request->and_mask,
+							 request->or_mask);
 	case OMB_WRITE_READ_REGISTERS:
 		if (request->write_registers == NULL || request->registers == NULL) {
 			return 0U;
 		}
-		return omb_request_write_read_registers(pdu, size, request->write_address,
-							request->write_quantity,
-							request->write_registers, address,
-							request->quantity);
+		return omb_pdu_build_write_read_registers(pdu, size, request->write_address,
+							  request->write_quantity,
+							  request->write_registers, address,
+							  request->quantity);
 	default:
 		return 0U;
 	}
@@ -279,8 +284,11 @@ static void begin_exchange(struct omb_client *client)
 enum omb_result omb_client_start(struct omb_client *client,
 				 const struct omb_request *request)
 {
-	if (client == NULL || client->transport == NULL || request == NULL) {
+	if (client == NULL || request == NULL) {
 		return OMB_ERROR_ARGUMENT;
+	}
+	if (client->transport == NULL) {
+		return OMB_ERROR_NOT_OPEN;
 	}
 	if (client->phase != IDLE) {
 		return OMB_ERROR_BUSY;
@@ -325,7 +333,7 @@ static enum omb_result receive_frame(struct omb_client *client, uint64_t now_us,
 
 		/* Never asks for a byte of the next frame, so that it stays in the system. */
 		result = transport->ops->receive(transport->context, CHANNEL, bytes,
-						 omb_tcp_decoder_missing(&client->decoder),
+						 omb_tcp_decoder_missing(&client->input.decoder),
 						 &received);
 		if (result != OMB_OK || received.count == 0U) {
 			return result;
@@ -336,7 +344,7 @@ static enum omb_result receive_frame(struct omb_client *client, uint64_t now_us,
 		}
 		client->last_byte_us = now_us;
 		length = received.count;
-		result = omb_tcp_decode(&client->decoder, &data, &length, frame);
+		result = omb_tcp_decode(&client->input.decoder, &data, &length, frame);
 	} while (result == OMB_OK && frame->pdu == NULL);
 	if (result == OMB_OK) {
 		client->in_message = false;
@@ -381,7 +389,7 @@ static enum omb_result take_reply(struct omb_client *client, const uint8_t *pdu,
 		}
 		return result;
 	}
-	result = omb_reply_check(request, client->pdu_length, pdu, pdu_length, &data);
+	result = omb_pdu_reply_check(request, client->pdu_length, pdu, pdu_length, &data);
 	if (result != OMB_OK) {
 		return result;
 	}
@@ -438,7 +446,7 @@ static enum omb_result fail_and_close(struct omb_client *client,
 				      enum omb_result result)
 {
 	if (client->in_message) {
-		trace(client, false, result, client->decoder.buffer, client->decoder.length);
+		trace_message(client, result);
 	}
 	close_connection(client);
 	return fail(client, result);
@@ -485,7 +493,7 @@ static void drop_from_line(struct omb_client *client,
 			   enum omb_result reason)
 {
 	if (received->count > 0U || received->damaged) {
-		trace(client, false, reason, client->decoder.buffer, received->count);
+		trace(client, false, reason, client->input.line, received->count);
 		client->last_byte_us = received->last_byte_us;
 		client->unsettled = true;
 	}
@@ -498,8 +506,8 @@ static enum omb_result step_clearing_line(struct omb_client *client, uint64_t no
 	const struct omb_transport *transport = client->transport;
 	struct omb_received received = {0};
 	enum omb_result result =
-		transport->ops->receive(transport->context, CHANNEL, client->decoder.buffer,
-					OMB_RTU_FRAME_MAX, &received);
+		transport->ops->receive(transport->context, CHANNEL, client->input.line,
+					sizeof(client->input.line), &received);
 	uint64_t free_us;
 
 	if (client->deadline_us == AT_ONCE) {
@@ -567,7 +575,7 @@ static enum omb_result step_sending(struct omb_client *client, uint64_t now_us)
 	client->sent += count;
 	if (client->sent == client->frame_length) {
 		trace(client, true, OMB_OK, client->frame, client->frame_length);
-		client->phase = LEAVING;
+		client->phase = DRAINING;
 		client->echo_open = client->transport->local_echo;
 		client->echo_wrong = false;
 		client->deadline_us = now_us + time_on_line(client);
@@ -583,14 +591,13 @@ static enum omb_result step_sending(struct omb_client *client, uint64_t now_us)
 /* How many bytes the echo or the reply still needs, or could have. */
 static size_t missing_on_line(const struct omb_client *client)
 {
-	const struct omb_tcp_decoder *message = &client->decoder;
 	size_t missing;
 
 	if (client->echo_open) {
-		return client->frame_length - message->length;
+		return client->frame_length - client->line_length;
 	}
-	missing = omb_rtu_reply_missing(message->buffer, message->length);
-	return missing == OMB_RTU_LENGTH_UNKNOWN ? OMB_RTU_FRAME_MAX - message->length
+	missing = omb_rtu_reply_missing(client->input.line, client->line_length);
+	return missing == OMB_RTU_LENGTH_UNKNOWN ? sizeof(client->input.line) - client->line_length
 						 : missing;
 }
 
@@ -599,23 +606,22 @@ static size_t missing_on_line(const struct omb_client *client)
 static enum omb_result receive_on_line(struct omb_client *client, size_t *missing)
 {
 	const struct omb_transport *transport = client->transport;
-	struct omb_tcp_decoder *message = &client->decoder;
 
 	while ((*missing = missing_on_line(client)) > 0U) {
 		struct omb_received received = {0};
 		enum omb_result result = transport->ops->receive(
-			transport->context, CHANNEL, &message->buffer[message->length], *missing,
-			&received);
+			transport->context, CHANNEL, &client->input.line[client->line_length],
+			*missing, &received);
 
 		if (result != OMB_OK || (received.count == 0U && !received.damaged)) {
 			return result;
 		}
-		message->length += received.count;
+		client->line_length += received.count;
 		client->in_message = true;
 		client->last_byte_us = received.last_byte_us;
 		if (received.damaged ||
 		    (client->echo_open &&
-		     memcmp(message->buffer, client->frame, message->length) != 0)) {
+		     memcmp(client->input.line, client->frame, client->line_length) != 0)) {
 			return OMB_ERROR_LINE;
 		}
 	}
@@ -635,9 +641,8 @@ static enum omb_result has_left(struct omb_client *client, bool *left)
 	do {
 		if (is_serial(client) && !transport->local_echo) {
 			enum omb_result result = transport->ops->receive(
-				transport->context, CHANNEL, client->decoder.buffer,
-				omb_rtu_reply_missing(client->decoder.buffer, 0U),
-				&received);
+				transport->context, CHANNEL, client->input.line,
+				omb_rtu_reply_missing(client->input.line, 0U), &received);
 
 			if (result != OMB_OK) {
 				return result;
@@ -647,7 +652,7 @@ static enum omb_result has_left(struct omb_client *client, bool *left)
 		if (!*left || received.damaged || is_broadcast(client)) {
 			drop_from_line(client, &received, OMB_ERROR_TIMEOUT);
 		} else if (received.count > 0U) {
-			client->decoder.length = received.count;
+			client->line_length = received.count;
 			client->in_message = true;
 		}
 		rounds++;
@@ -670,7 +675,7 @@ static enum omb_result take_echo(struct omb_client *client)
 	return client->echo_wrong ? OMB_OK : result;
 }
 
-static enum omb_result step_leaving(struct omb_client *client, uint64_t now_us)
+static enum omb_result step_draining(struct omb_client *client, uint64_t now_us)
 {
 	bool left;
 	enum omb_result result = take_echo(client);
@@ -706,17 +711,17 @@ static uint64_t message_deadline(const struct omb_client *client)
 {
 	uint64_t whole = after(client->message_start_us, client->settings.whole_reply_ms,
 			       WHOLE_REPLY_MS);
-	uint64_t gap = after(client->last_byte_us, client->settings.reply_gap_ms, 0U);
+	uint64_t gap = after(client->last_byte_us, client->settings.byte_gap_ms, 0U);
 
-	return client->settings.reply_gap_ms != 0U && gap < whole ? gap : whole;
+	return client->settings.byte_gap_ms != 0U && gap < whole ? gap : whole;
 }
 
 /* A program may step late, and then the right reply may wait behind late replies to earlier
  * requests. So a step reads past these first and looks at the time after that. */
 static enum omb_result step_receiving(struct omb_client *client, uint64_t now_us)
 {
-	const bool over = now_us >= client->reply_deadline_us;
-	unsigned int passed = 0U;
+	const bool reply_time_is_over = now_us >= client->reply_deadline_us;
+	unsigned int skipped_frames = 0U;
 	struct omb_tcp_frame frame;
 
 	do {
@@ -735,12 +740,12 @@ static enum omb_result step_receiving(struct omb_client *client, uint64_t now_us
 		}
 		if (frame.pdu != NULL) {
 			trace_received(client, OMB_ERROR_TIMEOUT, &frame);
-			passed++;
+			skipped_frames++;
 		}
-	} while (frame.pdu != NULL && passed < PASSED_MAX);
+	} while (frame.pdu != NULL && skipped_frames < SKIPPED_FRAMES_MAX);
 	/* When the time is over, a part behind a late reply gets no time of its own: late replies
 	 * could go on like this for ever. */
-	client->deadline_us = client->in_message && !(over && passed > 0U)
+	client->deadline_us = client->in_message && !(reply_time_is_over && skipped_frames > 0U)
 				      ? message_deadline(client)
 				      : client->reply_deadline_us;
 	if (now_us < client->deadline_us) {
@@ -757,7 +762,7 @@ static enum omb_result step_receiving(struct omb_client *client, uint64_t now_us
 static enum omb_result fail_on_line(struct omb_client *client,
 				    enum omb_result result)
 {
-	trace(client, false, result, client->decoder.buffer, client->decoder.length);
+	trace_message(client, result);
 	end_message(client);
 	client->quiet_until_us = client->reply_deadline_us;
 	client->unsettled = true;
@@ -771,11 +776,11 @@ static enum omb_result take_from_line(struct omb_client *client)
 	const uint8_t *pdu;
 	size_t pdu_length;
 	enum omb_result result =
-		omb_rtu_reply_check(client->decoder.buffer, client->decoder.length,
-				    client->frame[0], &pdu, &pdu_length);
+		omb_rtu_reply_check(client->input.line, client->line_length, client->frame[0],
+				    &pdu, &pdu_length);
 
 	if (result == OMB_ERROR_UNIT_MISMATCH) {
-		trace(client, false, result, client->decoder.buffer, client->decoder.length);
+		trace_message(client, result);
 		end_message(client);
 		client->other_unit = true;
 		client->unsettled = true;
@@ -787,7 +792,7 @@ static enum omb_result take_from_line(struct omb_client *client)
 	if (result != OMB_OK && !is_exception(result)) {
 		return fail_on_line(client, result);
 	}
-	trace(client, false, OMB_OK, client->decoder.buffer, client->decoder.length);
+	trace_message(client, OMB_OK);
 	end_message(client);
 	client->unsettled = false;
 	return finish(client, result);
@@ -800,8 +805,8 @@ static enum omb_result step_after_broadcast(struct omb_client *client,
 	const struct omb_transport *transport = client->transport;
 	struct omb_received received = {0};
 	enum omb_result result =
-		transport->ops->receive(transport->context, CHANNEL, client->decoder.buffer,
-					OMB_RTU_FRAME_MAX, &received);
+		transport->ops->receive(transport->context, CHANNEL, client->input.line,
+					sizeof(client->input.line), &received);
 
 	if (result != OMB_OK) {
 		return fail_and_close(client, result);
@@ -820,13 +825,13 @@ static enum omb_result step_after_broadcast(struct omb_client *client,
 /* Reads past the frames of other units first, as step_receiving() does with late replies. */
 static enum omb_result step_receiving_line(struct omb_client *client, uint64_t now_us)
 {
-	const bool over = now_us >= client->reply_deadline_us;
-	unsigned int passed = 0U;
+	const bool reply_time_is_over = now_us >= client->reply_deadline_us;
+	unsigned int skipped_frames = 0U;
 
 	if (!client->echo_open && is_broadcast(client)) {
 		return step_after_broadcast(client, now_us);
 	}
-	while (passed < PASSED_MAX) {
+	while (skipped_frames < SKIPPED_FRAMES_MAX) {
 		size_t missing = 0U;
 		enum omb_result result = client->echo_open && client->echo_wrong
 						 ? OMB_ERROR_LINE
@@ -852,26 +857,26 @@ static enum omb_result step_receiving_line(struct omb_client *client, uint64_t n
 			return OMB_PENDING;
 		}
 		/* Only a reply of unknown length ends at a pause. */
-		if (missing > 0U && omb_rtu_reply_missing(client->decoder.buffer,
-							  client->decoder.length) !=
-					    OMB_RTU_LENGTH_UNKNOWN) {
+		if (missing > 0U &&
+		    omb_rtu_reply_missing(client->input.line, client->line_length) !=
+			    OMB_RTU_LENGTH_UNKNOWN) {
 			return fail_on_line(client, OMB_ERROR_MALFORMED);
 		}
 		result = take_from_line(client);
 		if (result != OMB_ERROR_UNIT_MISMATCH) {
 			return result;
 		}
-		passed++;
+		skipped_frames++;
 	}
 	if (client->in_message) {
-		if (over && passed > 0U) {
+		if (reply_time_is_over && skipped_frames > 0U) {
 			return fail_on_line(client, OMB_ERROR_UNIT_MISMATCH);
 		}
 		client->deadline_us = client->last_byte_us + client->transport->piece_gap_us;
 		return OMB_PENDING;
 	}
 	client->deadline_us = client->reply_deadline_us;
-	if (!over) {
+	if (!reply_time_is_over) {
 		return OMB_PENDING;
 	}
 	if (is_broadcast(client)) {
@@ -893,7 +898,7 @@ static unsigned int events_of(const struct omb_client *client)
 	case CLEARING:
 		return is_serial(client) ? OMB_WANT_RECEIVE
 					 : OMB_WANT_RECEIVE | OMB_WANT_SEND;
-	case LEAVING:
+	case DRAINING:
 		/* What comes behind the echo stays in the system until the request has left. */
 		return client->echo_open &&
 				       (client->echo_wrong || missing_on_line(client) == 0U)
@@ -914,6 +919,9 @@ enum omb_result omb_client_step(struct omb_client *client)
 	bool serial;
 	int phase;
 
+	if (transport == NULL) {
+		return OMB_ERROR_NOT_OPEN;
+	}
 	if (client->phase == IDLE) {
 		return OMB_ERROR_ARGUMENT;
 	}
@@ -928,8 +936,8 @@ enum omb_result omb_client_step(struct omb_client *client)
 					: step_clearing(client, now_us);
 		} else if (phase == SENDING) {
 			result = step_sending(client, now_us);
-		} else if (phase == LEAVING) {
-			result = step_leaving(client, now_us);
+		} else if (phase == DRAINING) {
+			result = step_draining(client, now_us);
 		} else {
 			result = serial ? step_receiving_line(client, now_us)
 					: step_receiving(client, now_us);

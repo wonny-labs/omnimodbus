@@ -24,7 +24,7 @@ struct fake_server {
 	size_t server_id_length;
 	/* What the last callback saw of the request. */
 	uint8_t unit;
-	const struct omb_address *peer;
+	const struct omb_peer_address *peer;
 };
 
 static struct fake_server *fake_server_of(const struct omb_access *access)
@@ -43,7 +43,7 @@ static enum omb_result fake_call_result(struct fake_server *server, unsigned int
 	CHECK(quantity >= 1U && quantity <= max);
 	CHECK((uint32_t)address + quantity <= 65536U);
 	return server->reads + server->writes == server->failing_call ? server->failing_result
-								   : OMB_OK;
+								      : OMB_OK;
 }
 
 static enum omb_result fake_read_bits(const struct omb_access *access,

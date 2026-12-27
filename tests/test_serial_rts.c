@@ -207,6 +207,10 @@ static int fake_ioctl(int descriptor, unsigned long request, ...)
 	int *argument;
 
 	(void)descriptor;
+	/* These two have no argument. */
+	if (request == (unsigned long)TIOCEXCL || request == (unsigned long)TIOCNXCL) {
+		return 0;
+	}
 	va_start(arguments, request);
 	argument = va_arg(arguments, int *);
 	va_end(arguments);
@@ -308,7 +312,7 @@ static void prepare(struct omb_serial_settings settings)
 	port.now_us = 1000000U;
 	port.settings.c_cflag = HUPCL;
 	settings.baud = 9600U;
-	CHECK_INT(omb_serial_linux(&serial, "/dev/null", &settings), OMB_OK);
+	CHECK_INT(omb_serial_linux_init(&serial, "/dev/null", &settings), OMB_OK);
 	client = (struct omb_client){0};
 	server = (struct omb_server){0};
 	value = 0x7777U;

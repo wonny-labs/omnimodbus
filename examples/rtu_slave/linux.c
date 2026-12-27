@@ -103,7 +103,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	device = argv[optind];
-	result = omb_serial_linux(&serial, device, &line);
+	result = omb_serial_linux_init(&serial, device, &line);
 	if (result == OMB_OK) {
 		result = open_server(&server, &serial.transport, unit);
 	}

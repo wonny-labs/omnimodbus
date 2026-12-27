@@ -2,7 +2,7 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * The ready-made tables, through omb_server_reply(). The arrays lie at the end of a heap
+ * The ready-made tables, through omb_pdu_answer(). The arrays lie at the end of a heap
  * block, so that AddressSanitizer reports an access behind them; the bytes around them must not
  * change either.
  */
@@ -54,8 +54,8 @@ static int ask(const uint8_t *request, size_t length)
 	size_t reply_length;
 
 	memset(reply, 0xEE, sizeof(reply));
-	reply_length = omb_server_reply(&omb_table_callbacks, &access, request,
-					length, reply, sizeof(reply));
+	reply_length = omb_pdu_answer(&omb_table_callbacks, &access, request,
+				      length, reply, sizeof(reply));
 	CHECK(reply_length >= 2U);
 	return reply[0] == (request[0] | OMB_EXCEPTION_FLAG) ? reply[1] : 0;
 }
@@ -65,7 +65,7 @@ static int ask(const uint8_t *request, size_t length)
 static int ask_read(uint8_t function, uint16_t address, uint16_t quantity)
 {
 	uint8_t pdu[OMB_PDU_MAX];
-	size_t length = omb_request_read(pdu, sizeof(pdu), function, address, quantity);
+	size_t length = omb_pdu_build_read(pdu, sizeof(pdu), function, address, quantity);
 
 	CHECK(length > 0U);
 	return ask(pdu, length);
@@ -75,8 +75,8 @@ static int ask_write_registers(uint8_t function, uint16_t address, uint16_t quan
 			       const uint16_t *registers)
 {
 	uint8_t pdu[OMB_PDU_MAX];
-	size_t length = omb_request_write_registers(pdu, sizeof(pdu), function, address,
-						    quantity, registers);
+	size_t length = omb_pdu_build_write_registers(pdu, sizeof(pdu), function, address,
+						      quantity, registers);
 
 	CHECK(length > 0U);
 	return ask(pdu, length);
@@ -124,8 +124,8 @@ static void coils_are_written_and_their_neighbours_stay(void)
 
 	reset();
 	memset(tables.coils.bits, 0xFF, OMB_BITS_TO_BYTES(COILS));
-	length = omb_request_write_coils(pdu, sizeof(pdu), OMB_WRITE_MULTIPLE_COILS,
-					 COILS_START + 5U, 9, bits);
+	length = omb_pdu_build_write_coils(pdu, sizeof(pdu), OMB_WRITE_MULTIPLE_COILS,
+					   COILS_START + 5U, 9, bits);
 	CHECK_INT(ask(pdu, length), 0);
 	CHECK_BYTES(tables.coils.bits, "\x5F\xEB\xFF", 3);
 	CHECK_INT(ASK(0x05, 0x00, COILS_START + 18U, 0x00, 0x00), 0);

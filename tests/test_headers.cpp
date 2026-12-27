@@ -39,9 +39,9 @@ static void a_client_talks_to_a_server_in_cpp()
 	settings.context = &tables;
 	settings.connections = connections;
 	settings.connection_count = 1;
-	CHECK_INT(omb_tcp_server(&server_tcp, "127.0.0.1", 0, entries, 2), OMB_OK);
+	CHECK_INT(omb_tcp_server_init(&server_tcp, "127.0.0.1", 0, entries, 2), OMB_OK);
 	CHECK_INT(omb_server_open(&server, &server_tcp.transport, &settings), OMB_OK);
-	CHECK_INT(omb_tcp_client(&client_tcp, "127.0.0.1", omb_tcp_port(&server_tcp)),
+	CHECK_INT(omb_tcp_client_init(&client_tcp, "127.0.0.1", omb_tcp_port(&server_tcp)),
 		  OMB_OK);
 	CHECK_INT(omb_client_open(&client, &client_tcp.transport, NULL), OMB_OK);
 	request.unit = OMB_UNIT_TCP;

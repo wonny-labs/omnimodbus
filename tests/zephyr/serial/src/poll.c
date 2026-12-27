@@ -57,7 +57,7 @@ ZTEST(serial, test_poll_entries)
 {
 	struct zsock_pollfd entry = {.fd = -7};
 
-	zassert_equal(omb_serial_zephyr(&serial, line_uart, &line_settings), OMB_OK);
+	zassert_equal(omb_serial_zephyr_init(&serial, line_uart, &line_settings), OMB_OK);
 	zassert_equal(omb_serial_poll_entries(&serial, &entry, 1U), 0U);
 	zassert_equal(serial.transport.ops->open(serial.transport.context), OMB_OK);
 	zassert_equal(omb_serial_poll_entries(&serial, &entry, 1U), 0U);
@@ -78,7 +78,7 @@ ZTEST(serial, test_poll_after_the_bytes)
 	struct zsock_pollfd entry;
 	uint8_t bytes[4];
 
-	zassert_equal(omb_serial_zephyr(&serial, line_uart, &line_settings), OMB_OK);
+	zassert_equal(omb_serial_zephyr_init(&serial, line_uart, &line_settings), OMB_OK);
 	ops = serial.transport.ops;
 	zassert_equal(ops->open(&serial), OMB_OK);
 	put_request(OTHER, 3U, 7U, 1U);
@@ -107,7 +107,7 @@ ZTEST(serial, test_no_event_descriptor_left)
 		events[i] = zvfs_eventfd(0U, 0);
 		zassert_true(events[i] >= 0);
 	}
-	zassert_equal(omb_serial_zephyr(&serial, line_uart, &line_settings), OMB_OK);
+	zassert_equal(omb_serial_zephyr_init(&serial, line_uart, &line_settings), OMB_OK);
 	ops = serial.transport.ops;
 	zassert_equal(ops->open(&serial), OMB_ERROR_SYSTEM);
 	zassert_not_equal(serial.transport.system_error, 0);

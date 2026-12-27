@@ -25,8 +25,8 @@ static inline enum omb_result prepare_line(struct omb_serial *serial)
 		.piece_gap_ms = CONFIG_EXAMPLE_PIECE_GAP_MS,
 	};
 
-	return omb_serial_zephyr(serial, DEVICE_DT_GET(DT_PHANDLE(LINE_NODE, serial)),
-				 &settings);
+	return omb_serial_zephyr_init(serial, DEVICE_DT_GET(DT_PHANDLE(LINE_NODE, serial)),
+				      &settings);
 }
 
 #endif /* LINE_H_ */

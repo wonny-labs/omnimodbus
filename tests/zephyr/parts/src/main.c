@@ -51,7 +51,7 @@ BUILD_ASSERT(sizeof(struct omb_server_connection) + sizeof(struct omb_serial) <=
 	     LINE_MAX);
 BUILD_ASSERT(sizeof(struct omb_client) + sizeof(struct omb_serial) <= LINE_MAX);
 #else
-void omb_serial_zephyr(void)
+void omb_serial_zephyr_init(void)
 {
 }
 #endif
@@ -75,9 +75,9 @@ int main(void)
 	static struct omb_client client;
 	static struct omb_server server;
 	static uint8_t frame[OMB_TCP_FRAME_MAX];
-	size_t length = omb_request_read(&frame[OMB_TCP_HEADER_LENGTH],
-					 OMB_PDU_MAX,
-					 OMB_READ_HOLDING_REGISTERS, 0U, 1U);
+	size_t length = omb_pdu_build_read(&frame[OMB_TCP_HEADER_LENGTH],
+					   OMB_PDU_MAX,
+					   OMB_READ_HOLDING_REGISTERS, 0U, 1U);
 
 	length = omb_tcp_frame_finish(frame, sizeof(frame), 1U, 1U, length);
 	length +=
@@ -93,7 +93,7 @@ int main(void)
 #ifdef CONFIG_OMNIMODBUS_TCP
 	static struct omb_tcp tcp;
 
-	length += omb_tcp_client(&tcp, "192.0.2.1", OMB_TCP_PORT) == OMB_OK
+	length += omb_tcp_client_init(&tcp, "192.0.2.1", OMB_TCP_PORT) == OMB_OK
 			  ? 1U
 			  : 0U;
 #else
@@ -102,12 +102,12 @@ int main(void)
 #ifdef CONFIG_OMNIMODBUS_SERIAL
 	static struct omb_serial serial;
 
-	length += omb_serial_zephyr(&serial, DEVICE_DT_GET(DT_CHOSEN(zephyr_console)), NULL) ==
+	length += omb_serial_zephyr_init(&serial, DEVICE_DT_GET(DT_CHOSEN(zephyr_console)), NULL) ==
 				  OMB_OK
 			  ? 1U
 			  : 0U;
 #else
-	omb_serial_zephyr();
+	omb_serial_zephyr_init();
 #endif
 	return length > 0U ? 0 : 1;
 }

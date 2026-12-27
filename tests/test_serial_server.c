@@ -80,7 +80,7 @@ static void begin(void)
 	pty_open(&pty);
 	memset(registers, 0, sizeof(registers));
 	server = (struct omb_server){0};
-	CHECK_INT(omb_serial_linux(&serial, pty.name, &fast), OMB_OK);
+	CHECK_INT(omb_serial_linux_init(&serial, pty.name, &fast), OMB_OK);
 	CHECK_INT(omb_server_open(&server, &serial.transport, &settings), OMB_OK);
 	CHECK(!run_for(50U * MS));
 }
@@ -217,15 +217,15 @@ static void open_reports_why_the_port_does_not_open(void)
 							 .mode = OMB_SERIAL_RS485};
 
 	server = (struct omb_server){0};
-	CHECK_INT(omb_serial_linux(&serial, "/dev/omnimodbus-none", NULL), OMB_OK);
+	CHECK_INT(omb_serial_linux_init(&serial, "/dev/omnimodbus-none", NULL), OMB_OK);
 	CHECK_INT(omb_server_open(&server, &serial.transport, &settings),
 		  OMB_ERROR_SYSTEM);
 	CHECK_INT(serial.transport.system_error, ENOENT);
 	pty_open(&pty);
-	CHECK_INT(omb_serial_linux(&serial, pty.name, &rs485), OMB_OK);
+	CHECK_INT(omb_serial_linux_init(&serial, pty.name, &rs485), OMB_OK);
 	CHECK_INT(omb_server_open(&server, &serial.transport, &settings),
 		  OMB_ERROR_NOT_SUPPORTED);
-	CHECK_INT(omb_server_step(&server), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_server_step(&server), OMB_ERROR_NOT_OPEN);
 	pty_close(&pty);
 }
 
@@ -247,7 +247,7 @@ static void a_signal_ends_the_wait_of_the_slave(void)
 
 	patient.request_age_ms = 60000U;
 	pty_open(&pty);
-	CHECK_INT(omb_serial_linux(&serial, pty.name, &fast), OMB_OK);
+	CHECK_INT(omb_serial_linux_init(&serial, pty.name, &fast), OMB_OK);
 	CHECK_INT(omb_server_open(&server, &serial.transport, &patient), OMB_OK);
 	stop = 0;
 	pty_require(sigaction(SIGALRM, &action, &before) == 0, "sigaction");

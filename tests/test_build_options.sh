@@ -16,8 +16,8 @@ trap 'rm -rf "$build"' EXIT
 trap 'exit 1' HUP INT TERM
 
 # One function for each part. The codec cannot be left out.
-functions="codec:omb_server_reply client:omb_client_open server:omb_server_open
-tcp:omb_tcp_client serial:omb_serial_linux"
+functions="codec:omb_pdu_answer client:omb_client_open server:omb_server_open
+tcp:omb_tcp_client_init serial:omb_serial_linux_init"
 
 # check <parts that are left out> <option>...
 check() {

@@ -34,7 +34,7 @@ static void a_port_gets_a_rate_that_has_no_name(void)
 		struct termios2 found = {0};
 		enum omb_result result;
 
-		CHECK_INT(omb_serial_linux(&serial, name, &settings), OMB_OK);
+		CHECK_INT(omb_serial_linux_init(&serial, name, &settings), OMB_OK);
 		result = serial.transport.ops->open(&serial);
 		CHECK_INT(result, OMB_OK);
 		if (result != OMB_OK) {

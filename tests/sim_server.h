@@ -30,7 +30,7 @@ enum sim_state {
 };
 
 struct sim_peer {
-	struct omb_address address;
+	struct omb_peer_address address;
 	uint64_t arrives_us;
 	enum sim_state state;
 	size_t channel;
@@ -106,7 +106,7 @@ static int sim_server_next(const struct sim_server *sim)
 	return next;
 }
 
-static enum omb_result sim_server_accept(void *context, struct omb_address *peer)
+static enum omb_result sim_server_accept(void *context, struct omb_peer_address *peer)
 {
 	struct sim_server *sim = context;
 	int next = sim_server_next(sim);
@@ -331,7 +331,7 @@ static void sim_server_init(struct sim_server *sim, size_t channel_count)
 	for (size_t i = 0U; i < SIM_PEERS; i++) {
 		struct sim_peer *peer = &sim->peers[i];
 
-		peer->address = (struct omb_address){
+		peer->address = (struct omb_peer_address){
 			4U, {192, 0, 2, (uint8_t)(i + 1U)}, (uint16_t)(50000U + i), 0U};
 		peer->arrives_us = OMB_NEVER;
 		peer->closed_us = OMB_NEVER;

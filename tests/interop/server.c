@@ -74,7 +74,7 @@ static enum omb_result serve_line(struct omb_server *server, const char *device,
 	const struct omb_serial_settings line = {.baud = 115200,
 						 .parity = OMB_PARITY_NONE};
 	struct omb_serial serial;
-	enum omb_result result = omb_serial_linux(&serial, device, &line);
+	enum omb_result result = omb_serial_linux_init(&serial, device, &line);
 
 	if (result == OMB_OK) {
 		result = omb_server_open(server, &serial.transport, settings);
@@ -93,7 +93,7 @@ static enum omb_result serve_tcp(struct omb_server *server, char **command,
 	static omb_pollfd entries[CLIENTS + 1U];
 	struct omb_tcp tcp;
 	enum omb_result result =
-		omb_tcp_server(&tcp, "127.0.0.1", 0U, entries, CLIENTS + 1U);
+		omb_tcp_server_init(&tcp, "127.0.0.1", 0U, entries, CLIENTS + 1U);
 	pid_t child;
 
 	if (result == OMB_OK) {

@@ -6,16 +6,18 @@ For a developer whose program reads or writes the data of a Modbus device. This 
 
 The [first program](../README.md#your-first-program) of the README is a whole client. It has these steps:
 
-1. `omb_tcp_client()` stores the address of the device.
+1. `omb_tcp_client_init()` stores the address of the device.
 2. `omb_client_open()` starts to connect and does not wait. It reports only what fails at once; if the connection fails later, the first request reports that. So check both results. With the setting [`reconnect`](errors.md#connect-again), it returns `OMB_OK` also for an error that lasts, and only the requests report it.
 3. One call for each request. Make as many as you like.
 4. `omb_client_close()` closes the connection.
+
+**Do not copy or move `struct omb_tcp` or `struct omb_client` after step 1.** The library keeps pointers to them, also from one to the other. So do not return them from a function, and do not put them in an array that grows. Declare them where they stay, and give your functions pointers to them. Set `struct omb_client` to zero before the first open, as with `= {0}`.
 
 [Add OmniModbus to a build](build.md) comes before that.
 
 ## Address and unit
 
-- **Address:** a host name or an address in numbers. Only a name needs a lookup, and [the lookup waits](event-loop.md#exception-1-the-lookup-of-a-host-name).
+- **Address:** a host name or an address in numbers. Only a name needs a lookup, and [the lookup waits](event-loop.md#exception-1-the-lookup-of-a-host-name). A name can have several addresses, see [Time limits](errors.md#time-limits).
 - **Unit:** the address of a device, also called slave ID. Use `OMB_UNIT_TCP` for a device that is connected directly by TCP, and the unit of the device behind a gateway.
 - **Several devices:** use one client for each connection. Units behind the same gateway can share one client, because the unit is an argument of each call.
 
