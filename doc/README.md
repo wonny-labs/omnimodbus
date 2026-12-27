@@ -22,6 +22,7 @@ Each guide is about one task. The programs in the guides were compiled, except t
 ## Reference
 
 - [API reference](api.md): every call, setting and result. The [headers](../include/omnimodbus) have the full contract.
+- [Changes](../CHANGELOG.md): what to change in your program when you update the library.
 - [Security](../SECURITY.md): how to report a vulnerability, and what the library cannot protect against.
 
 ## For those who change the library
