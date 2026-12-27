@@ -162,8 +162,8 @@ enum omb_result omb_tcp_server_init(struct omb_tcp *tcp, const char *address, ui
 				    omb_pollfd *entries, size_t entry_count);
 uint16_t omb_tcp_port(const struct omb_tcp *tcp); /* on which a server listens now */
 
-/* serial_linux.h; settings: baud, parity, stop bits, who switches RS-485 (nobody, the driver, or the
- * library with RTS or a function of the caller), the level and the delays of RTS, silence_us,
+/* serial_linux.h; settings: baud, parity, stop bits, the serial mode (normal, RS-485 of the driver,
+ * or RTS or a function of the caller, by the library), the level and the delays of RTS, silence_us,
  * piece_gap_ms, local_echo, ignores_baud */
 enum omb_result omb_serial_linux_init(struct omb_serial *serial, const char *device,
 				      const struct omb_serial_settings *settings);
@@ -508,7 +508,7 @@ How the slave keeps them (*project-specific*):
 | Settings that the driver does not take | The transport reads parity, stop bits and baud rate back, because `tcsetattr()` also succeeds when only a part was taken. Opening then fails with "not supported". Pseudo terminals of Linux have no parity, so tests on them use none | *standard* (POSIX) |
 | Damaged characters | `INPCK` and `PARMRK`: the system replaces a damaged character by three bytes, 0xFF 0x00 and the character, and doubles a good 0xFF. The transport removes all three bytes and reports `damaged`, and makes one 0xFF of two, also when they are split between two reads. Without the marks, a damaged character reads as 0 and would pass if a 0 was sent | *standard* (POSIX) |
 | Other programs | `TIOCEXCL` after opening: the system refuses the next program with `EBUSY`, except one with `CAP_SYS_ADMIN` (ioctl_tty(2)). `TIOCNXCL` before closing, because a pseudo terminal keeps the state for as long as its other end is open. A driver without it works all the same. Rejected: `flock()`, which only programs notice that also use it | *documented but optional* |
-| RS-485 | The kernel switches the direction (`TIOCSRS485`). The level of RTS and the delays that the caller does not set stay as the driver has them, for example from the devicetree. If the driver refuses the mode, or a level or delay that the caller set, opening fails with "not supported", and the port gets its earlier mode back. The names of `enum omb_direction` say who switches, not which line it is: most RS-485 lines on a USB adapter do not use the driver for it (*project-specific*). The [guide](serial-line.md#who-switches-the-direction) helps to choose | *standard* |
+| RS-485 | The kernel switches the direction (`TIOCSRS485`). The level of RTS and the delays that the caller does not set stay as the driver has them, for example from the devicetree. If the driver refuses the mode, or a level or delay that the caller set, opening fails with "not supported", and the port gets its earlier mode back. The names of `enum omb_serial_mode` say in which mode the UART is used, not which line it is: most RS-485 lines on a USB adapter need `OMB_SERIAL_NORMAL` (*project-specific*). The [guide](serial-line.md#the-serial-mode) helps to choose | *standard* |
 | RTS by the library or by the caller's function (API-7) | For drivers without RS-485 support, see below. The delay of the system adds to the switching time, so the documentation recommends the kernel's way | *project-specific workaround* |
 
 `tcdrain()` waits until everything is sent, so the library does not use it. It computes the end of sending from length and baud rate, and then asks the driver whether its buffers are empty (`TIOCOUTQ`). A driver that cannot tell counts as empty. `close` first discards what is not sent (`tcflush()`), because closing a terminal can otherwise wait for its output.

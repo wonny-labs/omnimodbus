@@ -214,7 +214,7 @@ static void a_port_that_is_gone_ends_the_server(void)
 static void open_reports_why_the_port_does_not_open(void)
 {
 	static const struct omb_serial_settings rs485 = {.parity = OMB_PARITY_NONE,
-							 .direction = OMB_DIRECTION_DRIVER};
+							 .mode = OMB_SERIAL_RS485};
 
 	server = (struct omb_server){0};
 	CHECK_INT(omb_serial_linux_init(&serial, "/dev/omnimodbus-none", NULL), OMB_OK);

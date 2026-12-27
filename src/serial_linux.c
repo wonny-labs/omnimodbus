@@ -54,7 +54,7 @@ static enum omb_result setup_error(struct omb_serial *serial, int error)
 /* Whether the library switches the direction itself. */
 static bool switches(const struct omb_serial *serial)
 {
-	return serial->settings.direction == OMB_DIRECTION_LIBRARY;
+	return serial->settings.mode == OMB_SERIAL_RTS;
 }
 
 /* The name of a baud rate, or B0 if it has none. */
@@ -291,7 +291,7 @@ static enum omb_result serial_open(void *context)
 	 * all the rest, so a failure is no error. */
 	(void)ioctl(serial->entry.fd, TIOCEXCL);
 	result = set_line(serial);
-	if (result == OMB_OK && serial->settings.direction == OMB_DIRECTION_DRIVER) {
+	if (result == OMB_OK && serial->settings.mode == OMB_SERIAL_RS485) {
 		result = set_rs485(serial);
 	}
 	if (result == OMB_OK && switches(serial)) {
@@ -581,10 +581,10 @@ static const struct omb_transport_ops serial_ops = {
 static bool settings_are_valid(const struct omb_serial_settings *settings)
 {
 	return serial_line_is_valid(settings->parity, settings->stop_bits) &&
-	       (unsigned int)settings->direction <= OMB_DIRECTION_LIBRARY &&
+	       (unsigned int)settings->mode <= OMB_SERIAL_RTS &&
 	       (unsigned int)settings->rts_on_send <= OMB_RTS_LOW &&
-	       (settings->set_direction == NULL || settings->direction == OMB_DIRECTION_LIBRARY) &&
-	       (!settings->ignores_baud || settings->direction == OMB_DIRECTION_AUTOMATIC) &&
+	       (settings->set_direction == NULL || settings->mode == OMB_SERIAL_RTS) &&
+	       (!settings->ignores_baud || settings->mode == OMB_SERIAL_NORMAL) &&
 	       settings->piece_gap_ms <= UINT32_MAX / 1000U;
 }
 

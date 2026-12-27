@@ -384,7 +384,7 @@ static void check_time(unsigned int event, uint64_t time_us)
 static void rts_is_high_from_before_the_first_bit_to_after_the_last(void)
 {
 	begin_master((struct omb_serial_settings){
-		.direction = OMB_DIRECTION_LIBRARY, .rts_before_ms = 3U, .rts_after_ms = 2U});
+		.mode = OMB_SERIAL_RTS, .rts_before_ms = 3U, .rts_after_ms = 2U});
 	/* The port listens from the start. */
 	CHECK_EVENTS(0U, RTS_LOW);
 	for (unsigned int i = 1U; i <= 4U; i += 3U) {
@@ -406,7 +406,7 @@ static void rts_is_high_from_before_the_first_bit_to_after_the_last(void)
 
 static void without_delays_only_the_transmitter_counts(void)
 {
-	begin_master((struct omb_serial_settings){.direction = OMB_DIRECTION_LIBRARY,
+	begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS,
 						  .rts_on_send = OMB_RTS_HIGH});
 	CHECK_INT(read_one(), OMB_OK);
 	CHECK_EVENTS(0U, RTS_LOW, RTS_HIGH, WRITTEN, RTS_LOW);
@@ -418,7 +418,7 @@ static void without_delays_only_the_transmitter_counts(void)
 /* If the program is killed while it sends, the system makes RTS low and so frees the line. */
 static void rts_goes_low_with_the_program_if_this_frees_the_line(void)
 {
-	prepare((struct omb_serial_settings){.direction = OMB_DIRECTION_LIBRARY});
+	prepare((struct omb_serial_settings){.mode = OMB_SERIAL_RTS});
 	port.settings.c_cflag = 0U; /* as a program before may have left it */
 	CHECK_INT(omb_client_open(&client, &serial.transport, NULL), OMB_OK);
 	CHECK((port.settings.c_cflag & HUPCL) != 0U);
@@ -432,7 +432,7 @@ static void rts_goes_low_with_the_program_if_this_frees_the_line(void)
 	omb_client_close(&client);
 
 	/* Here RTS would go low and hold the line, but the driver does not take the flag away. */
-	prepare((struct omb_serial_settings){.direction = OMB_DIRECTION_LIBRARY,
+	prepare((struct omb_serial_settings){.mode = OMB_SERIAL_RTS,
 					     .rts_on_send = OMB_RTS_LOW});
 	port.keeps_hang_up = true;
 	CHECK_INT(omb_client_open(&client, &serial.transport, NULL),
@@ -444,7 +444,7 @@ static void rts_goes_low_with_the_program_if_this_frees_the_line(void)
 static void rts_waits_for_a_driver_that_starts_late(void)
 {
 #ifdef TIOCSERGETLSR
-	begin_master((struct omb_serial_settings){.direction = OMB_DIRECTION_LIBRARY});
+	begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS});
 	port.starts_late_us = 9U * MS;
 	CHECK_INT(read_one(), OMB_OK);
 	CHECK_EVENTS(0U, RTS_LOW, RTS_HIGH, WRITTEN, RTS_LOW);
@@ -452,7 +452,7 @@ static void rts_waits_for_a_driver_that_starts_late(void)
 	omb_client_close(&client);
 #endif
 	/* A driver that cannot tell: the time of the bytes and the delay count. */
-	begin_master((struct omb_serial_settings){.direction = OMB_DIRECTION_LIBRARY,
+	begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS,
 						  .rts_after_ms = 4U});
 	port.hides_transmitter = true;
 	port.starts_late_us = 3U * MS;
@@ -463,7 +463,7 @@ static void rts_waits_for_a_driver_that_starts_late(void)
 
 static void rts_can_be_low_while_the_port_sends(void)
 {
-	begin_master((struct omb_serial_settings){.direction = OMB_DIRECTION_LIBRARY,
+	begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS,
 						  .rts_on_send = OMB_RTS_LOW});
 	CHECK_INT(read_one(), OMB_OK);
 	CHECK_EVENTS(0U, RTS_HIGH, RTS_LOW, WRITTEN, RTS_HIGH);
@@ -481,7 +481,7 @@ static void rts_can_be_low_while_the_port_sends(void)
 
 static void a_function_of_the_caller_takes_the_place_of_rts(void)
 {
-	begin_master((struct omb_serial_settings){.direction = OMB_DIRECTION_LIBRARY,
+	begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS,
 						  .rts_before_ms = 1U,
 						  .rts_after_ms = 1U,
 						  .set_direction = switch_direction,
@@ -498,7 +498,7 @@ static void a_function_of_the_caller_takes_the_place_of_rts(void)
 /* As when the last characters go from one buffer to the next at the moment of the question. */
 static void a_driver_may_say_too_early_that_all_has_left(void)
 {
-	begin_master((struct omb_serial_settings){.direction = OMB_DIRECTION_LIBRARY,
+	begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS,
 						  .rts_after_ms = 2U});
 	port.hides_transmitter = true;
 	port.counts_all = true;
@@ -535,7 +535,7 @@ static enum omb_result read_with_echo(const uint8_t *echo, size_t length)
 
 static void the_line_may_return_the_sent_bytes(void)
 {
-	const struct omb_serial_settings settings = {.direction = OMB_DIRECTION_LIBRARY,
+	const struct omb_serial_settings settings = {.mode = OMB_SERIAL_RTS,
 						     .rts_before_ms = 1U,
 						     .rts_after_ms = 1U,
 						     .set_direction = switch_direction,
@@ -570,7 +570,7 @@ static void the_line_may_return_the_sent_bytes(void)
 
 static void a_driver_may_take_the_frame_in_parts(void)
 {
-	begin_master((struct omb_serial_settings){.direction = OMB_DIRECTION_LIBRARY});
+	begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS});
 	port.write_max = 3U;
 	port.refused = 2U;
 	CHECK_INT(read_one(), OMB_OK);
@@ -605,7 +605,7 @@ static void a_slave_switches_for_its_reply_only(void)
 						     .unit = UNIT};
 
 	prepare((struct omb_serial_settings){
-		.direction = OMB_DIRECTION_LIBRARY, .rts_before_ms = 3U, .rts_after_ms = 2U});
+		.mode = OMB_SERIAL_RTS, .rts_before_ms = 3U, .rts_after_ms = 2U});
 	registers[1] = 0x4321U;
 	CHECK_INT(omb_server_open(&server, &serial.transport, &settings), OMB_OK);
 	serve();
@@ -628,14 +628,14 @@ static void a_slave_switches_for_its_reply_only(void)
 
 static void a_port_without_rts_is_not_supported(void)
 {
-	prepare((struct omb_serial_settings){.direction = OMB_DIRECTION_LIBRARY});
+	prepare((struct omb_serial_settings){.mode = OMB_SERIAL_RTS});
 	port.modem_error = ENOTTY;
 	CHECK_INT(omb_client_open(&client, &serial.transport, NULL),
 		  OMB_ERROR_NOT_SUPPORTED);
 	CHECK_EVENTS(0U, CLOSED);
 	omb_client_close(&client);
 
-	prepare((struct omb_serial_settings){.direction = OMB_DIRECTION_LIBRARY});
+	prepare((struct omb_serial_settings){.mode = OMB_SERIAL_RTS});
 	port.modem_error = EIO;
 	CHECK_INT(omb_client_open(&client, &serial.transport, NULL),
 		  OMB_ERROR_SYSTEM);
@@ -646,7 +646,7 @@ static void a_port_without_rts_is_not_supported(void)
 /* Whatever fails, the port must not hold the line. */
 static void a_failure_releases_the_line_and_is_reported(void)
 {
-	const struct omb_serial_settings settings = {.direction = OMB_DIRECTION_LIBRARY,
+	const struct omb_serial_settings settings = {.mode = OMB_SERIAL_RTS,
 						     .rts_before_ms = 1U,
 						     .set_direction = switch_direction,
 						     .direction_context = &port};
@@ -693,7 +693,7 @@ static void an_error_of_the_question_is_reported(void)
 			break;
 		}
 #endif
-		begin_master((struct omb_serial_settings){.direction = OMB_DIRECTION_LIBRARY});
+		begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS});
 		*error = EIO;
 		CHECK_INT(read_one(), OMB_ERROR_SYSTEM);
 		CHECK_INT(serial.transport.system_error, EIO);
@@ -701,7 +701,7 @@ static void an_error_of_the_question_is_reported(void)
 		omb_client_close(&client);
 
 		/* A driver that does not have the question */
-		begin_master((struct omb_serial_settings){.direction = OMB_DIRECTION_LIBRARY});
+		begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS});
 		*error = EINVAL;
 		CHECK_INT(read_one(), OMB_OK);
 		omb_client_close(&client);
@@ -712,7 +712,7 @@ static void an_error_of_the_question_is_reported(void)
 static void a_driver_that_switches_itself_is_refused(void)
 {
 #ifdef __linux__
-	prepare((struct omb_serial_settings){.direction = OMB_DIRECTION_LIBRARY});
+	prepare((struct omb_serial_settings){.mode = OMB_SERIAL_RTS});
 	port.switches_itself = true;
 	CHECK_INT(omb_client_open(&client, &serial.transport, NULL),
 		  OMB_ERROR_NOT_SUPPORTED);
@@ -727,7 +727,7 @@ static void close_while_the_port_sends_releases_the_line(void)
 	for (unsigned int written = 0U; written <= 1U; written++) {
 		uint64_t now_us;
 
-		begin_master((struct omb_serial_settings){.direction = OMB_DIRECTION_LIBRARY,
+		begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS,
 							  .rts_before_ms = 5U,
 							  .rts_after_ms = 5U});
 		start_read();

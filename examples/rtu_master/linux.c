@@ -85,9 +85,9 @@ static bool get_arguments(int argc, char **argv, struct arguments *arguments)
 			good = get_number(optarg, 1, 2, &number);
 			arguments->line.stop_bits = (uint8_t)number;
 		} else if (option == 'r') {
-			arguments->line.direction = OMB_DIRECTION_DRIVER;
+			arguments->line.mode = OMB_SERIAL_RS485;
 		} else if (option == 't') {
-			arguments->line.direction = OMB_DIRECTION_LIBRARY;
+			arguments->line.mode = OMB_SERIAL_RTS;
 		} else if (option == 'e') {
 			arguments->line.local_echo = true;
 		} else if (option == 'u') {
