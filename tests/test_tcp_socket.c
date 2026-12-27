@@ -44,10 +44,8 @@ static enum omb_result run_until(int other)
 
 	while ((result = omb_client_step(&client)) == OMB_PENDING) {
 		struct pollfd entries[2] = {{.fd = other, .events = POLLIN}};
-		uint64_t deadline = omb_client_deadline(&client);
-		uint64_t now = now_us();
 		size_t count = omb_tcp_poll_entries(&tcp, &entries[1], 1U);
-		int timeout = deadline > now ? (int)((deadline - now) / 1000U + 1U) : 0;
+		int timeout = omb_poll_timeout(&tcp.transport, omb_client_deadline(&client));
 
 		CHECK(count <= 1U);
 		loopback_require(poll(entries, (nfds_t)(1U + count), timeout) >= 0, "poll");

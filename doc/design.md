@@ -66,6 +66,14 @@ A blocking call is: start, then step and wait in turn until the result is there.
 - The time is a 64-bit count of microseconds from a clock that never goes back. It does not wrap, so no comparison needs care.
 - Apart from these, only the lookup of a host name waits. It happens once, in `omb_tcp_client()`. A reconnect uses the addresses that it found; otherwise a step could wait.
 
+**Stopping a server.** There is no call for it (*project-specific*). `omb_server_run()` returns after `wait_ms`, so a flag of the program ends its loop. On Linux, a signal handler also ends the wait, because `poll()` is never restarted after one, also with `SA_RESTART` (*standard* on Linux, signal(7); POSIX leaves this open for `poll()`). Only the moment between the look at the flag and the wait stays open, and `wait_ms` limits it. Who must stop at once has an own event loop and adds a descriptor: the self-pipe of select(2) (*documented but optional*) on Linux, `zvfs_eventfd()` on Zephyr. Rejected:
+
+| A call that wakes the server from outside | Why not |
+|---|---|
+| A descriptor in each server | Two more file descriptors with a pipe or one with `eventfd()`, and one more entry of `poll()`. On Zephyr it needs `CONFIG_ZVFS_EVENTFD`, a larger `ZVFS_EVENTFD_MAX` and `ZVFS_POLL_MAX`, also for programs that never stop. A serial line on Zephyr waits on a semaphore instead, so there would be two mechanisms |
+| A new function `wake()` in `struct omb_transport_ops` | Every transport, also a user's own, has to supply it, and it would be the only function that another thread may call. This opens the rule "one object, one thread" (QUA-5) |
+| Short waits inside `omb_server_run()` that look at a flag of the server | The thread wakes up without need, which the caller did not ask for. The same as a short `wait_ms`, which the caller can choose already |
+
 **Names and the heap (QUA-4).** A numeric address is read with `inet_pton()` (*standard*), which needs neither the heap nor a lookup. For a name, Linux uses `getaddrinfo()`, which the requirement allows; the system sets its time limit. On Zephyr, `getaddrinfo()` takes its result from `calloc()`, so the library uses the resolver call below it, `dns_get_addr_info()` (*documented but optional*). It sends each question only once, so the library asks a second time if no answer comes; all questions together take about 5 s at most (*project-specific*). The resolver itself uses no heap: the tests run in an image that has none. With offloaded sockets that call does not exist, and only numeric addresses work.
 
 ## 4. Public API
@@ -166,6 +174,9 @@ enum omb_result omb_serial_zephyr(struct omb_serial *serial, const struct device
 /* Entries for the caller's own poll(). omb_pollfd is struct pollfd or struct zsock_pollfd. */
 size_t omb_tcp_poll_entries(const struct omb_tcp *tcp, omb_pollfd *entries, size_t size);
 size_t omb_serial_poll_entries(const struct omb_serial *serial, struct pollfd *entries, size_t size);
+
+/* transport.h: a deadline as the time-out of poll(). */
+int omb_poll_timeout(const struct omb_transport *transport, uint64_t until_us);
 ```
 
 `serial_linux.h` names `struct pollfd` itself, because C99 does not allow the type name `omb_pollfd` in two headers.
@@ -237,6 +248,10 @@ The arrays in the request belong to the client until the result is there. A seco
 
 For an own event loop, `omb_tcp_poll_entries()` and `omb_serial_poll_entries()` say what to wait for. They leave out a connection without a wanted event, because `poll()` reports its end all the same (*standard*, POSIX). `omb_client_deadline()` or `omb_server_deadline()` says until when. This is the same on Linux and Zephyr (API-4).
 
+`omb_poll_timeout()` turns that time into the time-out of `poll()`: -1 for no limit (*standard*, POSIX), and a part of a millisecond counts as a whole one, or the loop would spin. The library's own waits use it, too. It takes a time and not a client or server, so a program can first choose the earliest of several (*project-specific*). Rejected: one function each for client and server, as `curl_multi_timeout()` does for libcurl (*documented but optional*). With several of them, the program would still have to compare time-outs, and -1 is the smallest number but the longest time.
+
+`omb_client_is_connected()` tells what the client knows and asks no system call (*project-specific*; a query of this kind is *documented but optional*, for example `MQTTClient_isConnected()` of Eclipse Paho). Rejected: a look at the socket. It would still not find a peer that has gone without a word, and a program that relies on it would skip the check of the result.
+
 In the settings, 0 means the default.
 
 | Setting | Default | Reason |
@@ -300,6 +315,12 @@ size_t omb_server_reply(const struct omb_server_callbacks *callbacks,
 They return `OMB_OK` or an exception code; any other result gives exception 4. The type is the enum and not a byte, because a byte would cut 0x100, an error of the library, to 0, and a failed access would pass for a good one (*project-specific*).
 
 One optional function of the callbacks is `other_function` for any other code (FC-7). It gets the request PDU and returns the length of the reply PDU, or 0 for exception 1. The server settings have `begin(context)` and `end(context)` around each request for a lock (SRV-4), and `accept(context, peer)`, which returns false to refuse a new client (SEC-4). The header has the rules, above all: a write function that refuses has stored nothing.
+
+**Who is connected (API-11).** `closed(context, peer, reason)` in the settings is called once for each client that had a place and lost its connection, also in `omb_server_close()`, so a program can release what it holds for a client in one place. The reason is an `enum omb_result`. `omb_server_peer(server, channel)` gives the address of the client on a channel, or `NULL`. A notice of a lost connection is *documented but optional*, for example `MQTTClient_connectionLost()` of Eclipse Paho; the form is *project-specific*:
+
+- **The notice comes after the connection is closed.** When a new client takes the place of an idle one, the notice for the old one comes after `accept` for the new one.
+- **No notice of a new client.** `accept` comes too early for it, because the client can still be refused for lack of a place. `omb_server_peer()` shows who is there. The rejected alternative, a second function in the settings, would say the same twice.
+- **TCP only.** A serial line has no connection that a client could lose. When the port fails, `omb_server_step()` returns the error.
 
 The ready-made tables check the whole range before they write (SRV-3). Coils are packed eight to a byte, as in the message, and `omb_get_bit()` and `omb_set_bit()` read and write one.
 
@@ -686,6 +707,7 @@ Besides the [sources of the requirements](requirements.md#9-sources), read on 20
 - Zephyr: [uart.h](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/include/zephyr/drivers/uart.h), [socket.h](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/include/zephyr/net/socket.h) and [socket options](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/lib/sockets/Kconfig) of 4.5.0, [poll options](https://github.com/zephyrproject-rtos/zephyr/blob/main/lib/os/zvfs/Kconfig) of the main branch, [clocks](https://docs.zephyrproject.org/latest/kernel/services/timing/clocks.html), [emulated UART](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/Kconfig.emul)
 - POSIX, serial port, read on 2026-12-26: [tcsetattr](https://pubs.opengroup.org/onlinepubs/9799919799/functions/tcsetattr.html)
 - Linux, read on 2026-12-26: [RS-485](https://docs.kernel.org/driver-api/serial/serial-rs485.html), [termios2](https://man7.org/linux/man-pages/man2/TCSETS2.2const.html), [TIOCOUTQ and TIOCSERGETLSR](https://man7.org/linux/man-pages/man2/TIOCOUTQ.2const.html), [TIOCMBIS and TIOCMBIC](https://man7.org/linux/man-pages/man2/TIOCMSET.2const.html), [HUPCL](https://man7.org/linux/man-pages/man3/termios.3.html), RTS when a port [opens and closes](https://docs.kernel.org/driver-api/tty/tty_port.html), [what "transmitter empty" means for a driver](https://docs.kernel.org/driver-api/serial/driver.html)
+- Waiting and connections, read on 2026-12-27: Linux [poll](https://man7.org/linux/man-pages/man2/poll.2.html), [signals](https://man7.org/linux/man-pages/man7/signal.7.html), [functions that a signal handler may call](https://man7.org/linux/man-pages/man7/signal-safety.7.html), [self-pipe](https://man7.org/linux/man-pages/man2/select.2.html); [curl_multi_timeout](https://curl.se/libcurl/c/curl_multi_timeout.html); [Eclipse Paho C client](https://eclipse.dev/paho/files/mqttdoc/MQTTClient/html/_m_q_t_t_client_8h.html). The public references of [libmodbus](https://libmodbus.org/reference/) and of [Zephyr's Modbus](https://docs.zephyrproject.org/latest/doxygen/html/group__modbus.html) list no call for any of these four; Zephyr has `modbus_disable()` for a whole interface
 - [libFuzzer](https://llvm.org/docs/LibFuzzer.html)
 - Zephyr 4.5.0, network, read on 2026-12-26: [TCP](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/ip/tcp.c) (`tcp_out_ext()`, `tcp_pkt_append()`, `net_tcp_queue()`, `net_tcp_put()`, `tcp_update_recv_wnd()`, and no half-close), [its option for the wait](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/ip/Kconfig.tcp), [sockets](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/lib/sockets/sockets_inet.c), [network limits](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/ip/Kconfig), [poll](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/lib/os/zvfs/zvfs_poll.c), [resolver](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/subsys/net/lib/dns/resolve.c) (every callback of a query runs under the lock of the resolver, and the last one comes before the query is released: `dispatcher_cb()`, `query_timeout()`, `dns_resolve_cancel_with_orig_hash()`, `dns_resolve_close_locked()`), [new names in 4.4](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/doc/releases/migration-guide-4.4.rst)
 - Zephyr, waiting: [event descriptor](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/include/zephyr/zvfs/eventfd.h), [work queues](https://docs.zephyrproject.org/4.5.0/kernel/services/threads/workqueue.html), [timers](https://docs.zephyrproject.org/4.5.0/kernel/services/timing/timers.html), driver for the [serial ports of the computer](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/drivers/serial/uart_native_tty.c)

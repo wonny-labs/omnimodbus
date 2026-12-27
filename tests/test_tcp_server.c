@@ -714,6 +714,140 @@ static void a_fault_of_the_listener_is_the_result_and_the_clients_go_on(void)
 	omb_server_close(&server);
 }
 
+/* Who is connected */
+
+static struct {
+	unsigned int count;
+	struct omb_address peers[8];
+	enum omb_result reasons[8];
+	bool was_closed; /* each connection was closed before its notice */
+} lost;
+
+static void note_closed(void *context, const struct omb_address *peer, enum omb_result reason)
+{
+	CHECK(context == &tables);
+	for (unsigned int i = 0U; i < SIM_PEERS; i++) {
+		if (sim.peers[i].address.port == peer->port && sim.peers[i].state != SIM_CLOSED) {
+			lost.was_closed = false;
+		}
+	}
+	if (lost.count < 8U) {
+		lost.peers[lost.count] = *peer;
+		lost.reasons[lost.count] = reason;
+	}
+	lost.count++;
+}
+
+/* The server tells each client that it loses. The settings need no data. */
+static void begin_noting(size_t connection_count, struct omb_server_settings settings)
+{
+	settings.callbacks = &omb_table_callbacks;
+	settings.context = &tables;
+	settings.closed = note_closed;
+	memset(&lost, 0, sizeof(lost));
+	lost.was_closed = true;
+	begin(connection_count, &settings);
+}
+
+static void check_lost(unsigned int number, unsigned int peer, enum omb_result reason)
+{
+	CHECK(lost.count > number);
+	CHECK(lost.was_closed);
+	CHECK_INT(lost.peers[number].port, sim.peers[peer].address.port);
+	CHECK_BYTES(lost.peers[number].bytes, sim.peers[peer].address.bytes, 16);
+	CHECK_INT(lost.reasons[number], reason);
+}
+
+static void each_lost_client_is_told_once_with_the_reason(void)
+{
+	static const uint8_t wrong_protocol[] = {0x00, 0x01, 0x00, 0x07, 0x00, 0x06};
+	static const uint8_t wrong_length[] = {0x00, 0x01, 0x00, 0x00, 0x00, 0x01};
+
+	begin_noting(8, (struct omb_server_settings){.whole_message_ms = 70, .send_ms = 90});
+	connect_peers(8);
+	ask(&sim.peers[0], 1, 1);
+	run_for(0);
+	CHECK_INT(lost.count, 0);
+	sim.peers[0].closed_us = sim.now_us;
+	run_for(0);
+	CHECK_INT(lost.count, 1);
+	check_lost(0, 0, OMB_ERROR_CLOSED);
+	sim.peers[1].receive_error = OMB_ERROR_SYSTEM;
+	run_for(0);
+	check_lost(1, 1, OMB_ERROR_SYSTEM);
+	sim_peer_sends(&sim, &sim.peers[2], wrong_protocol, sizeof(wrong_protocol), 0U, 0U);
+	run_for(0);
+	check_lost(2, 2, OMB_ERROR_PROTOCOL_ID);
+	sim_peer_sends(&sim, &sim.peers[3], wrong_length, sizeof(wrong_length), 0U, 0U);
+	run_for(0);
+	check_lost(3, 3, OMB_ERROR_LENGTH_FIELD);
+	sim_peer_sends(&sim, &sim.peers[4], wrong_length, 3, 0U, 0U); /* and no more */
+	run_for(100);
+	check_lost(4, 4, OMB_ERROR_TIMEOUT);
+	sim.peers[5].send_free_us = OMB_NEVER;
+	ask(&sim.peers[5], 1, 1);
+	run_for(100);
+	check_lost(5, 5, OMB_ERROR_TIMEOUT);
+	CHECK_INT(lost.count, 6);
+	omb_server_close(&server);
+	check_lost(6, 6, OMB_ERROR_CLOSED);
+	check_lost(7, 7, OMB_ERROR_CLOSED);
+	CHECK_INT(lost.count, 8);
+	omb_server_close(&server);
+	CHECK_INT(lost.count, 8);
+}
+
+static void a_client_that_loses_its_place_is_told_and_a_refused_one_is_not(void)
+{
+	begin_noting(1, (struct omb_server_settings){.replace_idle_ms = 50});
+	connect_peers(1);
+	CHECK_INT(connect_peer(1)->state, SIM_REJECTED);
+	CHECK_INT(lost.count, 0);
+	run_for(50);
+	CHECK_INT(connect_peer(2)->state, SIM_CONNECTED);
+	CHECK_INT(lost.count, 1);
+	check_lost(0, 0, OMB_ERROR_TIMEOUT);
+	omb_server_close(&server);
+	CHECK_INT(lost.count, 2);
+	check_lost(1, 2, OMB_ERROR_CLOSED);
+}
+
+static bool is_peer(size_t channel, unsigned int number)
+{
+	const struct omb_address *peer = omb_server_peer(&server, channel);
+
+	return peer != NULL && peer->family == 4U && peer->port == sim.peers[number].address.port;
+}
+
+static void the_server_tells_who_is_connected(void)
+{
+	server = (struct omb_server){0};
+	CHECK(omb_server_peer(&server, 0) == NULL);
+
+	begin(3, NULL);
+	CHECK(omb_server_peer(&server, 0) == NULL);
+	connect_peers(2);
+	CHECK(is_peer(0, 0));
+	CHECK(is_peer(1, 1));
+	CHECK(omb_server_peer(&server, 2) == NULL);
+	CHECK(omb_server_peer(&server, 3) == NULL);
+	CHECK(omb_server_peer(&server, OMB_LISTENER) == NULL);
+	/* Also while a reply waits. */
+	sim.peers[1].send_free_us = OMB_NEVER;
+	ask(&sim.peers[1], 1, 1);
+	run_for(0);
+	CHECK(is_peer(1, 1));
+
+	sim.peers[0].closed_us = sim.now_us;
+	run_for(0);
+	CHECK(omb_server_peer(&server, 0) == NULL);
+	CHECK(is_peer(1, 1));
+	connect_peer(2);
+	CHECK(is_peer(0, 2));
+	omb_server_close(&server);
+	CHECK(omb_server_peer(&server, 0) == NULL);
+}
+
 /* The lock (SRV-4) */
 
 static struct {
@@ -1065,6 +1199,9 @@ int main(void)
 	RUN(a_fault_of_one_client_closes_only_its_connection);
 	RUN(a_client_that_closes_after_its_request_gets_the_reply);
 	RUN(a_fault_of_the_listener_is_the_result_and_the_clients_go_on);
+	RUN(each_lost_client_is_told_once_with_the_reason);
+	RUN(a_client_that_loses_its_place_is_told_and_a_refused_one_is_not);
+	RUN(the_server_tells_who_is_connected);
 	RUN(one_lock_holds_for_the_whole_request);
 	RUN(the_trace_gets_each_frame_and_each_dropped_part);
 	RUN(wrong_arguments_are_refused);

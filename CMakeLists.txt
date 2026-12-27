@@ -47,6 +47,7 @@ add_library(omnimodbus STATIC
   src/result.c
   src/rtu_frame.c
   src/tcp_frame.c
+  src/transport.c
 )
 if(OMNIMODBUS_CLIENT)
   target_sources(omnimodbus PRIVATE src/client.c)

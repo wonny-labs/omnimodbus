@@ -33,6 +33,19 @@ static bool look_at_client(void *context, const struct omb_address *peer)
 	return true;
 }
 
+static struct {
+	unsigned int count;
+	enum omb_result reason;
+} lost;
+
+static void note_closed(void *context, const struct omb_address *peer, enum omb_result reason)
+{
+	ARG_UNUSED(context);
+	zassert_true(peer->family == 4U || peer->family == 6U);
+	lost.count++;
+	lost.reason = reason;
+}
+
 static struct omb_server_settings settings(void)
 {
 	return (struct omb_server_settings){
@@ -41,6 +54,7 @@ static struct omb_server_settings settings(void)
 		.connections = connections,
 		.connection_count = CONNECTIONS,
 		.accept = look_at_client,
+		.closed = note_closed,
 	};
 }
 
@@ -325,11 +339,15 @@ ZTEST(tcp, test_an_own_event_loop)
 	while ((result = omb_client_step(&client)) == OMB_PENDING) {
 		omb_pollfd entries[ENTRIES + 1U];
 		size_t count;
+		int timeout;
 
 		zassert_equal(omb_server_step(&server), OMB_OK);
 		count = omb_tcp_poll_entries(&server_tcp, entries, ENTRIES);
 		count += omb_tcp_poll_entries(&client_tcp, &entries[count], 1U);
-		zassert_true(zsock_poll(entries, (int)count, 1000) > 0, "errno %d", errno);
+		timeout = omb_poll_timeout(&client_tcp.transport,
+					   MIN(omb_client_deadline(&client),
+					       omb_server_deadline(&server)));
+		zassert_true(zsock_poll(entries, (int)count, timeout) > 0, "errno %d", errno);
 		zassert_true(++turns < 100U);
 	}
 	zassert_equal(result, OMB_OK);
@@ -720,14 +738,17 @@ ZTEST(tcp, test_a_client_without_a_place_is_closed)
 	int peers[CONNECTIONS];
 	int late;
 
+	lost.count = 0U;
 	open_server("127.0.0.1", 0U);
 	for (size_t i = 0U; i < CONNECTIONS; i++) {
 		peers[i] = connect_here();
 		check_exchange(peers[i]);
+		zassert_not_null(omb_server_peer(&server, i));
 	}
 	late = connect_here();
 	settle();
 	zassert_true(is_closed(late));
+	zassert_equal(lost.count, 0U);
 	(void)zsock_close(late);
 	for (size_t i = 0U; i < CONNECTIONS; i++) {
 		check_exchange(peers[i]);
@@ -735,6 +756,11 @@ ZTEST(tcp, test_a_client_without_a_place_is_closed)
 	}
 	/* The places are free again. */
 	settle();
+	zassert_equal(lost.count, CONNECTIONS);
+	zassert_equal(lost.reason, OMB_ERROR_CLOSED);
+	for (size_t i = 0U; i < CONNECTIONS; i++) {
+		zassert_is_null(omb_server_peer(&server, i));
+	}
 	zassert_equal(omb_tcp_poll_entries(&server_tcp, NULL, 0U), 1U);
 	late = connect_here();
 	check_exchange(late);

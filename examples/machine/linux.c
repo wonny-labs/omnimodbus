@@ -110,8 +110,7 @@ static enum omb_result run(struct omb_server *server, struct omb_tcp *tcp,
 		if (until > next_tick) {
 			until = next_tick;
 		}
-		(void)poll(entries, (nfds_t)count,
-			   until > now ? (int)((until - now) / 1000U + 1U) : 0);
+		(void)poll(entries, (nfds_t)count, omb_poll_timeout(transport, until));
 	}
 	return result;
 }

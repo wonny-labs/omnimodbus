@@ -113,15 +113,59 @@ The callbacks run in the thread that calls the server, and all clients wait whil
 ## Clients
 
 - **Which may connect:** set `accept` in the settings. It sees the address of a new client before anything is read from it. This is no login: whoever has an allowed address gets in.
+- **Who is connected:** `omb_server_peer()` gives the address of the client on each connection, or `NULL`.
+- **When a client is gone:** set `closed` in the settings. It gets the address and the reason, for example to put outputs in a safe state. The example below counts the clients that are left.
 - **More clients than connections:** a new client gets the place of the one that has had no request for the longest time, if that was at least 60 s. Otherwise it is refused.
 - **Slow and silent clients:** a client loses its connection when a request does not end 5 s after its first byte, or when a reply cannot be sent within 5 s. A client without requests stays connected, unless you set `idle_ms` or a new client needs its place.
 - **Clients that never read:** the system also takes replies for them, often some megabytes. Until these buffers are full, the server cannot notice it, and the client counts as one without requests.
 
 `struct omb_server_settings` has all limits; the [API reference](api.md#serverh) lists them.
 
+This program part switches a motor off when the last client is gone. `closed` must not call the server, so it sets a flag, and the loop looks at the connections:
+
+```c
+#include <omnimodbus/server.h>
+
+struct machine {
+	bool client_lost;
+	bool motor_on;
+};
+
+/* In the server settings: .closed = note_closed, .context = &your_machine */
+void note_closed(void *context, const struct omb_address *peer, enum omb_result reason)
+{
+	struct machine *machine = context;
+
+	(void)peer;
+	(void)reason; /* omb_result_text() has a text for it */
+	machine->client_lost = true;
+}
+
+/* After each omb_server_run() */
+void look_at_clients(const struct omb_server *server, size_t connection_count,
+		     struct machine *machine)
+{
+	size_t clients = 0;
+
+	for (size_t i = 0; i < connection_count; i++) {
+		if (omb_server_peer(server, i) != NULL) {
+			clients++;
+		}
+	}
+	if (machine->client_lost && clients == 0) {
+		machine->motor_on = false;
+	}
+	machine->client_lost = false;
+}
+```
+
+**This does not replace a safety function.** A client whose cable is cut stays connected for the server until `idle_ms` has passed, or until the system notices it, which can take hours. Set `idle_ms` to a time in which every good client sends a request.
+
 ## Failures
 
 A fault of one client closes only its connection. If `omb_server_run()` returns anything but `OMB_OK`, no new client can come any more: close the server and open it again. After `OMB_ERROR_SYSTEM`, `tcp.transport.system_error` has the `errno` value.
+
+To end the server from a signal handler or another thread, see [Stop a server](event-loop.md#stop-a-server).
 
 ## Next
 

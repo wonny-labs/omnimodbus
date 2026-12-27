@@ -73,6 +73,8 @@ What a user of the library can do, and where it is required. The README [says wh
 | Baud rates that are not in the usual list | 1.0 | SER-1 |
 | 5, 6 or 7 data bits | Later | RTU needs 8. ASCII uses 7 and brings this setting with it |
 | Own event loop: read what to wait for, and supply an own connection | 1.0 | API-4, PLT-5 |
+| Ask who is connected, and get a notice of a lost client | 1.0 | API-11 |
+| A call that stops a waiting server from another thread or a signal handler | Not planned | The program ends its own loop: the wait of the server has a limit that the caller sets. The [design](design.md#3-execution-model) has the alternatives |
 | Length of the frame header for the caller | Not planned | The caller never handles a frame header |
 | Texts for errors | 1.0 | API-2 |
 | Trace of the sent and received bytes | 1.0 | API-8 |
@@ -109,13 +111,14 @@ What a user of the library can do, and where it is required. The README [says wh
 | API-1 | A blocking client needs three steps: open, one call for each request, close. Data goes in and out as arrays of registers or bits, not as bytes of a message | 1.0 | Review: the client example has no Modbus byte in it and at most 30 lines |
 | API-2 | Every failure has its own result: each exception code, time-out, connection closed, damaged message, wrong argument, system error. Each has a text | 1.0 | Unit test: each result occurs once and has a text |
 | API-3 | The caller can set the time limits for connecting, for a reply, for a gap inside a message and for a server connection without requests | 1.0 | Unit test: each limit ends the wait at its time on the simulated clock |
-| API-4 | The library fits into the caller's own event loop: it says what to wait for and until when | 1.0 | Unit test: a program with one `poll()` call runs a client and a server |
+| API-4 | The library fits into the caller's own event loop: it says what to wait for and until when, also as the time-out of `poll()` | 1.0 | Unit test: a program with one `poll()` call runs a client and a server |
 | API-5 | A client connects again at its next request, if the caller switched that on. It tries once for each request and never in an endless loop | 1.0 | Unit test: the server closes, comes back, and stays away |
 | API-6 | The library repeats no request unless the caller sets a number of retries. The default is 0, because a server may have carried out a request whose reply was lost | 1.0 | Unit test: the number of sent requests |
 | API-7 | On Linux, the caller can choose RTS control by the library (polarity, delay before and after) or by an own function | 1.0 | Unit test of the order of calls; bench |
 | API-8 | The caller can receive every sent and received frame for a trace. Without this, the library writes no output | 1.0 | Unit test |
 | API-9 | Departures from the specification are off by default, and each has its own setting | 1.0 | Unit test with the setting off and on |
 | API-10 | Functions convert float, 32-bit and 64-bit values in the four orders, and single bits | 1.0 | Unit test on a little-endian and a big-endian target |
+| API-11 | A client tells whether it is connected. A TCP server tells who is connected, and tells the application of each client that it has lost, with the reason | 1.0 | Unit test of each reason, of a client that loses its place, and of a refused one |
 | SRV-1 | The application supplies functions that read and write its data. A function can refuse with any exception code, and sees the unit of the request | 1.0 | Unit test |
 | SRV-2 | For the simple case, the application supplies four arrays with start addresses and no function | 1.0 | Interop: a server example with at most 30 lines |
 | SRV-3 | When a write is refused, the ready-made tables of SRV-2 are unchanged | 1.0 | Unit test for codes 5, 6, 15, 16, 22 and 23 |
@@ -191,6 +194,7 @@ Approved by the owner on 2026-12-25.
 | 12 | Versions follow [Semantic Versioning](https://semver.org). The first one is 0.1.0-alpha. A version is a beta when all features for 1.0 are in it, and a release candidate (rc) after the bench runs. Only the owner decides on 1.0.0 (owner, 2026-12-26) | *Standard*. The mark tells a user how far the library is |
 | 13 | The gateway, function code 43/14 and codes 7, 8, 11 and 12 come after 1.0 (owner, 2026-12-26) | 1.0 is ready sooner, and FC-7 already lets an application use these codes |
 | 14 | The client numbers its requests itself. A caller cannot choose the transaction identifier (owner, 2026-12-26) | A chosen identifier could equal one that the client uses later, so the client had to close the connection after a time-out. Who needs it, builds the frame with `tcp_frame.h` |
+| 15 | The convenience functions that a program would otherwise write itself are added before 1.0: API-11 and the time-out in API-4 (owner, 2026-12-27) | Without the time-out, each program with its own event loop repeats a calculation that is easy to get wrong. Without API-11, it cannot know that a client is gone |
 
 ## 9. Sources
 
