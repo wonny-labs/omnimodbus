@@ -193,7 +193,7 @@ struct omb_access {
  * The read and write callbacks return a result:
  *   OMB_OK           the access is done; a read has filled the whole buffer
  *   1 to 0xFF        the client gets this exception as it is, also a code that APS 7 does not
- *                    define, which only its manual explains; a read buffer is ignored
+ *                    define; explain such a code in your manual. A read buffer is ignored
  *   any other        the client gets exception 4 (server device failure), also for an error of this
  *                    library, such as that of a client that the callback uses
  * A write callback that does not return OMB_OK must not have stored any part of this write.

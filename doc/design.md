@@ -159,19 +159,19 @@ The library's transports live in the caller's memory:
 /* tcp.h, Linux and Zephyr */
 enum omb_result omb_tcp_client_init(struct omb_tcp *tcp, const char *host, uint16_t port);
 enum omb_result omb_tcp_server_init(struct omb_tcp *tcp, const char *address, uint16_t port,
-			       omb_pollfd *entries, size_t entry_count);
+				    omb_pollfd *entries, size_t entry_count);
 uint16_t omb_tcp_port(const struct omb_tcp *tcp); /* on which a server listens now */
 
 /* serial_linux.h; settings: baud, parity, stop bits, who switches RS-485 (nobody, the driver, or the
  * library with RTS or a function of the caller), the level and the delays of RTS, silence_us,
  * piece_gap_ms, local_echo, ignores_baud */
 enum omb_result omb_serial_linux_init(struct omb_serial *serial, const char *device,
-				 const struct omb_serial_settings *settings);
+				      const struct omb_serial_settings *settings);
 
 /* serial_zephyr.h; settings: the same without RTS, the function and ignores_baud, and the GPIOs for
  * driver and receiver enable. The poll call takes a struct zsock_pollfd. */
 enum omb_result omb_serial_zephyr_init(struct omb_serial *serial, const struct device *uart,
-				  const struct omb_serial_settings *settings);
+				       const struct omb_serial_settings *settings);
 
 /* Entries for the caller's own poll(). omb_pollfd is struct pollfd or struct zsock_pollfd. */
 size_t omb_tcp_poll_entries(const struct omb_tcp *tcp, omb_pollfd *entries, size_t size);
@@ -310,8 +310,8 @@ enum omb_result (*read_registers)(const struct omb_access *access,
 				  uint16_t quantity, uint16_t *registers);
 
 size_t omb_pdu_answer(const struct omb_server_callbacks *callbacks,
-			const struct omb_access *access, const uint8_t *request,
-			size_t request_length, uint8_t *reply, size_t reply_size);
+		      const struct omb_access *access, const uint8_t *request,
+		      size_t request_length, uint8_t *reply, size_t reply_size);
 ```
 
 They return `OMB_OK` or an exception code; any other result gives exception 4. The type is the enum and not a byte, because a byte would cut 0x100, an error of the library, to 0, and a failed access would pass for a good one (*project-specific*).

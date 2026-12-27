@@ -148,8 +148,8 @@ struct omb_serial {
  * device and settings are copied; settings may be NULL for the defaults.
  *
  * An open port is in exclusive use (TIOCEXCL): the system then refuses every other program, except
- * one with the rights of the administrator, because two would take bytes from each other. A program
- * that had the port open before is not noticed.
+ * one that runs as root, because two would take bytes from each other. A program that had the port
+ * open before is not noticed.
  *
  * Returns OMB_OK or OMB_ERROR_ARGUMENT, also for a name that is longer than
  * OMB_SERIAL_DEVICE_SIZE allows; after that, omb_client_open() and

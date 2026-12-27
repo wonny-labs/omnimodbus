@@ -20,7 +20,7 @@ Build the PDU behind the space for the header, then finish the frame in place:
 size_t make_request(uint8_t frame[OMB_TCP_FRAME_MAX], uint16_t transaction, size_t *pdu_length)
 {
 	*pdu_length = omb_pdu_build_read(&frame[OMB_TCP_HEADER_LENGTH], OMB_PDU_MAX,
-				       OMB_READ_HOLDING_REGISTERS, 100, 2);
+					 OMB_READ_HOLDING_REGISTERS, 100, 2);
 
 	return omb_tcp_frame_finish(frame, OMB_TCP_FRAME_MAX, transaction, 1, *pdu_length);
 }
@@ -46,7 +46,7 @@ bool take_bytes(struct omb_tcp_decoder *decoder, const uint8_t *data, size_t len
 			continue; /* Not complete yet, or the late reply to an earlier request. */
 		}
 		*result = omb_pdu_reply_check(request, request_length, reply.pdu, reply.pdu_length,
-					  &values);
+					      &values);
 		if (*result == OMB_OK) {
 			omb_get_registers(registers, values, 2);
 		}
@@ -78,7 +78,7 @@ size_t answer(const struct omb_tcp_frame *request, void *context,
 	const struct omb_access access = {
 		.context = context, .unit = request->unit, .peer = peer};
 	size_t length = omb_pdu_answer(&callbacks, &access, request->pdu, request->pdu_length,
-					 &frame[OMB_TCP_HEADER_LENGTH], OMB_PDU_MAX);
+				       &frame[OMB_TCP_HEADER_LENGTH], OMB_PDU_MAX);
 
 	return omb_tcp_frame_finish(frame, OMB_TCP_FRAME_MAX, request->transaction,
 				    request->unit, length);
@@ -122,7 +122,7 @@ size_t take_request(const struct omb_server_callbacks *callbacks, void *context,
 	}
 	access.unit = request.unit;
 	*reply_length = omb_pdu_answer(callbacks, &access, request.pdu, request.pdu_length,
-					 &reply[OMB_RTU_HEADER_LENGTH], OMB_PDU_MAX);
+				       &reply[OMB_RTU_HEADER_LENGTH], OMB_PDU_MAX);
 	if (request.unit == OMB_RTU_BROADCAST) {
 		*reply_length = 0; /* Every slave carries it out, and nobody replies. */
 	} else {

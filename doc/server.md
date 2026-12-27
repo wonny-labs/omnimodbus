@@ -29,7 +29,7 @@ int main(void)
 	struct omb_tcp tcp;
 	struct omb_server server = {0};
 	enum omb_result result = omb_tcp_server_init(&tcp, "127.0.0.1", OMB_TCP_PORT,
-						entries, 5);
+						     entries, 5);
 
 	if (result == OMB_OK) {
 		result = omb_server_open(&server, &tcp.transport, &settings);
