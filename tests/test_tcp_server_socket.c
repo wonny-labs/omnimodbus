@@ -20,7 +20,7 @@
 
 #define MS          1000U
 #define CONNECTIONS 3U
-#define ENTRIES       (CONNECTIONS + 1U)
+#define ENTRIES     (CONNECTIONS + 1U)
 #define REGISTERS   200U
 
 /* A server with everything that belongs to it, in one place that does not move. Register i of

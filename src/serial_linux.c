@@ -28,9 +28,9 @@
 #include <linux/serial.h>
 #endif
 
-#define NO_PORT           (-1)
-#define DEFAULT_GAP_MS    20U
-#define MARK              0xFFU /* begins the mark of a damaged character */
+#define NO_PORT        (-1)
+#define DEFAULT_GAP_MS 20U
+#define MARK           0xFFU /* begins the mark of a damaged character */
 
 static enum omnimodbus_result system_error(struct omnimodbus_serial *serial, int error)
 {
