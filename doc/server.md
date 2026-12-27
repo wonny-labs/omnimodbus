@@ -159,6 +159,8 @@ void look_at_clients(const struct omb_server *server, size_t connection_count,
 }
 ```
 
+With the ready-made tables, `.context` must be the `struct omb_tables`, and `closed` gets the same pointer. Make the tables the first member of your own structure: a pointer to them is then also a pointer to the structure.
+
 **This does not replace a safety function.** A client whose cable is cut stays connected for the server until `idle_ms` has passed, or until the system notices it, which can take hours. Set `idle_ms` to a time in which every good client sends a request.
 
 ## Failures
