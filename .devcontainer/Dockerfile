@@ -14,7 +14,7 @@ FROM debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b50
 # libmodbus is for the interop tests only, like pymodbus below.
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends \
-		build-essential ca-certificates ccache cmake device-tree-compiler file git gperf less \
+		build-essential ca-certificates ccache cmake curl device-tree-compiler file git gperf less \
 		libmagic1 libmodbus-dev ninja-build pkg-config python3-dev python3-venv wget xz-utils \
 	&& rm -rf /var/lib/apt/lists/*
 
@@ -53,6 +53,25 @@ ENV XDG_CACHE_HOME=/var/cache/dev
 RUN mkdir -m 1777 "$XDG_CACHE_HOME"
 
 RUN useradd --create-home --shell /bin/bash dev
+
+# SEGGER J-Link software, for flashing and debugging real boards through a J-Link probe (doc/build.md).
+# The package comes from the first of: a file in .devcontainer/jlink/packages/; OMB_JLINK_URL, a copy
+# that an organisation hosts, checked against OMB_JLINK_DEB_SHA256; the version below from SEGGER.
+# OMB_JLINK=auto installs it, and the download accepts SEGGER's terms of use. CI passes
+# --build-arg OMB_JLINK=0, so it never downloads from SEGGER. Change the two SEGGER values together.
+ARG OMB_JLINK=auto
+ARG OMB_JLINK_DEB=
+ARG OMB_JLINK_DEB_SHA256=
+ARG OMB_JLINK_URL=
+ARG OMB_JLINK_SEGGER_VERSION=V996a
+ARG OMB_JLINK_SEGGER_SHA256=e23591160efa39e0f9e184031195a594d962853a801a1261b168a02644ab2a0a
+COPY .devcontainer/jlink/ /tmp/omb-jlink/
+RUN if [ "$OMB_JLINK" != 0 ]; then \
+        sh /tmp/omb-jlink/install-jlink.sh /tmp/omb-jlink/packages \
+        && /opt/venv/bin/pip install --no-cache-dir pylink-square \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi \
+    && rm -rf /tmp/omb-jlink
 USER dev
 WORKDIR /home/dev
 CMD ["bash"]

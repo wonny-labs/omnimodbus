@@ -39,7 +39,7 @@ jobs:
           persist-credentials: false
 
       - name: Build the image
-        run: docker build -t omnimodbus-dev -f .devcontainer/Dockerfile .
+        run: docker build --build-arg OMB_JLINK=0 -t omnimodbus-dev -f .devcontainer/Dockerfile .
 
       - name: Size of the image
         run: docker image inspect --format '{{.Size}} bytes' omnimodbus-dev
@@ -89,6 +89,8 @@ jobs:
 
       # In a folder of its own, because this tool mounts the repository at another path.
       - name: The same with the tool for development containers
+        env:
+          OMB_JLINK: "0" # devcontainer.json takes it: no download from SEGGER here either
         run: |
           npx --yes @devcontainers/cli@0.93.0 up --workspace-folder .
           npx --yes @devcontainers/cli@0.93.0 exec --workspace-folder . sh -ec '

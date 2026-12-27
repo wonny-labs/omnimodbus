@@ -1,0 +1,5 @@
+# Give the plugdev group access to SEGGER J-Link probes (USB vendor ID 1366).
+# Copy it to /etc/udev/rules.d/ on the Linux host that owns the probe
+# (the WSL2 distribution, or a native Linux machine), not in the container. See
+# doc/build.md.
+SUBSYSTEM=="usb", ATTR{idVendor}=="1366", GROUP="plugdev", MODE="0660"

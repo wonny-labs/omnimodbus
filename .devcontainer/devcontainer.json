@@ -7,7 +7,16 @@
 	"name": "OmniModbus",
 	"build": {
 		"dockerfile": "Dockerfile",
-		"context": ".."
+		"context": "..",
+		"args": {
+			"OMB_JLINK": "${localEnv:OMB_JLINK:auto}"
+		}
 	},
+	// Lets the container use a J-Link probe that the Linux host, or WSL2, has (doc/build.md).
+	"runArgs": [
+		"--device-cgroup-rule=c 189:* rmw",
+		"-v",
+		"/dev/bus/usb:/dev/bus/usb"
+	],
 	"remoteUser": "dev"
 }

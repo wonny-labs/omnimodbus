@@ -13,7 +13,7 @@ You need:
 - the board, a micro-USB cable and a network cable;
 - a SEGGER J-Link with a 20-pin cable, and [SEGGER's J-Link software](https://www.segger.com/downloads/jlink/) V9.32 or later, so that a failed flashing gives a failing exit code; some older versions also [take the wrong flash type](https://kb.segger.com/NXP_i.MX_RT1060);
 - a Mac or Linux PC;
-- a Zephyr 4.5 environment with the NXP HAL module and `ZEPHYR_BASE` set, or the [development container](build.md#development-container). With the container, run the `cmake` commands for the board in it, and all others outside.
+- a Zephyr 4.5 environment with the NXP HAL module and `ZEPHYR_BASE` set, or the [development container](build.md#development-container). With the container, run the `cmake` commands for the board in it, and all others outside. On Linux or WSL 2 with x86-64, the `JLinkExe` commands can also run in the container, which has [J-Link](build.md#j-link); this was not tried.
 
 **Everyone on the network can change the values of the example server. Use a network that you trust, and no real device.**
 
