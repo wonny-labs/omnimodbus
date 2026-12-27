@@ -36,6 +36,7 @@ jobs:
           app-path: omnimodbus
           manifest-file-name: .github/zephyr-west.yml
           toolchains: arm-zephyr-eabi
+          west-project-filter: -hal_nxp
 
       - name: Build and test
         run: ZEPHYR_BASE="$PWD/zephyr" sh omnimodbus/scripts/test-zephyr.sh

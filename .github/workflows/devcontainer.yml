@@ -1,0 +1,97 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Builds the development container in .devcontainer/ on x86-64 and on 64-bit Arm (as on a Mac with Apple
+# silicon). Runs both test scripts in it with Docker alone, as doc/build.md says, builds the Zephyr
+# examples for a real board, and then starts it with the reference tool for development containers.
+# ci.yml and zephyr.yml test the library itself; this workflow shows that the container can do the same.
+name: Development container
+
+on:
+  push:
+    paths: &paths
+      - .devcontainer/**
+      - .github/workflows/devcontainer.yml
+      - .github/zephyr-west.yml
+      - tests/interop/pymodbus-requirements.txt
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  container:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the image
+        run: docker build -t omnimodbus-dev -f .devcontainer/Dockerfile .
+
+      - name: Size of the image
+        run: docker image inspect --format '{{.Size}} bytes' omnimodbus-dev
+
+      # The command of doc/build.md, without a terminal
+      - name: A command that runs in the container
+        run: |
+          cat > "$RUNNER_TEMP/in-container" <<'EOF'
+          #!/bin/sh
+          exec docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$PWD:/omnimodbus" -w /omnimodbus omnimodbus-dev "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/in-container"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Linux tests
+        run: in-container sh scripts/test-linux.sh
+
+      # Without libmodbus or pymodbus, the script passes, but leaves their tests out.
+      - name: The interop tests were there
+        run: |
+          in-container ctest --test-dir build-linux/Release -N -R interop | tee interop.txt
+          grep -q interop_libmodbus interop.txt
+          grep -q interop_pymodbus interop.txt
+
+      - name: Linux tests with sanitizers
+        run: in-container sh scripts/test-linux.sh -s
+
+      # The serial examples have no overlay for this board. The one for the FRDM-K64F fits, because it
+      # names only the Arduino connector, which both boards have.
+      - name: Examples for the MIMXRT1060-EVKB
+        run: |
+          for example in tcp_client tcp_server rtu_master rtu_slave; do
+            overlay=
+            case $example in
+              rtu_*) overlay=-DEXTRA_DTC_OVERLAY_FILE=boards/frdm_k64f.overlay ;;
+            esac
+            in-container sh -ec "
+              cmake -G Ninja -S examples/$example/zephyr -B build-board/$example \
+                -DBOARD=mimxrt1060_evk@B/mimxrt1062/qspi -DZEPHYR_EXTRA_MODULES=\"\$PWD\" $overlay
+              cmake --build build-board/$example
+              ls -l build-board/$example/zephyr/zephyr.elf"
+          done
+
+      - name: Zephyr tests
+        run: in-container sh scripts/test-zephyr.sh
+
+      # In a folder of its own, because this tool mounts the repository at another path.
+      - name: The same with the tool for development containers
+        run: |
+          npx --yes @devcontainers/cli@0.93.0 up --workspace-folder .
+          npx --yes @devcontainers/cli@0.93.0 exec --workspace-folder . sh -ec '
+            sh scripts/test-linux.sh build-devcontainer
+            ctest --test-dir build-devcontainer/Release -N -R interop_pymodbus | grep interop_pymodbus
+            sh scripts/test-zephyr.sh --quick'

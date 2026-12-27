@@ -78,3 +78,38 @@ The messages and frames are always there. All other parts are there too, unless 
 | Serial line | `-DOMNIMODBUS_SERIAL=OFF` | `CONFIG_OMNIMODBUS_SERIAL=n`; it also needs `CONFIG_UART_INTERRUPT_DRIVEN` |
 
 The tests and examples for Linux need all parts.
+
+## Development container
+
+This is for changing or testing the library itself. The folder [`.devcontainer/`](../.devcontainer) describes a container that has all tools for the [tests](testing.md) on Linux and on Zephyr, with libmodbus, pymodbus, and the Arm toolchain and NXP module for real boards. It works on x86-64 and on 64-bit Arm. On your computer you need only Docker. The image takes about 4 GB of disk space.
+
+With Docker alone, in the folder of the library:
+
+```sh
+docker build -t omnimodbus-dev -f .devcontainer/Dockerfile .
+docker run --rm -it --user "$(id -u):$(id -g)" \
+       -v "$PWD:/omnimodbus" -w /omnimodbus omnimodbus-dev
+```
+
+The second command opens a shell in the container. The folder is shared, so you can edit the files with any editor outside. An editor or tool that knows the format of [containers.dev](https://containers.dev/supporting), such as Visual Studio Code with the extension Dev Containers, can open the folder in the container without these commands.
+
+In the container, run the tests:
+
+```sh
+sh scripts/test-linux.sh
+sh scripts/test-linux.sh -s
+sh scripts/test-zephyr.sh
+```
+
+Or build an example for a real board:
+
+```sh
+cmake -G Ninja -S examples/tcp_server/zephyr -B build-board \
+      -DBOARD=mimxrt1060_evk@B/mimxrt1062/qspi -DZEPHYR_EXTRA_MODULES="$PWD"
+cmake --build build-board
+```
+
+- **Flash outside the container.** It has no access to a USB debug probe and no program for one. On your computer, give `build-board/zephyr/zephyr.elf` to the program of your probe. `west flash` does not work there with this build folder, because the folder holds paths of the container.
+- **Build folders:** CMake refuses a build folder that was made at another path. Use one name in the container and another outside, for example `build-container`.
+- **Clang** is not in the container, to keep it small; CI tests with it. To add it, put `clang` and `libclang-rt-dev` in the list of packages in the Dockerfile.
+- **Tested** on GitHub, on Linux with x86-64 and with 64-bit Arm. A Mac with Apple silicon runs the same 64-bit Arm container, but this was not tried on a Mac.

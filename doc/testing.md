@@ -1,6 +1,6 @@
 # Test OmniModbus
 
-For a developer who changes the library, or wants to see its tests pass on their own system.
+For a developer who changes the library, or wants to see its tests pass on their own system. The [development container](build.md#development-container) has all tools for this page except Clang.
 
 ## On Linux
 
@@ -28,13 +28,14 @@ With `-DOMNIMODBUS_SANITIZERS=thread` for CMake, the test `omnimodbus.threads` f
 
 ## On GitHub
 
-Four workflows test the library. None uses a real device:
+Five workflows test the library. None uses a real device:
 
 | Workflow | Runs | What |
 |---|---|---|
 | `ci.yml` | For every push and pull request | `scripts/test-linux.sh` on Ubuntu 24.04 with GCC and with Clang, each without and with `-s`, with libmodbus and pymodbus installed; all tests as strict C99 and as C17, with GCC; the tests with a shared library; the tests with threads under ThreadSanitizer |
 | `platforms.yml` | For every push to `main`, and by hand | The same script on x86-64 with musl; a debug build and its tests on 32-bit Arm with musl and with glibc, in an emulator, without `omnimodbus.build_options` because of its time |
 | `zephyr.yml` | For every push and pull request | `scripts/test-zephyr.sh` with the Zephyr version in [`zephyr-west.yml`](../.github/zephyr-west.yml), see [On Zephyr](#on-zephyr) |
+| `devcontainer.yml` | When the [development container](build.md#development-container) changes, and by hand | Builds the container on x86-64 and on 64-bit Arm, runs both scripts in it, and builds the Zephyr examples for the MIMXRT1060-EVKB |
 | `fuzz.yml` | Every week, and by hand before a release | Each fuzz target for 10 minutes every week, or for one hour by hand. If one finds something, the job keeps the input as an artifact |
 
 ## Against libmodbus
