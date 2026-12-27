@@ -13,7 +13,7 @@ struct omnimodbus_server server;
 struct omnimodbus_tcp client_tcp;
 struct omnimodbus_client client;
 
-static struct omnimodbus_tcp_slot slots[SLOTS];
+static omnimodbus_pollfd server_entries[ENTRIES];
 static struct omnimodbus_server_connection connections[CONNECTIONS];
 static uint16_t registers[200];
 static struct omnimodbus_tables tables = {
@@ -51,7 +51,7 @@ void open_server(const char *address, uint16_t port)
 	for (size_t i = 0U; i < ARRAY_SIZE(registers); i++) {
 		registers[i] = (uint16_t)(1000U + i);
 	}
-	zassert_equal(omnimodbus_tcp_server(&server_tcp, address, port, slots, SLOTS),
+	zassert_equal(omnimodbus_tcp_server(&server_tcp, address, port, server_entries, ENTRIES),
 		      OMNIMODBUS_OK);
 	zassert_equal(omnimodbus_server_open(&server, &server_tcp.transport, &all), OMNIMODBUS_OK,
 		      "errno %d", server_tcp.transport.system_error);
@@ -216,13 +216,13 @@ ZTEST(tcp, test_wrong_arguments_are_refused)
 	const struct omnimodbus_server_settings all = settings();
 
 	for (size_t i = 0U; i < ARRAY_SIZE(bad); i++) {
-		zassert_equal(omnimodbus_tcp_server(&server_tcp, bad[i], 0U, slots, SLOTS),
+		zassert_equal(omnimodbus_tcp_server(&server_tcp, bad[i], 0U, server_entries, ENTRIES),
 			      OMNIMODBUS_ERROR_ARGUMENT, "address %zu", i);
 		zassert_equal(omnimodbus_server_open(&server, &server_tcp.transport, &all),
 			      OMNIMODBUS_ERROR_ARGUMENT);
 		zassert_equal(omnimodbus_tcp_port(&server_tcp), 0U);
 	}
-	zassert_equal(omnimodbus_tcp_server(&server_tcp, "127.0.0.1", 0U, slots, 1U),
+	zassert_equal(omnimodbus_tcp_server(&server_tcp, "127.0.0.1", 0U, server_entries, 1U),
 		      OMNIMODBUS_ERROR_ARGUMENT);
 	zassert_equal(omnimodbus_tcp_client(&client_tcp, NULL, 1U), OMNIMODBUS_ERROR_ARGUMENT);
 	zassert_equal(omnimodbus_tcp_client(&client_tcp, "", 1U), OMNIMODBUS_ERROR_ARGUMENT);
@@ -273,8 +273,8 @@ ZTEST(tcp, test_ipv6)
 		return;
 	}
 	/* The library knows the address, the stack does not. */
-	open_client("::1", 502U);
-	zassert_equal(omnimodbus_read_holding_registers(&client, 1U, 0U, 1U, registers),
+	zassert_equal(omnimodbus_tcp_client(&client_tcp, "::1", 502U), OMNIMODBUS_OK);
+	zassert_equal(omnimodbus_client_open(&client, &client_tcp.transport, NULL),
 		      OMNIMODBUS_ERROR_SYSTEM);
 	zassert_equal(client_tcp.transport.system_error, EPFNOSUPPORT, "errno %d",
 		      client_tcp.transport.system_error);
@@ -323,11 +323,11 @@ ZTEST(tcp, test_an_own_event_loop)
 	open_client("127.0.0.1", omnimodbus_tcp_port(&server_tcp));
 	zassert_equal(omnimodbus_client_start(&client, &read), OMNIMODBUS_OK);
 	while ((result = omnimodbus_client_step(&client)) == OMNIMODBUS_PENDING) {
-		omnimodbus_pollfd entries[SLOTS + 1U];
+		omnimodbus_pollfd entries[ENTRIES + 1U];
 		size_t count;
 
 		zassert_equal(omnimodbus_server_step(&server), OMNIMODBUS_OK);
-		count = omnimodbus_tcp_poll_entries(&server_tcp, entries, SLOTS);
+		count = omnimodbus_tcp_poll_entries(&server_tcp, entries, ENTRIES);
 		count += omnimodbus_tcp_poll_entries(&client_tcp, &entries[count], 1U);
 		zassert_true(zsock_poll(entries, (int)count, 1000) > 0, "errno %d", errno);
 		zassert_true(++turns < 100U);
@@ -343,13 +343,17 @@ ZTEST(tcp, test_an_own_event_loop)
 ZTEST(tcp, test_a_refused_connection_ends_at_once_and_tells_the_reason)
 {
 	uint16_t port;
-	uint64_t start;
+	uint64_t start = now_us();
+	enum omnimodbus_result result;
 
 	(void)zsock_close(listen_here(&port));
-	open_client("127.0.0.1", port);
-	start = now_us();
-	zassert_equal(omnimodbus_read_holding_registers(&client, 1U, 0U, 1U, registers),
-		      OMNIMODBUS_ERROR_SYSTEM);
+	zassert_equal(omnimodbus_tcp_client(&client_tcp, "127.0.0.1", port), OMNIMODBUS_OK);
+	/* The refusal may come at once or a moment later. */
+	result = omnimodbus_client_open(&client, &client_tcp.transport, NULL);
+	if (result == OMNIMODBUS_OK) {
+		result = omnimodbus_read_holding_registers(&client, 1U, 0U, 1U, registers);
+	}
+	zassert_equal(result, OMNIMODBUS_ERROR_SYSTEM);
 	zassert_equal(client_tcp.transport.system_error, ECONNREFUSED, "errno %d",
 		      client_tcp.transport.system_error);
 	zassert_true(now_us() - start < 1000U * MS);
@@ -655,7 +659,7 @@ static void check_a_client_that_ends_without_reading(bool silent)
 	static const uint8_t large[] = {0, 1, 0, 0, 0, 6, 1, 0x03, 0, 0, 0, 125};
 	const struct net_sockaddr_in address = loopback_address(0U);
 	struct net_sockaddr_in to = address;
-	omnimodbus_pollfd entries[SLOTS] = {0};
+	omnimodbus_pollfd entries[ENTRIES] = {0};
 	int size = 1024;
 	int peer;
 
@@ -669,7 +673,7 @@ static void check_a_client_that_ends_without_reading(bool silent)
 		zassert_equal(zsock_send(peer, large, sizeof(large), 0), sizeof(large));
 		zassert_equal(omnimodbus_server_run(&server, 20U), OMNIMODBUS_OK);
 		zassert_equal(omnimodbus_server_run(&server, 20U), OMNIMODBUS_OK);
-		(void)omnimodbus_tcp_poll_entries(&server_tcp, entries, SLOTS);
+		(void)omnimodbus_tcp_poll_entries(&server_tcp, entries, ENTRIES);
 	}
 	zassert_equal(entries[0].events, ZSOCK_POLLOUT);
 	(void)zsock_close(peer);
@@ -693,13 +697,13 @@ ZTEST(tcp, test_a_client_that_ends_without_reading_and_is_then_gone)
 /* MTG 4.3.2 for the last three. */
 ZTEST(tcp, test_the_sockets_have_their_options)
 {
-	omnimodbus_pollfd entries[SLOTS];
+	omnimodbus_pollfd entries[ENTRIES];
 	int peer;
 
 	open_server("127.0.0.1", 0U);
 	peer = connect_here();
 	settle();
-	zassert_equal(omnimodbus_tcp_poll_entries(&server_tcp, entries, SLOTS), 2U);
+	zassert_equal(omnimodbus_tcp_poll_entries(&server_tcp, entries, ENTRIES), 2U);
 	for (size_t i = 0U; i < 2U; i++) {
 		zassert_equal(entries[i].events, ZSOCK_POLLIN);
 		zassert_true((zsock_fcntl(entries[i].fd, ZVFS_F_GETFL, 0) & ZVFS_O_NONBLOCK) != 0);
@@ -743,7 +747,7 @@ ZTEST(tcp, test_a_port_that_is_in_use_is_an_error)
 	uint16_t port;
 	int other = listen_here(&port);
 
-	zassert_equal(omnimodbus_tcp_server(&server_tcp, "127.0.0.1", port, slots, SLOTS),
+	zassert_equal(omnimodbus_tcp_server(&server_tcp, "127.0.0.1", port, server_entries, ENTRIES),
 		      OMNIMODBUS_OK);
 	zassert_equal(omnimodbus_server_open(&server, &server_tcp.transport, &all),
 		      OMNIMODBUS_ERROR_SYSTEM);
@@ -775,9 +779,9 @@ ZTEST(tcp, test_the_server_starts_again_on_the_same_port)
 }
 
 /* Each wait of the server would fail at once. The stack finds this out only when the clients come. */
-ZTEST(tcp, test_more_slots_than_the_poll_call_takes_are_an_error)
+ZTEST(tcp, test_more_entries_than_the_poll_call_takes_are_an_error)
 {
-	static struct omnimodbus_tcp_slot many[CONFIG_ZVFS_POLL_MAX + 1];
+	static omnimodbus_pollfd many[CONFIG_ZVFS_POLL_MAX + 1];
 	const struct omnimodbus_server_settings all = settings();
 
 	zassert_equal(omnimodbus_tcp_server(&server_tcp, "127.0.0.1", 0U, many, ARRAY_SIZE(many)),

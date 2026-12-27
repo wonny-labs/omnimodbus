@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * A client with a server that does anything at any time, on the simulated transport.
- * Input: the settings, then for each request its function and transaction identifier, and one event
- * before each step of the client. After the end of the input the server is silent, and the client
- * must come to its result within its time limits.
+ * Input: the settings, then for each request its function and unit, and one event before each step
+ * of the client. After the end of the input the server is silent, and the client must come to its
+ * result within its time limits.
  */
 #include "../fake_server.h"
 #include "../sim_transport.h"
@@ -137,17 +137,6 @@ struct results {
 };
 static const struct results untouched = {{0x7777U, 0x7777U}, {0x77U}, {0x77U, 0x77U}, 0x7777U};
 
-/* No request before had this transaction identifier, as omnimodbus_request asks of the caller. */
-static bool is_new(uint16_t transaction)
-{
-	for (unsigned int i = 0U; i < sim.frames; i++) {
-		if (transaction_of(sent[i].frame) == transaction) {
-			return false;
-		}
-	}
-	return true;
-}
-
 /* The number that send_reply() put into the reply, or 0 if replies of this code have no data. */
 static uint16_t number_in(const struct omnimodbus_request *request, const struct results *results)
 {
@@ -160,7 +149,7 @@ static uint16_t number_in(const struct omnimodbus_request *request, const struct
 		return results->bits[0];
 	case OMNIMODBUS_READ_HOLDING_REGISTERS:
 	case OMNIMODBUS_READ_INPUT_REGISTERS:
-	case OMNIMODBUS_READ_WRITE_REGISTERS:
+	case OMNIMODBUS_WRITE_READ_REGISTERS:
 		return results->registers[0];
 	case OMNIMODBUS_REPORT_SERVER_ID:
 		return results->reply_length == 1U ? results->reply[0] : 0xFFFFU;
@@ -179,21 +168,21 @@ static void run_request(struct omnimodbus_client *client,
 		OMNIMODBUS_WRITE_SINGLE_COIL,        OMNIMODBUS_WRITE_SINGLE_REGISTER,
 		OMNIMODBUS_WRITE_MULTIPLE_COILS,     OMNIMODBUS_REPORT_SERVER_ID,
 		OMNIMODBUS_WRITE_MULTIPLE_REGISTERS, OMNIMODBUS_MASK_WRITE_REGISTER,
-		OMNIMODBUS_READ_WRITE_REGISTERS,
+		OMNIMODBUS_WRITE_READ_REGISTERS,
 	};
 	static const uint16_t values[2] = {0x1234U, 0x5678U};
 	static const uint8_t bits[1] = {0xA5U};
 	static const uint8_t raw[] = {0x64U, 0x01U};
 	const uint8_t kind = take_byte(data, size);
-	const uint8_t choice = take_byte(data, size);
+	const uint8_t unit = take_byte(data, size);
 	const uint8_t function = functions[kind % sizeof(functions)];
 	struct results results = untouched;
 	struct omnimodbus_request request = {
-		.unit = choice,
+		.unit = unit,
 		.function = function,
 		/* Only the reads use the address with the number of the request. */
 		.address = function >= OMNIMODBUS_WRITE_SINGLE_COIL &&
-					   function < OMNIMODBUS_READ_WRITE_REGISTERS
+					   function < OMNIMODBUS_WRITE_READ_REGISTERS
 				   ? 100U
 				   : 0U,
 		.quantity = function <= OMNIMODBUS_READ_DISCRETE_INPUTS ||
@@ -211,7 +200,6 @@ static void run_request(struct omnimodbus_client *client,
 		.reply_size = sizeof(results.reply),
 		.reply_length = &results.reply_length,
 	};
-	const uint16_t last = sim.frames > 0U ? transaction_of(sent[sim.frames - 1U].frame) : 0U;
 	const unsigned int frames = sim.frames;
 	const unsigned int opens = sim.opens;
 	uint64_t silent_since = sim.now_us;
@@ -221,9 +209,6 @@ static void run_request(struct omnimodbus_client *client,
 		request.raw = raw;
 		request.raw_length = sizeof(raw);
 	}
-	/* One that the automatic ones meet soon. */
-	request.transaction = (uint16_t)(last + 1U + choice % 4U);
-	request.set_transaction = (choice & 16U) == 0U && is_new(request.transaction);
 	REQUIRE(omnimodbus_client_start(client, &request) == OMNIMODBUS_OK);
 	for (unsigned int steps = 0U; result == OMNIMODBUS_PENDING; steps++) {
 		REQUIRE(steps < STEPS_MAX);
@@ -246,7 +231,7 @@ static void run_request(struct omnimodbus_client *client,
 	} else if (request.raw == NULL) {
 		REQUIRE(memcmp(&results, &untouched, sizeof(results)) == 0);
 	}
-	for (unsigned int i = frames + 1U; i < sim.frames; i++) {
+	for (unsigned int i = 1U; i < sim.frames; i++) {
 		REQUIRE(transaction_of(sent[i].frame) != transaction_of(sent[i - 1U].frame));
 	}
 	REQUIRE(omnimodbus_client_deadline(client) == OMNIMODBUS_NEVER);

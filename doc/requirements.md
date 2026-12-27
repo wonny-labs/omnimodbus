@@ -60,7 +60,8 @@ What a user of the library can do, and where it is required. The README [says wh
 | Connect, close, and discard received bytes | 1.0 | API-1 |
 | Set the unit of each request; 0xFF for a directly connected TCP device; broadcast | 1.0 | API-1, SER-5 |
 | Client calls for codes 1 to 6, 15, 16, 17, 22 and 23 | 1.0 | FC-1 |
-| Raw request and raw reply, also with a chosen transaction identifier | 1.0 | FC-7 |
+| Raw request and raw reply | 1.0 | FC-7 |
+| Raw request with a transaction identifier that the caller chooses | Not planned | [Decision 14](#8-decisions) |
 | Server: listen, accept, receive, reply, reply with an exception | 1.0 | SRV-1 |
 | Data tables in memory with a start address for each | 1.0 | SRV-2 |
 | Allocation of these tables by the library | Not planned | The caller supplies the memory (QUA-4) |
@@ -189,6 +190,7 @@ Approved by the owner on 2026-12-25.
 | 11 | The requirements and the documentation describe the library by its own features, without a comparison with libmodbus or a table of its calls (owner, 2026-12-26). The interop tests stay (QUA-9) | libmodbus was only the reference and the goal at the start |
 | 12 | Versions follow [Semantic Versioning](https://semver.org). The first one is 0.1.0-alpha. A version is a beta when all features for 1.0 are in it, and a release candidate (rc) after the bench runs. Only the owner decides on 1.0.0 (owner, 2026-12-26) | *Standard*. The mark tells a user how far the library is |
 | 13 | The gateway, function code 43/14 and codes 7, 8, 11 and 12 come after 1.0 (owner, 2026-12-26) | 1.0 is ready sooner, and FC-7 already lets an application use these codes |
+| 14 | The client numbers its requests itself. A caller cannot choose the transaction identifier (owner, 2026-12-26) | A chosen identifier could equal one that the client uses later, so the client had to close the connection after a time-out. Who needs it, builds the frame with `tcp_frame.h` |
 
 ## 9. Sources
 

@@ -116,15 +116,16 @@ struct omnimodbus_server_settings {
 	uint32_t message_gap_ms;
 	/* TCP: from the first to the last byte of a request: 5000. */
 	uint32_t whole_message_ms;
-	/* For a client to take a whole reply: 5000. The time starts with the reply, but the system also
-	 * takes replies for a client that does not read, often some megabytes. Only when it takes no
-	 * more is a reply late. Until then, such a client counts as idle; see the next two.
+	/* To send a reply, so for a client to take all of it: 5000. The time starts with the reply,
+	 * but the system also takes replies for a client that does not read, often some megabytes.
+	 * Only when it takes no more is a reply late. Until then, such a client counts as idle; see
+	 * the next two.
 	 *
 	 * On a serial line, for the driver to send the reply, in addition to the time of its bytes.
 	 * Then the port is closed, and the server ends with OMNIMODBUS_ERROR_TIMEOUT: the driver is
 	 * stuck, or the program did not step for that long after a reply began, so that nobody can
 	 * tell. */
-	uint32_t reply_ms;
+	uint32_t send_ms;
 	/* TCP: close a connection that has had no request for this time: never. */
 	uint32_t idle_ms;
 	/* TCP: if all connections are in use, a new client gets the place of the one that has had no
@@ -150,15 +151,16 @@ struct omnimodbus_server {
 
 /* Starts to listen, or opens the serial port, and never waits. The server must be zero-initialised or
  * closed. The settings are copied; what they point to, and the transport, must stay in place until
- * omnimodbus_server_close(). A transport serves one server.
+ * omnimodbus_server_close(). Until then, the transport serves only this server, also when the port is
+ * lost.
  *
  * Returns OMNIMODBUS_OK; OMNIMODBUS_ERROR_ARGUMENT, also when the transport is that of a TCP client
  * or has fewer channels than the server has connections, or when the unit for a serial line is not
  * valid; or OMNIMODBUS_ERROR_SYSTEM, for example when another program uses the TCP port, when there
- * is no such serial port, or when there are more slots than the system lets one call of poll()
+ * is no such serial port, or when there are more entries than the system lets one call of poll()
  * take; see omnimodbus_transport.system_error. OMNIMODBUS_ERROR_NOT_SUPPORTED: the driver of the
  * serial port cannot do what its settings ask for. After an error the server is closed, with one
- * exception: if it, or another server on this transport, is open already, the result is
+ * exception: if it is open already, or the transport serves another server or a master, the result is
  * OMNIMODBUS_ERROR_ARGUMENT and the open one goes on. */
 enum omnimodbus_result omnimodbus_server_open(struct omnimodbus_server *server,
 					      struct omnimodbus_transport *transport,
@@ -179,7 +181,7 @@ enum omnimodbus_result omnimodbus_server_run(struct omnimodbus_server *server, u
  * Returns OMNIMODBUS_OK. A fault of a client only closes its connection, and damaged bytes on a
  * serial line are only dropped. Any other result means that the server cannot get new clients or
  * requests any more: OMNIMODBUS_ERROR_SYSTEM, see omnimodbus_transport.system_error; on a serial
- * line also OMNIMODBUS_ERROR_TIMEOUT, when a reply did not leave within reply_ms, and
+ * line also OMNIMODBUS_ERROR_TIMEOUT, when a reply did not leave within send_ms, and
  * OMNIMODBUS_ERROR_CLOSED in each step after such a fault; or OMNIMODBUS_ERROR_ARGUMENT, because
  * the server is not open. Then close it. It can be opened again.
  *

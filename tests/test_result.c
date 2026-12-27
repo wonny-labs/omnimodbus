@@ -19,10 +19,7 @@ static const struct {
 	{OMNIMODBUS_SERVER_DEVICE_FAILURE, 0x04},
 	{OMNIMODBUS_ACKNOWLEDGE, 0x05},
 	{OMNIMODBUS_SERVER_DEVICE_BUSY, 0x06},
-	/* No name, but a server may send 7 and 9, and a client then returns them. */
-	{(enum omnimodbus_result)0x07, 0x07},
 	{OMNIMODBUS_MEMORY_PARITY_ERROR, 0x08},
-	{(enum omnimodbus_result)0x09, 0x09},
 	{OMNIMODBUS_GATEWAY_PATH_UNAVAILABLE, 0x0A},
 	{OMNIMODBUS_GATEWAY_TARGET_FAILED, 0x0B},
 	/* Above one byte, so that no exception code equals them. */
@@ -45,7 +42,14 @@ static const struct {
 };
 #define RESULTS (sizeof(results) / sizeof(results[0]))
 
-static bool is_result(int value)
+/* The other exception codes have no name, but a server may send them, and a client then returns
+ * them. */
+static bool is_exception(int value)
+{
+	return value >= 0x01 && value <= 0xFF;
+}
+
+static bool has_name(int value)
 {
 	for (size_t i = 0U; i < RESULTS; i++) {
 		if (results[i].value == value) {
@@ -75,13 +79,15 @@ static void each_result_has_a_text_of_its_own(void)
 	}
 }
 
-static void every_other_value_is_an_unknown_result(void)
+static void every_other_value_has_a_common_text(void)
 {
 	for (int value = 0; value <= 0x3FF; value++) {
-		if (!is_result(value)) {
+		if (!has_name(value)) {
 			const char *text = omnimodbus_result_text((enum omnimodbus_result)value);
 
-			CHECK(strcmp(text, "unknown result") == 0);
+			CHECK(strcmp(text, is_exception(value)
+						   ? "exception that the specification does not define"
+						   : "unknown result") == 0);
 		}
 	}
 }
@@ -90,6 +96,6 @@ int main(void)
 {
 	RUN(the_results_keep_their_values);
 	RUN(each_result_has_a_text_of_its_own);
-	RUN(every_other_value_is_an_unknown_result);
+	RUN(every_other_value_has_a_common_text);
 	return check_result();
 }

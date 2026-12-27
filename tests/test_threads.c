@@ -41,7 +41,7 @@ struct worker {
 	struct pair on_tcp;
 	struct omnimodbus_tcp tcp_client;
 	struct omnimodbus_tcp tcp_server;
-	struct omnimodbus_tcp_slot slots[2];
+	omnimodbus_pollfd entries[2];
 	struct pair on_line;
 	struct omnimodbus_serial master;
 	struct omnimodbus_serial slave;
@@ -109,7 +109,7 @@ static void exchange(struct worker *worker, struct pair *pair, unsigned int turn
 	uint16_t read[2] = {0};
 	const struct omnimodbus_request request = {
 		.unit = UNIT,
-		.function = OMNIMODBUS_READ_WRITE_REGISTERS,
+		.function = OMNIMODBUS_WRITE_READ_REGISTERS,
 		.address = 1U,
 		.quantity = 2U,
 		.registers = read,
@@ -149,7 +149,7 @@ static void *work(void *argument)
 	struct worker *worker = argument;
 
 	expect(worker,
-	       omnimodbus_tcp_server(&worker->tcp_server, "127.0.0.1", 0U, worker->slots, 2U) ==
+	       omnimodbus_tcp_server(&worker->tcp_server, "127.0.0.1", 0U, worker->entries, 2U) ==
 		       OMNIMODBUS_OK,
 	       "prepare the TCP server");
 	open_server(worker, &worker->on_tcp, &worker->tcp_server.transport);

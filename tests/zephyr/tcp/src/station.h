@@ -17,7 +17,7 @@
 
 #define MS          1000U
 #define CONNECTIONS 3U
-#define SLOTS       (CONNECTIONS + 1U)
+#define ENTRIES     (CONNECTIONS + 1U)
 
 extern struct omnimodbus_tcp server_tcp;
 extern struct omnimodbus_server server;

@@ -20,14 +20,14 @@
 
 #define MS          1000U
 #define CONNECTIONS 3U
-#define SLOTS       (CONNECTIONS + 1U)
+#define ENTRIES     (CONNECTIONS + 1U)
 #define REGISTERS   200U
 
 /* A server with everything that belongs to it, in one place that does not move. Register i of
  * server n holds 1000 * n + i. */
 struct station {
 	struct omnimodbus_tcp tcp;
-	struct omnimodbus_tcp_slot slots[SLOTS];
+	omnimodbus_pollfd entries[ENTRIES];
 	struct omnimodbus_server server;
 	struct omnimodbus_server_connection connections[CONNECTIONS];
 	uint16_t registers[REGISTERS];
@@ -41,7 +41,7 @@ static enum omnimodbus_result open_station(struct station *at, unsigned int numb
 					   struct omnimodbus_server_settings settings)
 {
 	enum omnimodbus_result result =
-		omnimodbus_tcp_server(&at->tcp, address, port, at->slots, SLOTS);
+		omnimodbus_tcp_server(&at->tcp, address, port, at->entries, ENTRIES);
 
 	CHECK_INT(result, OMNIMODBUS_OK);
 	for (unsigned int i = 0U; i < REGISTERS; i++) {
@@ -142,17 +142,17 @@ static void wrong_arguments_are_refused(void)
 							    .connections = station.connections,
 							    .connection_count = CONNECTIONS};
 
-	CHECK_INT(omnimodbus_tcp_server(NULL, "127.0.0.1", 0, station.slots, SLOTS),
+	CHECK_INT(omnimodbus_tcp_server(NULL, "127.0.0.1", 0, station.entries, ENTRIES),
 		  OMNIMODBUS_ERROR_ARGUMENT);
-	CHECK_INT(omnimodbus_tcp_server(&station.tcp, "127.0.0.1", 0, NULL, SLOTS),
+	CHECK_INT(omnimodbus_tcp_server(&station.tcp, "127.0.0.1", 0, NULL, ENTRIES),
 		  OMNIMODBUS_ERROR_ARGUMENT);
-	/* One slot is for listening. */
-	CHECK_INT(omnimodbus_tcp_server(&station.tcp, "127.0.0.1", 0, station.slots, 0),
+	/* One entry is for listening. */
+	CHECK_INT(omnimodbus_tcp_server(&station.tcp, "127.0.0.1", 0, station.entries, 0),
 		  OMNIMODBUS_ERROR_ARGUMENT);
-	CHECK_INT(omnimodbus_tcp_server(&station.tcp, "127.0.0.1", 0, station.slots, 1),
+	CHECK_INT(omnimodbus_tcp_server(&station.tcp, "127.0.0.1", 0, station.entries, 1),
 		  OMNIMODBUS_ERROR_ARGUMENT);
 	for (size_t i = 0U; i < sizeof(bad) / sizeof(bad[0]); i++) {
-		CHECK_INT(omnimodbus_tcp_server(&station.tcp, bad[i], 0, station.slots, SLOTS),
+		CHECK_INT(omnimodbus_tcp_server(&station.tcp, bad[i], 0, station.entries, ENTRIES),
 			  OMNIMODBUS_ERROR_ARGUMENT);
 		CHECK(station.tcp.transport.ops == NULL);
 		CHECK_INT(omnimodbus_tcp_poll_entries(&station.tcp, NULL, 0), 0);
@@ -162,8 +162,8 @@ static void wrong_arguments_are_refused(void)
 						 &settings),
 			  OMNIMODBUS_ERROR_ARGUMENT);
 	}
-	/* As many clients as slots leave none for listening. */
-	CHECK_INT(omnimodbus_tcp_server(&station.tcp, "127.0.0.1", 0, station.slots, CONNECTIONS),
+	/* As many clients as entries leave none for listening. */
+	CHECK_INT(omnimodbus_tcp_server(&station.tcp, "127.0.0.1", 0, station.entries, CONNECTIONS),
 		  OMNIMODBUS_OK);
 	CHECK_INT(omnimodbus_server_open(&station.server, &station.tcp.transport, &settings),
 		  OMNIMODBUS_ERROR_ARGUMENT);
@@ -289,13 +289,13 @@ static void check_flags(int descriptor)
 /* MTG 4.3.2 for the last three. */
 static void the_sockets_have_their_options(void)
 {
-	omnimodbus_pollfd entries[SLOTS];
+	omnimodbus_pollfd entries[ENTRIES];
 	int peer;
 
 	open_default("127.0.0.1");
 	peer = connect_here();
 	settle();
-	CHECK_INT(omnimodbus_tcp_poll_entries(&station.tcp, entries, SLOTS), 2);
+	CHECK_INT(omnimodbus_tcp_poll_entries(&station.tcp, entries, ENTRIES), 2);
 	CHECK_INT(omnimodbus_tcp_poll_entries(&station.tcp, entries, 1), 2);
 	for (unsigned int i = 0U; i < 2U; i++) {
 		CHECK_INT(entries[i].events, POLLIN);
@@ -310,7 +310,7 @@ static void the_sockets_have_their_options(void)
 
 	if (loopback_has_ipv6()) {
 		open_default("::1");
-		CHECK_INT(omnimodbus_tcp_poll_entries(&station.tcp, entries, SLOTS), 1);
+		CHECK_INT(omnimodbus_tcp_poll_entries(&station.tcp, entries, ENTRIES), 1);
 		CHECK(option_of(entries[0].fd, IPPROTO_IPV6, IPV6_V6ONLY) != 0);
 		omnimodbus_server_close(&station.server);
 	}
@@ -333,7 +333,7 @@ static void a_wait_ends_with_a_wanted_event_or_the_time(void)
 	uint8_t bytes[4];
 	int peers[2];
 
-	CHECK_INT(omnimodbus_tcp_server(&station.tcp, "127.0.0.1", 0, station.slots, SLOTS),
+	CHECK_INT(omnimodbus_tcp_server(&station.tcp, "127.0.0.1", 0, station.entries, ENTRIES),
 		  OMNIMODBUS_OK);
 	ops = station.tcp.transport.ops;
 	if (ops == NULL) {
@@ -377,8 +377,8 @@ static void a_wait_ends_with_a_wanted_event_or_the_time(void)
 
 static bool a_reply_is_blocked(void)
 {
-	omnimodbus_pollfd entries[SLOTS];
-	size_t count = omnimodbus_tcp_poll_entries(&station.tcp, entries, SLOTS);
+	omnimodbus_pollfd entries[ENTRIES];
+	size_t count = omnimodbus_tcp_poll_entries(&station.tcp, entries, ENTRIES);
 
 	for (size_t i = 0U; i < count; i++) {
 		if (entries[i].events == POLLOUT) {
@@ -399,7 +399,7 @@ static void a_client_that_never_reads_is_closed_and_the_others_go_on(void)
 	const uint64_t start = now_us();
 	uint64_t free_us = start; /* when no reply was blocked, for the last time */
 	uint64_t took_us;
-	omnimodbus_pollfd entries[SLOTS];
+	omnimodbus_pollfd entries[ENTRIES];
 	size_t sent = 0U;
 	bool good_was_served = false;
 	int greedy;
@@ -409,12 +409,12 @@ static void a_client_that_never_reads_is_closed_and_the_others_go_on(void)
 		memcpy(&requests[i * sizeof(big)], big, sizeof(big));
 	}
 	CHECK_INT(open_station(&station, 1U, "127.0.0.1", 0U,
-			       (struct omnimodbus_server_settings){.reply_ms = REPLY_LIMIT_MS}),
+			       (struct omnimodbus_server_settings){.send_ms = REPLY_LIMIT_MS}),
 		  OMNIMODBUS_OK);
 	greedy = connect_to(omnimodbus_tcp_port(&station.tcp), 16384);
 	loopback_require(fcntl(greedy, F_SETFL, O_NONBLOCK) == 0, "O_NONBLOCK");
 	settle();
-	CHECK_INT(omnimodbus_tcp_poll_entries(&station.tcp, entries, SLOTS), 2);
+	CHECK_INT(omnimodbus_tcp_poll_entries(&station.tcp, entries, ENTRIES), 2);
 	loopback_require(setsockopt(entries[0].fd, SOL_SOCKET, SO_SNDBUF, &send_buffer,
 				    sizeof(send_buffer)) == 0,
 			 "SO_SNDBUF");
@@ -561,9 +561,9 @@ static unsigned int open_descriptors(void)
 }
 
 /* poll() would fail at once in every wait. */
-static void more_slots_than_poll_takes_are_an_error(void)
+static void more_entries_than_poll_takes_are_an_error(void)
 {
-	static struct omnimodbus_tcp_slot many[300];
+	static omnimodbus_pollfd many[300];
 	struct omnimodbus_server_settings settings = {.callbacks = &omnimodbus_table_callbacks,
 						      .context = &station.tables,
 						      .connections = station.connections,
@@ -681,7 +681,7 @@ static void one_thread_runs_four_clients_and_four_servers(void)
 		masters[i].done = 0U;
 	}
 	while (check_failures == failures_before) {
-		omnimodbus_pollfd entries[PAIRS * (SLOTS + 1U)];
+		omnimodbus_pollfd entries[PAIRS * (ENTRIES + 1U)];
 		const size_t size = sizeof(entries) / sizeof(entries[0]);
 		uint64_t deadline = OMNIMODBUS_NEVER;
 		uint64_t now;
@@ -753,7 +753,7 @@ int main(void)
 	RUN(a_client_that_gave_up_costs_nothing);
 	RUN(a_client_without_a_place_is_closed);
 	RUN(without_a_descriptor_the_clients_go_on_and_new_ones_come_later);
-	RUN(more_slots_than_poll_takes_are_an_error);
+	RUN(more_entries_than_poll_takes_are_an_error);
 	RUN(no_socket_is_left_open);
 	RUN(a_second_open_is_refused_and_the_server_goes_on);
 	RUN(one_thread_runs_four_clients_and_four_servers);

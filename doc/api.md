@@ -18,7 +18,7 @@ For a developer who looks for a call, a setting or a result. This page lists wha
 | [`transport.h`](#transporth) | The interface to a connection or line | yes | yes |
 | [`version.h`](#versionh) | The version | yes | yes |
 
-**Stability:** `pdu.h`, `tcp_frame.h` and `rtu_frame.h` change only by additions. The other headers may change with each 0.x version.
+**Stability:** until 1.0, every header may change with a new version, also `pdu.h`, `tcp_frame.h` and `rtu_frame.h`. The numbers of the results stay.
 
 ## Results
 
@@ -53,7 +53,7 @@ Most calls that can fail return `enum omnimodbus_result`. **The calls that build
 | 0x10E | `OMNIMODBUS_ERROR_LINE` | Serial line: parity, framing, overrun or a wrong echo |
 | 0x200 | `OMNIMODBUS_PENDING` | Not finished yet, and not an error |
 
-The exceptions 7 and 9 have no name, but a server can send them.
+Any other value from 1 to 0xFF is an exception code that the specification does not define. Some devices send such codes; look in the manual of the device.
 
 ## Function codes
 
@@ -81,7 +81,7 @@ The ready-made tables serve all codes with a name in this table, except 17. With
 | Name | Purpose |
 |---|---|
 | The calls of [Function codes](#function-codes) | Send one request and wait for the reply |
-| `omnimodbus_client_open()` | Starts to connect, or opens the port |
+| `omnimodbus_client_open()` | Starts to connect, or opens the port, and reports what fails at once |
 | `omnimodbus_client_close()` | Closes the connection and drops an open request |
 | `omnimodbus_client_start()` | Accepts a request for the step form |
 | `omnimodbus_client_step()` | Goes on with the open request, without waiting |
@@ -134,7 +134,7 @@ In the settings, 0 means the default. `callbacks`, `connections` and `connection
 | `begin`, `end` | none | Called around each request, for a lock |
 | `message_gap_ms` | no limit | TCP: from one byte of a request to the next |
 | `whole_message_ms` | 5000 | TCP: from the first to the last byte of a request |
-| `reply_ms` | 5000 | Time for a client, or for the serial driver, to take a reply |
+| `send_ms` | 5000 | Time to send a reply: for a TCP client to take it, or for the serial driver to send it |
 | `idle_ms` | never | TCP: closes a connection without a request for this time |
 | `replace_idle_ms` | 60000 | TCP: how long a connection must be idle before a new client can take its place |
 | `trace`, `trace_context` | none | A function that gets each frame |
@@ -150,8 +150,7 @@ In the settings, 0 means the default. `callbacks`, `connections` and `connection
 | `omnimodbus_tcp_port()` | The port on which a server listens now |
 | `omnimodbus_tcp_poll_entries()` | What to wait for, for your own `poll()` |
 | `struct omnimodbus_tcp` | The connection; give its member `transport` to the open call |
-| `struct omnimodbus_tcp_slot` | Memory for one socket of a server |
-| `omnimodbus_pollfd` | An entry of `poll()`, or of `zsock_poll()` on Zephyr |
+| `omnimodbus_pollfd` | An entry of `poll()`, or of `zsock_poll()` on Zephyr. A server needs memory for one for each client, and one more |
 | `OMNIMODBUS_TCP_PORT` | 502 |
 | `OMNIMODBUS_UNIT_TCP` | 255, the unit of a device that is connected directly by TCP |
 | `OMNIMODBUS_TCP_ADDRESSES` | How many addresses of a host name are kept: 4 |
@@ -162,10 +161,11 @@ In the settings, 0 means the default. `callbacks`, `connections` and `connection
 
 | Name | Purpose |
 |---|---|
-| `omnimodbus_serial_linux()` | Stores the port and its settings |
+| `omnimodbus_serial_linux()` | Copies the name of the port and its settings |
 | `omnimodbus_serial_poll_entries()` | What to wait for, for your own `poll()` |
 | `struct omnimodbus_serial` | The port; give its member `transport` to the open call |
 | `struct omnimodbus_serial_settings` | Settings, see below |
+| `OMNIMODBUS_SERIAL_DEVICE_SIZE` | 256: the longest name of a device, with the zero at its end |
 
 In the settings, 0 means the default. Pass `NULL` for all defaults. There are always 8 data bits.
 
@@ -174,13 +174,14 @@ In the settings, 0 means the default. Pass `NULL` for all defaults. There are al
 | `baud` | 19200 | Any rate that the driver accepts |
 | `parity` | `OMNIMODBUS_PARITY_EVEN` | Also `OMNIMODBUS_PARITY_ODD`, `OMNIMODBUS_PARITY_NONE` |
 | `stop_bits` | 1 | 1 or 2 |
-| `mode` | `OMNIMODBUS_SERIAL_RS232` | `OMNIMODBUS_SERIAL_RS485`: the driver switches the direction with RTS. `OMNIMODBUS_SERIAL_RTS`: the library does it |
+| `mode` | `OMNIMODBUS_SERIAL_RS232` | [Who switches the direction](serial-line.md#which-mode-for-rs-485) of an RS-485 transceiver: nobody or the adapter. `OMNIMODBUS_SERIAL_RS485`: the driver, with RTS. `OMNIMODBUS_SERIAL_RTS`: the library |
 | `rts_on_send` | `OMNIMODBUS_RTS_UNCHANGED` | The level of RTS while the port sends: `OMNIMODBUS_RTS_HIGH`, `OMNIMODBUS_RTS_LOW` |
 | `rts_before_ms`, `rts_after_ms` | as the driver has them, or 0 | Delays around the sent bytes |
 | `set_direction`, `direction_context` | none | Only for `OMNIMODBUS_SERIAL_RTS`: your function that switches in place of RTS |
 | `silence_us` | 3.5 characters, or 1750 above 19200 baud | The silence that ends a frame |
 | `piece_gap_ms` | 20 | The longest delay that the adapter or driver adds inside a frame |
 | `local_echo` | off | The line returns the sent bytes |
+| `ignores_baud` | off | The line is faster than the baud rate, as with simulators, `socat` and devices with a USB port of their own; only with `OMNIMODBUS_SERIAL_RS232` |
 
 ## `serial_zephyr.h`
 
@@ -197,7 +198,7 @@ The settings `baud`, `parity`, `stop_bits`, `silence_us` and `local_echo` are th
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `mode` | `OMNIMODBUS_SERIAL_RS232` | `OMNIMODBUS_SERIAL_RS485`: the UART driver switches the direction |
+| `mode` | `OMNIMODBUS_SERIAL_RS232` | The UART driver does not switch the direction; use this also with the two pins below. `OMNIMODBUS_SERIAL_RS485`: the UART driver switches it |
 | `driver_enable`, `receiver_enable` | no pin | RS-485: the pins with which the library switches the transceiver |
 | `piece_gap_ms` | 0 | The longest delay that the UART adds inside a frame |
 
@@ -239,7 +240,7 @@ The settings `baud`, `parity`, `stop_bits`, `silence_us` and `local_echo` are th
 | `OMNIMODBUS_WRITE_BITS_MAX` | 1968 |
 | `OMNIMODBUS_READ_REGISTERS_MAX` | 125 |
 | `OMNIMODBUS_WRITE_REGISTERS_MAX` | 123 |
-| `OMNIMODBUS_READ_WRITE_REGISTERS_MAX` (registers that code 23 writes) | 121 |
+| `OMNIMODBUS_WRITE_READ_REGISTERS_WRITE_MAX` (registers that code 23 writes) | 121 |
 | `OMNIMODBUS_PDU_MAX` | 253 bytes |
 
 `OMNIMODBUS_BITS_TO_BYTES()` gives the size of an array for a number of bits. `OMNIMODBUS_EXCEPTION_FLAG` marks the function code of an exception reply.

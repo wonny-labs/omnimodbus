@@ -1121,11 +1121,27 @@ ZTEST(serial, test_noise_after_a_good_reply)
 
 ZTEST(serial, test_master_opens_a_port_that_is_not_there)
 {
-	uint16_t value;
+	const struct omnimodbus_client_settings reconnect = {.reconnect = true, .reply_ms = 300U};
+	struct omnimodbus_client other = {0};
+	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX];
+	const size_t length = make_reply(frame, 4711U);
+	uint16_t value = 0U;
 
 	line_driver.configure_result = -EIO;
-	open_master(&line_settings);
-	zassert_equal(omnimodbus_read_holding_registers(&client, UNIT, 5U, 1U, &value),
+	zassert_equal(omnimodbus_serial_zephyr(&serial, line_uart, &line_settings), OMNIMODBUS_OK);
+	zassert_equal(omnimodbus_client_open(&client, &serial.transport, NULL),
 		      OMNIMODBUS_ERROR_SYSTEM);
 	zassert_equal(serial.transport.system_error, EIO);
+
+	/* With reconnect, the requests report it, and the port belongs to this client all the time. */
+	zassert_equal(omnimodbus_client_open(&client, &serial.transport, &reconnect),
+		      OMNIMODBUS_OK);
+	zassert_equal(omnimodbus_read_holding_registers(&client, UNIT, 5U, 1U, &value),
+		      OMNIMODBUS_ERROR_SYSTEM);
+	line_driver.configure_result = 0;
+	zassert_equal(omnimodbus_client_open(&other, &serial.transport, &reconnect),
+		      OMNIMODBUS_ERROR_ARGUMENT);
+	omnimodbus_client_close(&other);
+	zassert_equal(ask(frame, length, PAUSE_US, 0, &value), OMNIMODBUS_OK);
+	zassert_equal(value, 4711U);
 }

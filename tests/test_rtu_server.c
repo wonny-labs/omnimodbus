@@ -9,6 +9,7 @@
 #include "check.h"
 #include "fake_server.h"
 #include "sim_transport.h"
+#include <omnimodbus/client.h>
 #include <omnimodbus/rtu_frame.h>
 #include <omnimodbus/server.h>
 
@@ -227,7 +228,7 @@ static void a_refused_request_gets_an_exception(void)
 {
 	begin(NULL);
 	data.failing_call = 1U;
-	data.failing_code = OMNIMODBUS_ILLEGAL_DATA_ADDRESS;
+	data.failing_result = OMNIMODBUS_ILLEGAL_DATA_ADDRESS;
 	ask(UNIT, 0x06, 9, 1);
 	run_for(AGE);
 	check_reply(1U, (const uint8_t[]){0x86, 0x02}, 2U);
@@ -455,7 +456,7 @@ static void a_broadcast_is_carried_out_without_a_reply(void)
 	CHECK_INT(data.writes, 4);
 	/* Not even an exception. */
 	data.failing_call = 5U;
-	data.failing_code = OMNIMODBUS_ILLEGAL_DATA_VALUE;
+	data.failing_result = OMNIMODBUS_ILLEGAL_DATA_VALUE;
 	ask(0, 0x06, 0x30, 1);
 	run_for(100U * MS);
 	CHECK_INT(data.writes, 5);
@@ -724,8 +725,8 @@ static void an_old_request_with_another_one_behind_it_is_not_carried_out(void)
 
 static uint64_t callback_us;
 
-static uint8_t write_slowly(const struct omnimodbus_access *access, uint16_t address,
-			    uint16_t quantity, const uint16_t *registers)
+static enum omnimodbus_result write_slowly(const struct omnimodbus_access *access, uint16_t address,
+					   uint16_t quantity, const uint16_t *registers)
 {
 	be_busy(callback_us);
 	return fake_write_registers(access, address, quantity, registers);
@@ -847,7 +848,7 @@ static void a_reply_that_never_leaves_ends_the_server(void)
 	for (unsigned int i = 0U; i < 2U; i++) {
 		uint64_t start_us;
 
-		begin(&(const struct omnimodbus_server_settings){.reply_ms = i == 0U ? 0U : 700U});
+		begin(&(const struct omnimodbus_server_settings){.send_ms = i == 0U ? 0U : 700U});
 		if (i == 0U) {
 			sim.line_free_us = OMNIMODBUS_NEVER;
 		} else {
@@ -877,7 +878,7 @@ static void a_driver_that_goes_on_too_late_ends_the_server(void)
 	for (unsigned int i = 0U; i < 3U; i++) {
 		uint64_t limit_us;
 
-		begin(&(const struct omnimodbus_server_settings){.reply_ms = 700U});
+		begin(&(const struct omnimodbus_server_settings){.send_ms = 700U});
 		ask(UNIT, 0x06, 3, 0x0BB0);
 		CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_OK);
 		be_busy(SILENCE);
@@ -933,6 +934,55 @@ static void a_port_that_fails_ends_the_server(void)
 		a_good_request_follows();
 		omnimodbus_server_close(&server);
 	}
+}
+
+/* From its open to its close, also while the port is not open. Its connection is in use, too. */
+static void check_that_others_are_refused(void)
+{
+	const struct omnimodbus_server_settings settings = {.callbacks = &fake_callbacks,
+							    .connections = &connection,
+							    .connection_count = 1U,
+							    .unit = UNIT};
+	const struct omnimodbus_client_settings reconnect = {.reconnect = true};
+	const unsigned int opens = sim.opens;
+	const unsigned int closes = sim.closes;
+	struct omnimodbus_server other = {0};
+	struct omnimodbus_client master = {0};
+
+	CHECK_INT(omnimodbus_server_open(&other, &sim.transport, &settings),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	omnimodbus_server_close(&other);
+	CHECK_INT(omnimodbus_client_open(&master, &sim.transport, &reconnect),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	omnimodbus_client_close(&master);
+	CHECK_INT(sim.opens, opens);
+	CHECK_INT(sim.closes, closes);
+}
+
+static void a_transport_belongs_to_one_server_until_that_closes(void)
+{
+	struct omnimodbus_client master = {0};
+
+	sim_init_line(&sim);
+	sim.script[0].delay_us = 50U * MS;
+	start(NULL);
+	check_that_others_are_refused();
+	run_for(100U * MS);
+	CHECK(sim.connected);
+	check_that_others_are_refused();
+	a_good_request_follows();
+	sim.receive_error = OMNIMODBUS_ERROR_SYSTEM;
+	CHECK_INT(run_until_failure(), OMNIMODBUS_ERROR_SYSTEM);
+	check_that_others_are_refused();
+	CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_ERROR_CLOSED);
+	omnimodbus_server_close(&server);
+	/* A master may have it now, and then no slave. */
+	CHECK_INT(omnimodbus_client_open(&master, &sim.transport, NULL), OMNIMODBUS_OK);
+	check_that_others_are_refused();
+	omnimodbus_client_close(&master);
+	start(NULL);
+	a_good_request_follows();
+	omnimodbus_server_close(&server);
 }
 
 static void a_port_that_does_not_open_is_reported_at_once(void)
@@ -1195,6 +1245,7 @@ int main(void)
 	RUN(a_reply_that_never_leaves_ends_the_server);
 	RUN(a_driver_that_goes_on_too_late_ends_the_server);
 	RUN(a_port_that_fails_ends_the_server);
+	RUN(a_transport_belongs_to_one_server_until_that_closes);
 	RUN(a_port_that_does_not_open_is_reported_at_once);
 	RUN(wrong_arguments_are_refused);
 	RUN(the_reserved_units_need_a_setting);

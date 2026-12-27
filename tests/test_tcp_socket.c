@@ -186,13 +186,26 @@ static uint16_t free_port(void)
 	return port;
 }
 
-static void a_refused_connection_tells_the_reason(void)
+/* Some systems report a refusal on the loopback interface at once, and others a moment later. */
+static void check_refused(const char *host, uint16_t port)
 {
-	open_client("127.0.0.1", free_port(), NULL);
-	start_read(1);
-	CHECK_INT(run_until(-1), OMNIMODBUS_ERROR_SYSTEM);
+	enum omnimodbus_result result;
+
+	CHECK_INT(omnimodbus_tcp_client(&tcp, host, port), OMNIMODBUS_OK);
+	client = (struct omnimodbus_client){0};
+	result = omnimodbus_client_open(&client, &tcp.transport, NULL);
+	if (result == OMNIMODBUS_OK) {
+		start_read(1);
+		result = run_until(-1);
+	}
+	CHECK_INT(result, OMNIMODBUS_ERROR_SYSTEM);
 	CHECK_INT(tcp.transport.system_error, ECONNREFUSED);
 	omnimodbus_client_close(&client);
+}
+
+static void a_refused_connection_tells_the_reason(void)
+{
+	check_refused("127.0.0.1", free_port());
 }
 
 static void the_client_connects_again_after_the_server_closed(void)
@@ -370,16 +383,76 @@ static void no_socket_is_left_open(void)
 		omnimodbus_client_close(&client);
 		(void)close(peer);
 		/* Fails at once: a link-local address needs its interface. */
-		open_client("fe80::1", port, NULL);
-		start_read(1);
-		CHECK_INT(run_until(-1), OMNIMODBUS_ERROR_SYSTEM);
-		omnimodbus_client_close(&client);
+		CHECK_INT(omnimodbus_tcp_client(&tcp, "fe80::1", port), OMNIMODBUS_OK);
+		client = (struct omnimodbus_client){0};
+		CHECK_INT(omnimodbus_client_open(&client, &tcp.transport, NULL),
+			  OMNIMODBUS_ERROR_SYSTEM);
 		/* Refused on both addresses. */
-		open_client("localhost", refused, NULL);
-		start_read(1);
-		CHECK_INT(run_until(-1), OMNIMODBUS_ERROR_SYSTEM);
-		omnimodbus_client_close(&client);
+		check_refused("localhost", refused);
 	}
+	CHECK_INT(lowest_free_descriptor(), before);
+	(void)close(listener);
+}
+
+/* An open client goes on when a program opens it once more, while it connects and later. */
+static void a_second_open_is_refused_and_the_client_goes_on(void)
+{
+	uint16_t port = 0U;
+	int listener = loopback_listen(AF_INET, &port, 4);
+	int before = lowest_free_descriptor();
+	int peer = -1;
+
+	open_client("127.0.0.1", port, NULL);
+	CHECK(tcp.connecting);
+	CHECK_INT(omnimodbus_client_open(&client, &tcp.transport, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	exchange(listener, &peer, 1);
+	CHECK_INT(omnimodbus_client_open(&client, &tcp.transport, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	exchange(listener, &peer, 2);
+	omnimodbus_client_close(&client);
+	(void)close(peer);
+	CHECK_INT(lowest_free_descriptor(), before);
+	(void)close(listener);
+}
+
+/* A transport serves one client. Another one must not take the connection away, and its close must
+ * not end it. */
+static void check_that_others_are_refused(void)
+{
+	const struct omnimodbus_client_settings settings[] = {{0}, {.reconnect = true}};
+
+	for (unsigned int i = 0U; i < 2U; i++) {
+		struct omnimodbus_client other = {0};
+
+		CHECK_INT(omnimodbus_client_open(&other, &tcp.transport, &settings[i]),
+			  OMNIMODBUS_ERROR_ARGUMENT);
+		omnimodbus_client_close(&other);
+	}
+}
+
+static void a_second_client_on_an_open_transport_gets_an_error(void)
+{
+	uint16_t port = 0U;
+	int listener = loopback_listen(AF_INET, &port, 4);
+	int before = lowest_free_descriptor();
+	int peer = -1;
+
+	open_client("127.0.0.1", port,
+		    &(const struct omnimodbus_client_settings){.reconnect = true});
+	CHECK(tcp.connecting);
+	check_that_others_are_refused();
+	exchange(listener, &peer, 1);
+	check_that_others_are_refused();
+	exchange(listener, &peer, 2);
+	/* Lost, and not connected again yet. */
+	start_read(3);
+	CHECK_INT(run_until(peer), OMNIMODBUS_PENDING);
+	(void)close(peer);
+	peer = -1;
+	CHECK_INT(run_until(-1), OMNIMODBUS_ERROR_CLOSED);
+	check_that_others_are_refused();
+	exchange(listener, &peer, 4);
+	omnimodbus_client_close(&client);
+	(void)close(peer);
 	CHECK_INT(lowest_free_descriptor(), before);
 	(void)close(listener);
 }
@@ -478,6 +551,8 @@ int main(void)
 	RUN(a_wait_ends_with_the_event_or_the_time);
 	RUN(the_socket_has_its_options);
 	RUN(no_socket_is_left_open);
+	RUN(a_second_open_is_refused_and_the_client_goes_on);
+	RUN(a_second_client_on_an_open_transport_gets_an_error);
 	RUN(an_attempt_that_was_given_up_moves_on_to_the_next_address);
 	RUN(a_silent_address_ends_in_time_and_the_next_try_takes_the_other);
 	return check_result();

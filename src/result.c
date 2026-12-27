@@ -8,13 +8,6 @@
 
 const char *omnimodbus_result_text(enum omnimodbus_result result)
 {
-	/* Exception codes without a name, because APS 7 does not define them. */
-	if ((unsigned int)result == 0x07U) {
-		return "exception 7 (not defined by the specification)";
-	}
-	if ((unsigned int)result == 0x09U) {
-		return "exception 9 (not defined by the specification)";
-	}
 	/* No default, so that the compiler warns about a result without a text. */
 	switch (result) {
 	case OMNIMODBUS_OK:
@@ -70,5 +63,7 @@ const char *omnimodbus_result_text(enum omnimodbus_result result)
 	case OMNIMODBUS_PENDING:
 		return "not finished yet";
 	}
-	return "unknown result";
+	/* APS 7 does not define the other codes that fit into the byte of an exception. */
+	return (unsigned int)result <= UINT8_MAX ? "exception that the specification does not define"
+						 : "unknown result";
 }

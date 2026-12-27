@@ -6,15 +6,17 @@ For a developer whose client or master must go on when a device is slow, away or
 
 ## What the result says
 
-Every request returns an `enum omnimodbus_result`, and so does `omnimodbus_tcp_client()`. `omnimodbus_result_text()` has a text for it. Before you send a write again, read [Was the write carried out?](#was-the-write-carried-out)
+Every request returns an `enum omnimodbus_result`, and so do `omnimodbus_tcp_client()` and `omnimodbus_client_open()`. `omnimodbus_result_text()` has a text for it. Before you send a write again, read [Was the write carried out?](#was-the-write-carried-out)
 
 | Result | Meaning | What to do |
 |---|---|---|
 | `OMNIMODBUS_OK` | Done | – |
 | 1 to 3: `OMNIMODBUS_ILLEGAL_FUNCTION`, `OMNIMODBUS_ILLEGAL_DATA_ADDRESS`, `OMNIMODBUS_ILLEGAL_DATA_VALUE` | The device refuses the request | Compare the request with the manual of the device. The same request usually fails again |
+| 4: `OMNIMODBUS_SERVER_DEVICE_FAILURE` | The device failed while it worked on the request. It may have carried out a part of a write | Read the value back before you send a write again |
 | 5: `OMNIMODBUS_ACKNOWLEDGE` | The server is still working on the request | Do not send a write again. Read the value back later |
 | 0x0B: `OMNIMODBUS_GATEWAY_TARGET_FAILED` | A gateway got no reply from the device. The device may have carried out a write all the same | Read the value back before you send a write again |
-| Any other from 4 to 0x0A | The device or a gateway has a problem | Try again later |
+| 6: `OMNIMODBUS_SERVER_DEVICE_BUSY`, 8: `OMNIMODBUS_MEMORY_PARITY_ERROR`, 0x0A: `OMNIMODBUS_GATEWAY_PATH_UNAVAILABLE` | The device or a gateway cannot carry out the request now | Try again later |
+| Any other from 7 to 0xFF | The specification does not define this code. Only the manual of the device says what it means | Look there, and read the value back before you send a write again |
 | `OMNIMODBUS_ERROR_ARGUMENT`, `OMNIMODBUS_ERROR_BUSY` | The call is wrong, and nothing was sent | Correct the program |
 | `OMNIMODBUS_ERROR_TIMEOUT` | No reply in time, or no connection | Go on with the next call. If the connection was closed, that call says so. On a serial line, a late reply can pass for the reply to the next request, so [`reply_ms`](#time-limits) must be long enough |
 | `OMNIMODBUS_ERROR_CLOSED` | There is no connection any more | [Connect again](#connect-again) |
@@ -30,9 +32,9 @@ The [API reference](api.md#results) lists all results.
 
 **An error does not tell,** because the reply may have been lost.
 
-- **Not carried out:** after `OMNIMODBUS_ERROR_ARGUMENT`, `OMNIMODBUS_ERROR_BUSY` and an exception.
-- **Two exceptions are different:** after 5 the server is still working on it, and after 0x0B a gateway got no reply from the device.
-- **In all other cases,** read the value back before you decide.
+- **Not carried out:** after `OMNIMODBUS_ERROR_ARGUMENT`, `OMNIMODBUS_ERROR_BUSY`, and the exceptions 1, 2, 3, 6, 8 and 0x0A.
+- **Still being carried out:** after exception 5. Read the value back later.
+- **In all other cases,** also after any other exception, read the value back before you decide.
 
 So the client repeats no request unless you set `retries`. Set it only if a write that is carried out twice does no harm, or for a client that only reads.
 
@@ -50,9 +52,11 @@ On TCP, a reply that comes after its time does no harm: the client drops it.
 
 ## Connect again
 
-Without a setting, the client stays closed after its connection is lost. Close it and open it again.
+Without a setting, the client stays closed after its connection is lost. Close it and open it again. If `omnimodbus_client_open()` fails, the client is closed: wait a moment and open it once more.
 
 Or set `reconnect`. Then each request that finds the connection closed tries once to connect. The library never tries by itself between two requests, so your program sets the pace: wait a moment before the next request if one fails. A request to a device that is away can then take the time of `connect_ms`.
+
+With `reconnect`, `omnimodbus_client_open()` returns `OMNIMODBUS_OK` also for an error that lasts, such as a wrong name of a serial port. Each request then reports it, so look at the result of the first one.
 
 ```c
 const struct omnimodbus_client_settings settings = {
@@ -69,8 +73,8 @@ Give the settings to `omnimodbus_client_open()`.
 Set `trace` in the settings of a client or server to a function of yours. It gets each frame that is sent, received or dropped, and for a dropped one the reason. Without it, the library writes nothing anywhere. The example shows the frames with `-v`:
 
 ```text
-sent     00 00 00 00 00 06 ff 04 00 00 00 02
-received 00 00 00 00 00 07 ff 04 04 41 a0 00 00
+sent     00 01 00 00 00 06 ff 04 00 00 00 02
+received 00 01 00 00 00 07 ff 04 04 41 a0 00 00
 ```
 
 The function must not call the same client or server. The bytes are valid only during the call.

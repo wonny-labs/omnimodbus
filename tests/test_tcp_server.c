@@ -124,8 +124,9 @@ static struct {
 	struct omnimodbus_address peer;
 } seen;
 
-static uint8_t look_at_access(const struct omnimodbus_access *access, enum omnimodbus_table table,
-			      uint16_t address, uint16_t quantity, uint16_t *values)
+static enum omnimodbus_result look_at_access(const struct omnimodbus_access *access,
+					     enum omnimodbus_table table, uint16_t address,
+					     uint16_t quantity, uint16_t *values)
 {
 	(void)table;
 	(void)address;
@@ -376,7 +377,7 @@ static void a_client_that_takes_no_reply_loses_its_connection(void)
 	omnimodbus_server_close(&server);
 
 	/* Bytes one by one do not extend the time. */
-	begin(2, &(const struct omnimodbus_server_settings){.reply_ms = 30});
+	begin(2, &(const struct omnimodbus_server_settings){.send_ms = 30});
 	peer = connect_peer(0);
 	peer->send_max = 1;
 	ask(peer, 1, 1);
@@ -450,8 +451,9 @@ static void what_has_arrived_counts_also_after_the_limit(void)
 	omnimodbus_server_close(&server);
 }
 
-static uint8_t read_slowly(const struct omnimodbus_access *access, enum omnimodbus_table table,
-			   uint16_t address, uint16_t quantity, uint16_t *values)
+static enum omnimodbus_result read_slowly(const struct omnimodbus_access *access,
+					  enum omnimodbus_table table, uint16_t address,
+					  uint16_t quantity, uint16_t *values)
 {
 	sim.now_us += 8000U * MS;
 	return look_at_access(access, table, address, quantity, values);
@@ -529,7 +531,7 @@ static void a_working_client_keeps_its_place(void)
 
 	/* In the middle of a request or a reply, and with a request that has just come. */
 	begin(3, &(const struct omnimodbus_server_settings){
-			 .replace_idle_ms = 50, .whole_message_ms = 9000, .reply_ms = 9000});
+			 .replace_idle_ms = 50, .whole_message_ms = 9000, .send_ms = 9000});
 	connect_peers(3);
 	run_for(100);
 	make_request(request, 1, 1);
@@ -735,16 +737,17 @@ static void give_lock(void *context)
 	lock.pairs++;
 }
 
-static uint8_t read_locked(const struct omnimodbus_access *access, enum omnimodbus_table table,
-			   uint16_t address, uint16_t quantity, uint16_t *values)
+static enum omnimodbus_result read_locked(const struct omnimodbus_access *access,
+					  enum omnimodbus_table table, uint16_t address,
+					  uint16_t quantity, uint16_t *values)
 {
 	CHECK_INT(lock.depth, 1);
 	lock.accesses++;
 	return look_at_access(access, table, address, quantity, values);
 }
 
-static uint8_t write_locked(const struct omnimodbus_access *access, uint16_t address,
-			    uint16_t quantity, const uint16_t *values)
+static enum omnimodbus_result write_locked(const struct omnimodbus_access *access, uint16_t address,
+					   uint16_t quantity, const uint16_t *values)
 {
 	(void)access;
 	(void)address;
@@ -947,6 +950,40 @@ static void close_ends_all_connections_and_allows_a_new_start(void)
 	omnimodbus_server_close(&server);
 }
 
+static void check_that_others_are_refused(void)
+{
+	const struct omnimodbus_server_settings settings = {.callbacks =
+								    &omnimodbus_table_callbacks,
+							    .context = &tables,
+							    .connections = connections,
+							    .connection_count = 2};
+	struct omnimodbus_server other = {0};
+
+	CHECK_INT(omnimodbus_server_open(&other, &sim.transport, &settings),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	omnimodbus_server_close(&other);
+}
+
+/* Another server on the transport must not take the clients and connections of this one. */
+static void a_transport_belongs_to_one_server_until_that_closes(void)
+{
+	begin(2, NULL);
+	connect_peers(1);
+	check_that_others_are_refused();
+	ask(&sim.peers[0], 1, 1);
+	run_for(0);
+	CHECK(has_reply(&sim.peers[0], 1, 1));
+	CHECK(sim.listening);
+	/* Its listener has failed, but it is not closed. */
+	sim.accept_error = OMNIMODBUS_ERROR_SYSTEM;
+	sim.peers[1].arrives_us = sim.now_us;
+	CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_ERROR_SYSTEM);
+	check_that_others_are_refused();
+	omnimodbus_server_close(&server);
+	begin(1, NULL);
+	omnimodbus_server_close(&server);
+}
+
 /* A listener that needs time, as the interface allows. */
 static void a_listener_that_opens_slowly_is_waited_for(void)
 {
@@ -963,6 +1000,8 @@ static void a_listener_that_opens_slowly_is_waited_for(void)
 	CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_OK);
 	CHECK(sim.listener_events != 0U);
 	CHECK_INT(sim.accepts, 0);
+	check_that_others_are_refused();
+	CHECK(sim.listener_events != 0U);
 	sim.open_result = OMNIMODBUS_OK;
 	CHECK_INT(connect_peer(0)->state, SIM_CONNECTED);
 	omnimodbus_server_close(&server);
@@ -1031,6 +1070,7 @@ int main(void)
 	RUN(wrong_arguments_are_refused);
 	RUN(a_server_that_is_not_open_does_nothing);
 	RUN(close_ends_all_connections_and_allows_a_new_start);
+	RUN(a_transport_belongs_to_one_server_until_that_closes);
 	RUN(a_listener_that_opens_slowly_is_waited_for);
 	RUN(run_waits_for_something_to_do_and_not_longer);
 	RUN(a_connection_fits_into_one_kibibyte);

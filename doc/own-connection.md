@@ -60,7 +60,7 @@ Take a new transaction identifier for each request on a connection, also when yo
 
 `request` is the request PDU, so `&frame[OMNIMODBUS_TCP_HEADER_LENGTH]` from above.
 
-A result from 1 to 0x0B is the exception code that the server sent. The errors that the library itself finds start at 0x100.
+A result from 1 to 0xFF is the exception code that the server sent. The errors that the library itself finds start at 0x100.
 
 ## TCP server with your own connection
 

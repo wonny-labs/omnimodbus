@@ -56,7 +56,8 @@ enum omnimodbus_result prepare(struct omnimodbus_serial *serial)
 ```
 
 - **Settings:** `CONFIG_SERIAL`, `CONFIG_UART_INTERRUPT_DRIVEN`, and `CONFIG_GPIO` for the pins. The console must use another UART.
-- **RS-485:** leave out a pin that your transceiver does not have, or both if it switches by itself. If the UART switches the direction in hardware, set `mode` to `OMNIMODBUS_SERIAL_RS485` and give no pins; few drivers can do this. The pins change in interrupts, so they cannot be on an expander behind I2C or SPI.
+- **RS-485 with pins:** keep the default mode, `OMNIMODBUS_SERIAL_RS232`, although the line is RS-485: the mode says only whether the UART driver switches the direction, and here the library does. Leave out a pin that your transceiver does not have, or both if it switches by itself. If the pins are missing or wrong, every request ends with `OMNIMODBUS_ERROR_TIMEOUT`. The pins change in interrupts, so they cannot be on an expander behind I2C or SPI.
+- **RS-485 by the UART driver:** set `mode` to `OMNIMODBUS_SERIAL_RS485` and give no pins; with pins, `omnimodbus_serial_zephyr()` returns `OMNIMODBUS_ERROR_ARGUMENT`. Few drivers can do this. If yours refuses it, opening the port returns `OMNIMODBUS_ERROR_NOT_SUPPORTED`.
 - **Echo:** with a receiver enable, the receiver is off while the port sends, so `local_echo` is refused together with it.
 - **Clock:** above 19200 baud, a frame ends after 1.75 ms of silence. Set `CONFIG_SYS_CLOCK_TICKS_PER_SEC` to 2000 or more. With fewer ticks, replies come later.
 - **Drivers for the PL011 and Ambiq:** with too few kernel ticks, the call that sends waits; see [exception 3](event-loop.md#exception-3-a-serial-line-on-zephyr-with-a-pl011-or-ambiq-uart).

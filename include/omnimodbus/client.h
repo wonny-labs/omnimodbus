@@ -44,16 +44,16 @@ struct omnimodbus_client_settings {
 	/* TCP: from one byte of a reply to the next: no limit. On a serial line, the transport has
 	 * this limit. */
 	uint32_t reply_gap_ms;
-	/* TCP: from the first to the last byte of a reply: 5000. If late replies to earlier requests
-	 * still arrive when reply_ms is over, the client reads on behind them for at most this time;
-	 * on a serial line, behind the frames of other units. */
+	/* TCP: from the first to the last byte of a reply: 5000. */
 	uint32_t whole_reply_ms;
 	/* Serial line: after a broadcast, before the call returns: 100. No slave replies to a
 	 * broadcast; they need this time to carry it out (MSL 2.4.1: 100 to 200 ms). */
 	uint32_t broadcast_ms;
 	/* How often to send a request again that got no valid reply: 0. An exception is a valid
 	 * reply. The server may have carried out a request although its reply was lost, so a repeated
-	 * write can be carried out twice. The result is that of the last try. */
+	 * write can be carried out twice. The result is that of the last try. After an error that
+	 * closes the connection or port, a retry also needs reconnect, and a request connects again
+	 * only once, however many retries it has. */
 	uint32_t retries;
 	/* Connect again, or open the port again, when a request finds the connection closed. A request
 	 * tries this once. */
@@ -74,17 +74,13 @@ struct omnimodbus_client {
 	struct omnimodbus_client_settings settings;
 	int connection;
 	int phase;
-	enum omnimodbus_result
-		failure; /* why there is no connection, until a request has reported it */
 
 	uint8_t frame[OMNIMODBUS_TCP_FRAME_MAX]; /* the open request, for TCP or for a serial
 	                                          * line */
 	size_t frame_length;
 	size_t pdu_length;
 	size_t sent;
-	uint16_t transaction; /* of the open request */
-	uint16_t next_transaction;
-	bool chosen; /* the caller chose the transaction of this try */
+	uint16_t transaction; /* of the open request, or of the last one */
 	bool raw;
 	bool reconnected; /* during the open request */
 	uint32_t retries_left;
@@ -98,7 +94,6 @@ struct omnimodbus_client {
 	uint64_t message_start_us;
 	uint64_t last_byte_us; /* serial line: also an own one, or when the port opened */
 	uint64_t reply_deadline_us;
-	uint64_t overtime_end_us; /* 0: the reply is not late */
 	uint64_t deadline_us; /* 0: step at once */
 
 	/* Serial line only, but for the first. */
@@ -111,11 +106,21 @@ struct omnimodbus_client {
 };
 
 /* Starts to connect, or opens the port, and never waits; settings may be NULL for the defaults. The
- * first request waits for the connection and reports a failure, also that of the port. The client
- * must be zero-initialised or closed. The transport must stay in place until
- * omnimodbus_client_close(), and serves one client.
+ * client must be zero-initialised or closed. The transport must stay in place until
+ * omnimodbus_client_close(), and until then it serves only this client, also when the connection or
+ * port is lost.
  *
- * Returns OMNIMODBUS_OK or OMNIMODBUS_ERROR_ARGUMENT, also for the transport of a server. */
+ * Returns OMNIMODBUS_OK when the client is open. A connection may still fail later; the first request
+ * waits for it and reports that. After such an error, too, the client is open until
+ * omnimodbus_client_close(). Otherwise:
+ *
+ * OMNIMODBUS_ERROR_ARGUMENT: the transport is not prepared, is that of a TCP server or serves another
+ *     client or a slave; or this client is open already. The open one goes on unchanged.
+ * Any other: the port or the connection failed at once, for example OMNIMODBUS_ERROR_SYSTEM, see
+ *     omnimodbus_transport.system_error, or OMNIMODBUS_ERROR_NOT_SUPPORTED for settings that the
+ *     serial driver does not accept. The client is closed. With the setting reconnect, the result is
+ *     OMNIMODBUS_OK instead of these, also for an error that lasts, such as a setting that the driver
+ *     does not accept: each request then tries again and reports the failure. */
 enum omnimodbus_result omnimodbus_client_open(struct omnimodbus_client *client,
 					      struct omnimodbus_transport *transport,
 					      const struct omnimodbus_client_settings *settings);
@@ -135,17 +140,19 @@ void omnimodbus_client_close(struct omnimodbus_client *client);
  * Results:
  *
  * OMNIMODBUS_OK: done. A read has filled the whole array; otherwise the array is unchanged.
- * 1 to 0x0B: the exception of the server. A write was not carried out, with two exceptions (APS 7):
- *     after OMNIMODBUS_ACKNOWLEDGE the server is still working on it, and after
- *     OMNIMODBUS_GATEWAY_TARGET_FAILED only the reply of the device may be missing.
+ * 1 to 0xFF: the exception of the server. For the codes that APS 7 defines, those with a name in pdu.h,
+ *     a write was not carried out, except for three: with OMNIMODBUS_SERVER_DEVICE_FAILURE, the
+ *     server failed while it worked on the request and may have done a part of it; with
+ *     OMNIMODBUS_ACKNOWLEDGE, it is still working on it; with OMNIMODBUS_GATEWAY_TARGET_FAILED, only
+ *     the reply of the device may be missing. For any other code, only the manual of the device tells;
+ *     read the value back before you write it again.
  * OMNIMODBUS_ERROR_ARGUMENT, OMNIMODBUS_ERROR_BUSY: nothing was sent. The quantity, the address
  *     range or the unit is not valid, a pointer is NULL, or the client is not open; or a request
  *     started with omnimodbus_client_start() is still open.
  * OMNIMODBUS_ERROR_TIMEOUT: a time limit has passed. If only the reply is missing, the connection
  *     or port stays open. On TCP, its late reply is dropped; on a serial line, it can pass for the
  *     next one, see reply_ms. The port also stays open when the line was not silent in time; then
- *     this try sent nothing. In all other cases the client closes the connection or port, on TCP
- *     also when the caller chose the transaction identifier of the request.
+ *     this try sent nothing. In all other cases the client closes the connection or port.
  * OMNIMODBUS_ERROR_CLOSED: the peer closed the connection, or it was closed before this request.
  *     Without omnimodbus_client_settings.reconnect, close and open the client to connect again.
  * OMNIMODBUS_ERROR_SYSTEM: a system call failed; see omnimodbus_transport.system_error. The client
@@ -241,12 +248,6 @@ struct omnimodbus_request {
 	uint8_t *reply; /* result of a raw request and of code 17 */
 	size_t reply_size;
 	size_t *reply_length;
-	/* TCP: use this transaction identifier, not the next one. Choose one that no recent request
-	 * had; otherwise a late reply to that request passes for the reply to this one. If no reply
-	 * comes in time, the client closes the connection, because a later request may get the same
-	 * identifier. So a retry after that needs reconnect. A retry has the next automatic one. */
-	bool set_transaction;
-	uint16_t transaction;
 };
 
 /* Accepts a request, but sends nothing yet. The request itself is copied; its arrays belong to the

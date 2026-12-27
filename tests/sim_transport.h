@@ -102,6 +102,9 @@ static enum omnimodbus_result sim_open(void *context)
 	struct sim_open attempt = {OMNIMODBUS_OK, 0U};
 	unsigned int number = sim->opening ? sim->opens - 1U : sim->opens;
 
+	if (sim->connected) {
+		return OMNIMODBUS_ERROR_ARGUMENT;
+	}
 	if (number < SIM_SCRIPT) {
 		attempt = sim->script[number];
 	}

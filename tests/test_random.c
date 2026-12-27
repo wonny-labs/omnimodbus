@@ -291,7 +291,7 @@ static unsigned int expected_result(const uint8_t *request, const uint8_t *reply
 		return OMNIMODBUS_ERROR_MALFORMED;
 	}
 	if (reply[0] == function + 128U) {
-		return length == 2U && reply[1] >= 1U && reply[1] <= 11U
+		return length == 2U && reply[1] >= 1U
 			       ? reply[1]
 			       : OMNIMODBUS_ERROR_MALFORMED;
 	}
@@ -328,7 +328,7 @@ static size_t random_reply(uint8_t *reply, const uint8_t *request)
 	}
 	if (one_in(4U)) {
 		reply[0] = request[0] | 0x80U;
-		reply[1] = (uint8_t)random_below(14U);
+		reply[1] = (uint8_t)(one_in(8U) ? 0U : random_below(256U));
 		length = 2U;
 	} else if (request[0] == 17U) {
 		reply[0] = request[0];

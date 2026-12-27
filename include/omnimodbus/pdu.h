@@ -24,12 +24,13 @@ extern "C" {
 /* Set in the function code of an exception reply (APS 7). */
 #define OMNIMODBUS_EXCEPTION_FLAG 0x80U
 
-/* Quantities of one request (APS 6.1 to 6.4, 6.11, 6.12, 6.17). */
-#define OMNIMODBUS_READ_BITS_MAX            2000U
-#define OMNIMODBUS_WRITE_BITS_MAX           1968U
-#define OMNIMODBUS_READ_REGISTERS_MAX       125U
-#define OMNIMODBUS_WRITE_REGISTERS_MAX      123U
-#define OMNIMODBUS_READ_WRITE_REGISTERS_MAX 121U
+/* Quantities of one request (APS 6.1 to 6.4, 6.11, 6.12, 6.17). Code 23 has a limit of its own for
+ * the registers that it writes; it reads up to OMNIMODBUS_READ_REGISTERS_MAX. */
+#define OMNIMODBUS_READ_BITS_MAX                  2000U
+#define OMNIMODBUS_WRITE_BITS_MAX                 1968U
+#define OMNIMODBUS_READ_REGISTERS_MAX             125U
+#define OMNIMODBUS_WRITE_REGISTERS_MAX            123U
+#define OMNIMODBUS_WRITE_READ_REGISTERS_WRITE_MAX 121U
 
 #define OMNIMODBUS_BITS_TO_BYTES(quantity) (((size_t)(quantity) + 7U) / 8U)
 
@@ -44,15 +45,15 @@ enum omnimodbus_function {
 	OMNIMODBUS_WRITE_MULTIPLE_REGISTERS = 0x10,
 	OMNIMODBUS_REPORT_SERVER_ID = 0x11,
 	OMNIMODBUS_MASK_WRITE_REGISTER = 0x16,
-	OMNIMODBUS_READ_WRITE_REGISTERS = 0x17,
+	OMNIMODBUS_WRITE_READ_REGISTERS = 0x17,
 };
 
 /* The result of a call. Applications may store these values, so they are fixed.
  *
- * An exception code of a server is a result as it is, from 1 to 0x0B, also 7 and 9, which have no
- * name here because APS 7 does not define them. It is one byte on the line, so the errors that this
- * library finds start above one byte and never equal an exception code. Do not store a result in
- * 8 bits. */
+ * An exception code of a server is a result as it is, from 1 to 0xFF. A code that APS 7 does not
+ * define has no name here; some devices use such codes. An exception code is one byte on the line,
+ * so the errors that this library finds start above one byte and never equal one. Do not store a
+ * result in 8 bits. */
 enum omnimodbus_result {
 	OMNIMODBUS_OK = 0x00,
 	OMNIMODBUS_ILLEGAL_FUNCTION = 0x01,
@@ -128,7 +129,7 @@ size_t omnimodbus_request_mask_write_register(uint8_t *pdu, size_t size, uint16_
 					      uint16_t and_mask, uint16_t or_mask);
 
 /* Code 23. The server writes first and then reads. The write takes 1 to
- * OMNIMODBUS_READ_WRITE_REGISTERS_MAX registers, the read 1 to OMNIMODBUS_READ_REGISTERS_MAX. */
+ * OMNIMODBUS_WRITE_READ_REGISTERS_WRITE_MAX registers, the read 1 to OMNIMODBUS_READ_REGISTERS_MAX. */
 size_t omnimodbus_request_write_read_registers(uint8_t *pdu, size_t size, uint16_t write_address,
 					       uint16_t write_quantity, const uint16_t *registers,
 					       uint16_t read_address, uint16_t read_quantity);
@@ -183,12 +184,17 @@ struct omnimodbus_access {
  * and 15, write_registers for 6 and 16, report_server_id for 17, both read_registers and
  * write_registers for 22 and 23, and other_function for every code that is not in this list.
  *
- * The read and write callbacks return a Modbus exception code:
- *   0            the access is done; a read has filled the whole buffer
- *   1 to 0x0B    the client gets this exception as it is, also 7 and 9, which APS 7 does not
- *                define; a read buffer is ignored
- *   any other    the client gets exception 4 (server device failure)
- * A write callback that returns another value than 0 must not have stored any part of this write.
+ * The read and write callbacks return a result:
+ *   OMNIMODBUS_OK    the access is done; a read has filled the whole buffer
+ *   1 to 0x0B        the client gets this exception as it is, also 7 and 9, which APS 7 does not
+ *                    define; a read buffer is ignored
+ *   any other        the client gets exception 4 (server device failure), also for an error of this
+ *                    library, such as that of a client that the callback uses
+ * A write callback that does not return OMNIMODBUS_OK must not have stored any part of this write.
+ * There is one exception: a callback that hands the write on to a device with a client of its own,
+ * and gets a result that leaves open whether the device carried it out, such as
+ * OMNIMODBUS_ERROR_TIMEOUT, returns OMNIMODBUS_GATEWAY_TARGET_FAILED. client.h says which results do
+ * so.
  * The data may still change for another reason, such as the first read of code 23.
  *
  * Code 22 reads, then writes. Code 23 reads, writes and reads again: the first read shows before
@@ -200,15 +206,18 @@ struct omnimodbus_access {
  *
  * The unused bits of the last byte are zero in write_coils and are ignored in read_bits. */
 struct omnimodbus_server_callbacks {
-	uint8_t (*read_bits)(const struct omnimodbus_access *access, enum omnimodbus_table table,
-			     uint16_t address, uint16_t quantity, uint8_t *bits);
-	uint8_t (*read_registers)(const struct omnimodbus_access *access,
-				  enum omnimodbus_table table, uint16_t address, uint16_t quantity,
-				  uint16_t *registers);
-	uint8_t (*write_coils)(const struct omnimodbus_access *access, uint16_t address,
-			       uint16_t quantity, const uint8_t *bits);
-	uint8_t (*write_registers)(const struct omnimodbus_access *access, uint16_t address,
-				   uint16_t quantity, const uint16_t *registers);
+	enum omnimodbus_result (*read_bits)(const struct omnimodbus_access *access,
+					    enum omnimodbus_table table, uint16_t address,
+					    uint16_t quantity, uint8_t *bits);
+	enum omnimodbus_result (*read_registers)(const struct omnimodbus_access *access,
+						 enum omnimodbus_table table, uint16_t address,
+						 uint16_t quantity, uint16_t *registers);
+	enum omnimodbus_result (*write_coils)(const struct omnimodbus_access *access,
+					      uint16_t address, uint16_t quantity,
+					      const uint8_t *bits);
+	enum omnimodbus_result (*write_registers)(const struct omnimodbus_access *access,
+						  uint16_t address, uint16_t quantity,
+						  const uint16_t *registers);
 	/* Writes the server ID, the run indicator (0x00 or 0xFF) and any additional data (APS 6.13)
 	 * and returns their length, 1 to size; any other length gives exception 4. */
 	size_t (*report_server_id)(const struct omnimodbus_access *access, uint8_t *data,

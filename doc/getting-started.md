@@ -71,7 +71,7 @@ build/examples/omnimodbus_rtu_master -P none -a 10 /dev/pts/6 11 22 33
 
 It prints the three registers, as the TCP client does. `-P none` switches the parity off, because pseudo terminals of Linux have none.
 
-`omnimodbus_pty_pair` also delays the bytes as a real line does. Other programs that join two pseudo terminals, such as `socat`, do not. The slave then answers sooner than any real slave could, and the master drops the reply. `-b 115200` for both is enough for short requests, but not for long ones.
+`omnimodbus_pty_pair` also delays the bytes as a real line does. Other programs that join two pseudo terminals, such as `socat`, do not. The slave then answers sooner than any real slave could, and the master drops the reply. In your own master, set [`ignores_baud`](serial-line.md#master) for such a line. For the example, `-b 115200` on both sides is enough for short requests.
 
 ## A real serial port
 

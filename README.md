@@ -119,7 +119,7 @@ target_link_libraries(my_program PRIVATE omnimodbus::omnimodbus)
 
 ## Versions
 
-Version numbers follow [Semantic Versioning](https://semver.org). Until 1.0.0, a new version can change the calls.
+Version numbers follow [Semantic Versioning](https://semver.org). Until 1.0.0, a new version can change the calls; [CHANGELOG.md](CHANGELOG.md) says what to change in your program.
 
 | Mark | Meaning |
 |---|---|

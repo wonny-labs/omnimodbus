@@ -421,10 +421,10 @@ static void an_exception_reply_returns_its_code(void)
 			const uint8_t exception[] = {(uint8_t)(examples[i].request.data[0] | 0x80U),
 						     (uint8_t)code};
 
-			/* 0 could be read as success, and APS 7 defines no code above 0x0B. */
+			/* 0 could be read as success. Devices also send codes that APS 7 does not
+			 * define. */
 			CHECK_INT(refused(&examples[i].request, exception, 2U),
-				  code >= 1U && code <= 0x0BU ? (int)code
-							      : OMNIMODBUS_ERROR_MALFORMED);
+				  code != 0U ? (int)code : OMNIMODBUS_ERROR_MALFORMED);
 		}
 	}
 }

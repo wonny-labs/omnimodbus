@@ -24,6 +24,13 @@ enum omnimodbus_framing {
 	OMNIMODBUS_FRAMING_RTU,
 };
 
+/* For the settings of a serial line. */
+enum omnimodbus_parity {
+	OMNIMODBUS_PARITY_EVEN, /* the default of the specification (MSL 2.5.1) */
+	OMNIMODBUS_PARITY_ODD,
+	OMNIMODBUS_PARITY_NONE,
+};
+
 /* A time that never comes: wait without a limit. */
 #define OMNIMODBUS_NEVER UINT64_MAX
 
@@ -54,9 +61,9 @@ struct omnimodbus_received {
  * omnimodbus_transport.system_error. */
 struct omnimodbus_transport_ops {
 	uint64_t (*now_us)(void *context);
-	/* Starts to open, or continues: OMNIMODBUS_PENDING while it goes on. After any other error,
-	 * and after close(), the next call starts again. For a TCP server, this starts to listen;
-	 * OMNIMODBUS_ERROR_ARGUMENT if it listens already, and then nothing changes. */
+	/* Starts to open, or continues: OMNIMODBUS_PENDING while it goes on. For a TCP server, this
+	 * starts to listen. OMNIMODBUS_ERROR_ARGUMENT, for every transport: it is open already, and
+	 * nothing changes. After any other error, and after close(), the next call starts again. */
 	enum omnimodbus_result (*open)(void *context);
 
 	/* TCP server only; NULL otherwise. accept() takes one new client from the system and tells
@@ -106,11 +113,14 @@ struct omnimodbus_transport {
 	enum omnimodbus_framing framing;
 	size_t channel_count;  /* TCP server: how many clients can be connected at the same time */
 	bool knows_arrival;    /* last_byte_us is exact, not the time of the call */
-	uint32_t character_us; /* RTU: one character, rounded up. Says when to ask sent() first */
+	/* RTU: one character, rounded up. Says when to ask sent() first; 0: at once, for a line that
+	 * is faster than its baud rate. */
+	uint32_t character_us;
 	uint32_t silence_us;   /* RTU: 3.5 characters (MSL 2.5.1.1) */
 	/* RTU: the longest delay that the system adds inside a frame, and at least silence_us. */
 	uint32_t piece_gap_us;
 	bool local_echo;  /* RTU: the line returns the sent bytes */
+	bool in_use;      /* private: a client or server has it open and has not closed it yet */
 	int system_error; /* errno value behind the last OMNIMODBUS_ERROR_SYSTEM */
 	/* When the transport itself needs the next step of the client or server at the latest, for
 	 * example to switch the direction of a line. 0: never. The transport may change it in every

@@ -14,6 +14,7 @@
  * PL011 and of Ambiq even call it until it disables the interrupt. For them, the handler does so after
  * each part of the frame, and the timer enables the interrupt again.
  */
+#include "serial_line.h"
 #include "system_clock.h"
 #include <omnimodbus/serial_zephyr.h>
 
@@ -26,9 +27,6 @@
 #include <zephyr/zvfs/eventfd.h>
 #endif
 
-#define DEFAULT_BAUD      19200U
-#define FIXED_SILENCE_US  1750U /* above 19200 baud (MSL 2.5.1.1) */
-#define FIXED_ABOVE_BAUD  19200U
 /* The thread is woken when so many bytes wait. */
 #define HALF_FULL         (CONFIG_OMNIMODBUS_SERIAL_BUFFER_SIZE / 2U)
 /* How long after the calculated end the UART may still send: the longer of the two. The second is for
@@ -49,16 +47,6 @@ enum sending {
 	DRAINING,  /* it has; the timer runs to the end of the frame */
 	ASKING,    /* the transmit interrupt is on, so that the handler asks whether all has left */
 };
-
-static uint32_t divide_up(uint32_t dividend, uint32_t divisor)
-{
-	return dividend / divisor + (dividend % divisor != 0U ? 1U : 0U);
-}
-
-static uint32_t larger(uint32_t a, uint32_t b)
-{
-	return a > b ? a : b;
-}
 
 static enum omnimodbus_result system_error(struct omnimodbus_serial *serial, int error)
 {
@@ -149,7 +137,7 @@ static void end_sending(struct omnimodbus_serial *serial, bool failed)
 static bool is_late(const struct omnimodbus_serial *serial)
 {
 	const uint32_t late_us =
-		larger(LATE_CHARACTERS * serial->transport.character_us, LATE_US);
+		serial_line_larger(LATE_CHARACTERS * serial->transport.character_us, LATE_US);
 
 	return system_now_us(NULL) >= serial->send_end_us + late_us;
 }
@@ -251,7 +239,8 @@ static void fill_later(struct omnimodbus_serial *serial)
 	if (ticks >= 2U) {
 		uart_irq_tx_disable(serial->uart);
 		/* The timer can fire a tick later. */
-		k_timer_start(&serial->timer, K_TICKS(larger(ticks / 2U, 2U) - 1U), K_NO_WAIT);
+		k_timer_start(&serial->timer, K_TICKS(serial_line_larger(ticks / 2U, 2U) - 1U),
+			      K_NO_WAIT);
 	}
 }
 
@@ -687,8 +676,7 @@ static bool settings_are_valid(const struct omnimodbus_serial_settings *settings
 	const bool has_pins =
 		settings->driver_enable.port != NULL || settings->receiver_enable.port != NULL;
 
-	return settings->stop_bits <= 2U &&
-	       (unsigned int)settings->parity <= OMNIMODBUS_PARITY_NONE &&
+	return serial_line_is_valid(settings->parity, settings->stop_bits) &&
 	       (unsigned int)settings->mode <= OMNIMODBUS_SERIAL_RS485 &&
 	       /* So that a time still fits after it is rounded up to ticks. */
 	       settings->silence_us <= UINT32_MAX / 2U &&
@@ -710,9 +698,7 @@ enum omnimodbus_result omnimodbus_serial_zephyr(struct omnimodbus_serial *serial
 {
 	static const struct omnimodbus_serial_settings defaults;
 	struct omnimodbus_transport *transport;
-	uint32_t baud;
-	uint32_t bits;
-	uint32_t silence_us;
+	struct serial_line line;
 
 	if (serial == NULL) {
 		return OMNIMODBUS_ERROR_ARGUMENT;
@@ -724,24 +710,18 @@ enum omnimodbus_result omnimodbus_serial_zephyr(struct omnimodbus_serial *serial
 	if (uart == NULL || !settings_are_valid(settings)) {
 		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
-	baud = settings->baud != 0U ? settings->baud : DEFAULT_BAUD;
-	/* A start bit, 8 data bits, the parity bit and the stop bits. */
-	bits = 9U + (settings->parity != OMNIMODBUS_PARITY_NONE ? 1U : 0U) +
-	       (settings->stop_bits == 2U ? 2U : 1U);
-	silence_us = larger(settings->silence_us, baud > FIXED_ABOVE_BAUD
-							  ? FIXED_SILENCE_US
-							  : divide_up(bits * 3500000U, baud));
+	line = serial_line_of(settings->baud, settings->parity, settings->stop_bits,
+			      settings->silence_us);
 
 	serial->uart = uart;
 	serial->driver_enable = settings->driver_enable;
 	serial->receiver_enable = settings->receiver_enable;
 	serial->line = (struct uart_config){
-		.baudrate = baud,
+		.baudrate = line.baud,
 		.parity = settings->parity == OMNIMODBUS_PARITY_EVEN  ? UART_CFG_PARITY_EVEN
 			  : settings->parity == OMNIMODBUS_PARITY_ODD ? UART_CFG_PARITY_ODD
 								      : UART_CFG_PARITY_NONE,
-		.stop_bits = settings->stop_bits == 2U ? UART_CFG_STOP_BITS_2
-						       : UART_CFG_STOP_BITS_1,
+		.stop_bits = line.stop_bits == 2U ? UART_CFG_STOP_BITS_2 : UART_CFG_STOP_BITS_1,
 		.data_bits = UART_CFG_DATA_BITS_8,
 		.flow_ctrl = settings->mode == OMNIMODBUS_SERIAL_RS485 ? UART_CFG_FLOW_CTRL_RS485
 								       : UART_CFG_FLOW_CTRL_NONE,
@@ -758,10 +738,10 @@ enum omnimodbus_result omnimodbus_serial_zephyr(struct omnimodbus_serial *serial
 	transport->framing = OMNIMODBUS_FRAMING_RTU;
 	transport->channel_count = 1U;
 	transport->knows_arrival = true;
-	transport->character_us = divide_up(bits * 1000000U, baud);
-	transport->silence_us = whole_ticks(silence_us);
-	transport->piece_gap_us =
-		larger(whole_ticks(settings->piece_gap_ms * 1000U), transport->silence_us);
+	transport->character_us = line.character_us;
+	transport->silence_us = whole_ticks(line.silence_us);
+	transport->piece_gap_us = serial_line_larger(whole_ticks(settings->piece_gap_ms * 1000U),
+						     transport->silence_us);
 	transport->local_echo = settings->local_echo;
 	return OMNIMODBUS_OK;
 }

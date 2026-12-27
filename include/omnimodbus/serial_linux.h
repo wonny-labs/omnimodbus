@@ -21,25 +21,27 @@
 extern "C" {
 #endif
 
-enum omnimodbus_parity {
-	OMNIMODBUS_PARITY_EVEN, /* the default of the specification (MSL 2.5.1) */
-	OMNIMODBUS_PARITY_ODD,
-	OMNIMODBUS_PARITY_NONE,
-};
+/* The longest name of a device, with the zero at its end. */
+#define OMNIMODBUS_SERIAL_DEVICE_SIZE 256U
 
-/* Who switches an RS-485 transceiver between sending and receiving. */
+/* Who switches an RS-485 transceiver between sending and receiving. The names do not say which line it
+ * is: most RS-485 lines on a USB adapter need OMNIMODBUS_SERIAL_RS232.
+ *
+ * The wrong mode: if nobody switches the transceiver, requests end with OMNIMODBUS_ERROR_TIMEOUT. If
+ * the driver cannot switch, opening the port returns OMNIMODBUS_ERROR_NOT_SUPPORTED. */
 enum omnimodbus_serial_mode {
-	/* Nobody: RS-232, or an adapter that switches by itself, as most USB adapters do. */
+	/* Neither the driver nor the library: RS-232, or RS-485 with an adapter that switches by
+	 * itself, as most USB adapters do. */
 	OMNIMODBUS_SERIAL_RS232,
-	/* The driver of the port, with its RTS line. The best way, because the driver knows when the
-	 * last bit has left, but many drivers cannot do this. The mode stays set after the port is
-	 * closed. */
+	/* The driver switches the direction, with the RTS line of the port. The best way for a
+	 * transceiver on RTS, because the driver knows when the last bit has left, but many drivers
+	 * cannot do this. The mode stays set after the port is closed. */
 	OMNIMODBUS_SERIAL_RS485,
-	/* The library, with RTS or with set_direction. Only for a driver that cannot do it: the library
-	 * releases the line some milliseconds after the last bit, and only if the program steps at the
-	 * deadline. Until then it hears no reply, so a device that answers faster is not understood.
-	 * Linux can also raise RTS for a moment when it opens the port. Not supported while the mode
-	 * OMNIMODBUS_SERIAL_RS485 of the driver is on. */
+	/* The library switches, with RTS, or with set_direction for a transceiver on a GPIO. With RTS,
+	 * only for a driver that cannot do it: the library releases the line some milliseconds after
+	 * the last bit, and only if the program steps at the deadline. Until then it hears no reply, so
+	 * a device that answers faster is not understood. Linux can also raise RTS for a moment when it
+	 * opens the port. Not supported while the mode OMNIMODBUS_SERIAL_RS485 of the driver is on. */
 	OMNIMODBUS_SERIAL_RTS,
 };
 
@@ -96,13 +98,22 @@ struct omnimodbus_serial_settings {
 	 * follows its reply at once. Without this on a line with echo, a slave takes its own reply
 	 * to code 5, 6 or 22 for a new request, and writes and replies again for ever. */
 	bool local_echo;
+	/* The line passes bytes on faster than the baud rate: a simulator, two pseudo terminals that
+	 * socat joins, or a device with a USB port of its own (CDC ACM). Such a slave can answer
+	 * before the request would have left a real port, and without this, a master drops the
+	 * reply and the request fails with OMNIMODBUS_ERROR_TIMEOUT. With this, only the driver says
+	 * when the request has left.
+	 *
+	 * Not for a real line: an echo that nobody expects can then pass for the reply to codes 5 and
+	 * 6. So it is only for OMNIMODBUS_SERIAL_RS232. */
+	bool ignores_baud;
 };
 
 /* The object must stay in place while a client or server uses it. The members except transport are
  * private. */
 struct omnimodbus_serial {
 	struct omnimodbus_transport transport;
-	const char *device;
+	char device[OMNIMODBUS_SERIAL_DEVICE_SIZE];
 	struct omnimodbus_serial_settings settings;
 	struct pollfd entry;    /* fd is -1 when the port is closed; events are what wait() waits for */
 	uint64_t send_end_us;   /* when the last sent bit has left, by calculation */
@@ -116,9 +127,8 @@ struct omnimodbus_serial {
 	int failure;  /* errno value for the next receive(), or 0 */
 };
 
-/* Prepares a serial port, such as "/dev/ttyUSB0". For a master, omnimodbus_client_open() starts to
- * open it, and the first request reports a failure. For a slave, omnimodbus_server_open() opens it
- * and reports a failure:
+/* Prepares a serial port, such as "/dev/ttyUSB0". omnimodbus_client_open() for a master, or
+ * omnimodbus_server_open() for a slave, opens it and reports a failure:
  *
  * OMNIMODBUS_ERROR_SYSTEM: see serial->transport.system_error, for example ENOENT when there is no
  *     such device, EACCES when the user may not use it, or ENOTTY when it is no serial port.
@@ -128,16 +138,13 @@ struct omnimodbus_serial {
  *     OMNIMODBUS_PARITY_NONE there.
  *
  * No slave can answer before the whole request has left at the baud rate, so a master drops earlier
- * bytes. A pseudo terminal or another line without real timing must not answer faster, or requests
- * fail with OMNIMODBUS_ERROR_TIMEOUT; a high baud rate helps there. This also holds for the slave
- * of this library, which answers after the silence. tests/pty_pair.c joins two pseudo terminals to
- * a line with the time of a real one.
+ * bytes. A line without real timing needs omnimodbus_serial_settings.ignores_baud.
  *
- * device and serial must stay in place as long as a client or server uses them; the settings are
- * copied, and may be NULL for the defaults. The library does not notice another program on the same
- * port, which would take bytes away.
+ * device and settings are copied; settings may be NULL for the defaults. The library does not notice
+ * another program on the same port, which would take bytes away.
  *
- * Returns OMNIMODBUS_OK or OMNIMODBUS_ERROR_ARGUMENT; after that, omnimodbus_client_open() and
+ * Returns OMNIMODBUS_OK or OMNIMODBUS_ERROR_ARGUMENT, also for a name that is longer than
+ * OMNIMODBUS_SERIAL_DEVICE_SIZE allows; after that, omnimodbus_client_open() and
  * omnimodbus_server_open() refuse the object. Nothing has to be freed: the only resource is the
  * open port, which omnimodbus_client_close() or omnimodbus_server_close() closes. Do not call this
  * function for an object that a client or server uses. */

@@ -403,7 +403,7 @@ static void sent_is_true_after_the_time_of_the_bytes(void)
 	pty_close(&pty);
 }
 
-static void the_first_request_reports_why_the_port_does_not_open(void)
+static void open_reports_why_the_port_does_not_open(void)
 {
 	static const struct {
 		const char *device;
@@ -413,14 +413,26 @@ static void the_first_request_reports_why_the_port_does_not_open(void)
 	for (size_t i = 0U; i < 2U; i++) {
 		client = (struct omnimodbus_client){0};
 		CHECK_INT(omnimodbus_serial_linux(&serial, wrong[i].device, NULL), OMNIMODBUS_OK);
-		CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
-		CHECK_INT(read_one(1), OMNIMODBUS_ERROR_SYSTEM);
+		CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
+			  OMNIMODBUS_ERROR_SYSTEM);
 		/* macOS says ENODEV or another for /dev/null. */
 		CHECK(serial.transport.system_error == wrong[i].error || i == 1U);
 		CHECK(serial.transport.system_error != 0);
-		CHECK_INT(read_one(1), OMNIMODBUS_ERROR_CLOSED);
-		omnimodbus_client_close(&client);
 	}
+}
+
+/* Otherwise the client would forget the port, and nothing could close it. */
+static void a_second_open_is_refused_and_close_still_closes_the_port(void)
+{
+	begin(NULL);
+	CHECK(serial.entry.fd >= 0);
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	omnimodbus_client_close(&client);
+	CHECK_INT(serial.entry.fd, -1);
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+	CHECK(serial.entry.fd >= 0);
+	end();
 }
 
 static void what_the_driver_cannot_do_is_not_supported(void)
@@ -434,17 +446,71 @@ static void what_the_driver_cannot_do_is_not_supported(void)
 	client = (struct omnimodbus_client){0};
 	for (size_t i = 0U; i < sizeof(switching) / sizeof(switching[0]); i++) {
 		CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, &switching[i]), OMNIMODBUS_OK);
-		CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
-		CHECK_INT(read_one(1), OMNIMODBUS_ERROR_NOT_SUPPORTED);
-		omnimodbus_client_close(&client);
+		CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
+			  OMNIMODBUS_ERROR_NOT_SUPPORTED);
 	}
 #ifdef __linux__
 	CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, NULL), OMNIMODBUS_OK);
-	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
-	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_NOT_SUPPORTED);
-	omnimodbus_client_close(&client);
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
+		  OMNIMODBUS_ERROR_NOT_SUPPORTED);
 #endif
 	pty_close(&pty);
+}
+
+/* A slave that has no baud rate, in a process of its own: it answers each request at once. */
+static pid_t start_fast_slave(void)
+{
+	pid_t slave = fork();
+
+	pty_require(slave >= 0, "fork");
+	while (slave == 0) {
+		uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX] = {0, 0x03, 0x02, 0x12, 0x34};
+		uint8_t request[8];
+
+		pty_receive(&pty, request, sizeof(request));
+		pty_send(&pty, frame,
+			 omnimodbus_rtu_frame_finish(frame, sizeof(frame), UNIT, 247U, 4U));
+	}
+	return slave;
+}
+
+/* The request of 8 characters takes 67 ms at this baud rate, so without the setting, the reply comes
+ * too early. */
+static void a_line_that_ignores_the_baud_rate_needs_the_setting(void)
+{
+	for (unsigned int i = 0U; i < 2U; i++) {
+		const struct omnimodbus_serial_settings settings = {
+			.baud = 1200, .parity = OMNIMODBUS_PARITY_NONE, .ignores_baud = i == 1U};
+		pid_t slave;
+
+		pty_open(&pty);
+		client = (struct omnimodbus_client){0};
+		value = 0x7777U;
+		CHECK_INT(omnimodbus_serial_linux(&serial, pty.name, &settings), OMNIMODBUS_OK);
+		CHECK_INT(omnimodbus_client_open(
+				  &client, &serial.transport,
+				  &(const struct omnimodbus_client_settings){.reply_ms = 200}),
+			  OMNIMODBUS_OK);
+		slave = start_fast_slave();
+		CHECK_INT(read_one(1), i == 0U ? OMNIMODBUS_ERROR_TIMEOUT : OMNIMODBUS_OK);
+		CHECK_INT(value, i == 0U ? 0x7777 : 0x1234);
+		stop_listener(slave);
+		end();
+	}
+}
+
+/* A transport serves one client, also while its port is gone. */
+static void check_that_others_are_refused(void)
+{
+	const struct omnimodbus_client_settings settings[] = {{0}, {.reconnect = true}};
+
+	for (unsigned int i = 0U; i < 2U; i++) {
+		struct omnimodbus_client other = {0};
+
+		CHECK_INT(omnimodbus_client_open(&other, &serial.transport, &settings[i]),
+			  OMNIMODBUS_ERROR_ARGUMENT);
+		omnimodbus_client_close(&other);
+	}
 }
 
 /* As when a USB adapter is pulled out, and put in again under the same name. */
@@ -463,6 +529,7 @@ static void a_port_that_is_gone_is_opened_again(void)
 					 &(const struct omnimodbus_client_settings){
 						 .reconnect = true, .reply_ms = 50}),
 		  OMNIMODBUS_OK);
+	check_that_others_are_refused();
 	listener = start_listener();
 	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_TIMEOUT);
 	stop_listener(listener);
@@ -472,6 +539,7 @@ static void a_port_that_is_gone_is_opened_again(void)
 	CHECK_INT(serial.transport.system_error, ENOENT);
 	pty_open(&pty);
 	pty_require(symlink(pty.name, link) == 0, "symlink");
+	check_that_others_are_refused();
 	listener = start_listener();
 	CHECK_INT(omnimodbus_write_register(&client, 0, 1, 1), OMNIMODBUS_OK);
 	stop_listener(listener);
@@ -539,6 +607,8 @@ static void wrong_arguments_are_refused(void)
 		{.mode = OMNIMODBUS_SERIAL_RS485, .set_direction = count_direction},
 		{.rts_on_send = (enum omnimodbus_rts_level)3},
 		{.piece_gap_ms = UINT32_MAX / 1000U + 1U},
+		{.mode = OMNIMODBUS_SERIAL_RS485, .ignores_baud = true},
+		{.mode = OMNIMODBUS_SERIAL_RTS, .ignores_baud = true},
 	};
 
 	CHECK_INT(omnimodbus_serial_linux(NULL, "/dev/none", NULL), OMNIMODBUS_ERROR_ARGUMENT);
@@ -553,10 +623,34 @@ static void wrong_arguments_are_refused(void)
 		  OMNIMODBUS_ERROR_ARGUMENT);
 }
 
-/* QUA-6 allows 2 KiB for each serial line. On Linux, 1 KiB is enough, with the client. */
-static void a_serial_line_fits_into_one_kibibyte(void)
+/* The program can build the name in memory that it uses again. */
+static void the_name_of_the_device_is_copied(void)
 {
-	CHECK(sizeof(struct omnimodbus_client) + sizeof(struct omnimodbus_serial) <= 1024U);
+	char name[OMNIMODBUS_SERIAL_DEVICE_SIZE + 1U];
+
+	pty_open(&pty);
+	client = (struct omnimodbus_client){0};
+	pty_require(strlen(pty.name) < sizeof(name), "name");
+	strcpy(name, pty.name);
+	CHECK_INT(omnimodbus_serial_linux(&serial, name, &fast), OMNIMODBUS_OK);
+	memset(name, 'x', sizeof(name));
+	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+	end();
+
+	/* The longest name, and one that is longer. */
+	name[OMNIMODBUS_SERIAL_DEVICE_SIZE - 1U] = '\0';
+	CHECK_INT(omnimodbus_serial_linux(&serial, name, NULL), OMNIMODBUS_OK);
+	CHECK_INT(strlen(serial.device), OMNIMODBUS_SERIAL_DEVICE_SIZE - 1U);
+	name[OMNIMODBUS_SERIAL_DEVICE_SIZE - 1U] = 'x';
+	name[OMNIMODBUS_SERIAL_DEVICE_SIZE] = '\0';
+	CHECK_INT(omnimodbus_serial_linux(&serial, name, NULL), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK(serial.transport.ops == NULL);
+}
+
+/* QUA-6 */
+static void a_serial_line_fits_into_two_kibibytes(void)
+{
+	CHECK(sizeof(struct omnimodbus_client) + sizeof(struct omnimodbus_serial) <= 2048U);
 }
 
 int main(void)
@@ -571,11 +665,14 @@ int main(void)
 	RUN(old_bytes_are_gone_after_opening);
 	RUN(closing_does_not_wait_for_unsent_bytes);
 	RUN(sent_is_true_after_the_time_of_the_bytes);
-	RUN(the_first_request_reports_why_the_port_does_not_open);
+	RUN(open_reports_why_the_port_does_not_open);
+	RUN(a_second_open_is_refused_and_close_still_closes_the_port);
 	RUN(what_the_driver_cannot_do_is_not_supported);
+	RUN(a_line_that_ignores_the_baud_rate_needs_the_setting);
 	RUN(a_port_that_is_gone_is_opened_again);
 	RUN(the_times_follow_from_the_settings);
 	RUN(wrong_arguments_are_refused);
-	RUN(a_serial_line_fits_into_one_kibibyte);
+	RUN(the_name_of_the_device_is_copied);
+	RUN(a_serial_line_fits_into_two_kibibytes);
 	return check_result();
 }

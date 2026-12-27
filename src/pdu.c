@@ -22,7 +22,7 @@
 #define MASK_WRITE_LENGTH        7U
 /* Up to and including the byte count, before the values. */
 #define WRITE_HEADER_LENGTH      6U
-#define READ_WRITE_HEADER_LENGTH 10U
+#define WRITE_READ_HEADER_LENGTH 10U
 #define READ_REPLY_HEADER_LENGTH 2U
 
 static void put_u16(uint8_t *to, uint16_t value)
@@ -189,20 +189,20 @@ size_t omnimodbus_request_write_read_registers(uint8_t *pdu, size_t size, uint16
 {
 	size_t bytes = 2U * (size_t)write_quantity;
 
-	if (!quantity_is_valid(write_quantity, OMNIMODBUS_READ_WRITE_REGISTERS_MAX) ||
+	if (!quantity_is_valid(write_quantity, OMNIMODBUS_WRITE_READ_REGISTERS_WRITE_MAX) ||
 	    !quantity_is_valid(read_quantity, OMNIMODBUS_READ_REGISTERS_MAX) ||
 	    !range_is_valid(write_address, write_quantity) ||
 	    !range_is_valid(read_address, read_quantity) ||
-	    size < READ_WRITE_HEADER_LENGTH + bytes) {
+	    size < WRITE_READ_HEADER_LENGTH + bytes) {
 		return 0U;
 	}
 	/* The read comes first in the message, although the server writes first. */
-	(void)put_short_pdu(pdu, OMNIMODBUS_READ_WRITE_REGISTERS, read_address, read_quantity);
+	(void)put_short_pdu(pdu, OMNIMODBUS_WRITE_READ_REGISTERS, read_address, read_quantity);
 	put_u16(&pdu[5], write_address);
 	put_u16(&pdu[7], write_quantity);
 	pdu[9] = (uint8_t)bytes;
-	put_registers(&pdu[READ_WRITE_HEADER_LENGTH], registers, write_quantity);
-	return READ_WRITE_HEADER_LENGTH + bytes;
+	put_registers(&pdu[WRITE_READ_HEADER_LENGTH], registers, write_quantity);
+	return WRITE_READ_HEADER_LENGTH + bytes;
 }
 
 /* The bytes of a request that omnimodbus_reply_check() reads. */
@@ -240,10 +240,8 @@ enum omnimodbus_result omnimodbus_reply_check(const uint8_t *request, size_t req
 		return OMNIMODBUS_ERROR_MALFORMED;
 	}
 	if (reply[0] == (request[0] | OMNIMODBUS_EXCEPTION_FLAG)) {
-		/* 0 would pass for OMNIMODBUS_OK, and APS 7 defines no exception code above
-		 * 0x0B. */
-		if (reply_length != EXCEPTION_REPLY_LENGTH || reply[1] == 0U ||
-		    reply[1] > EXCEPTION_CODE_MAX) {
+		/* 0 would pass for OMNIMODBUS_OK. Devices use codes above those of APS 7 too. */
+		if (reply_length != EXCEPTION_REPLY_LENGTH || reply[1] == 0U) {
 			return OMNIMODBUS_ERROR_MALFORMED;
 		}
 		return (enum omnimodbus_result)reply[1];
@@ -259,7 +257,7 @@ enum omnimodbus_result omnimodbus_reply_check(const uint8_t *request, size_t req
 		break;
 	case OMNIMODBUS_READ_HOLDING_REGISTERS:
 	case OMNIMODBUS_READ_INPUT_REGISTERS:
-	case OMNIMODBUS_READ_WRITE_REGISTERS:
+	case OMNIMODBUS_WRITE_READ_REGISTERS:
 		bytes = 2U * (size_t)get_u16(&request[3]);
 		break;
 	case OMNIMODBUS_REPORT_SERVER_ID:
@@ -301,11 +299,11 @@ struct exchange {
 	size_t reply_length;
 };
 
-/* What the client gets for the exception code that a callback returned. */
-static enum omnimodbus_result callback_result(uint8_t code)
+/* What the client gets for the result that a callback returned. */
+static enum omnimodbus_result callback_result(enum omnimodbus_result result)
 {
-	return code <= EXCEPTION_CODE_MAX ? (enum omnimodbus_result)code
-					  : OMNIMODBUS_SERVER_DEVICE_FAILURE;
+	return (unsigned int)result <= EXCEPTION_CODE_MAX ? result
+							  : OMNIMODBUS_SERVER_DEVICE_FAILURE;
 }
 
 static enum omnimodbus_result serve_read_bits(struct exchange *exchange,
@@ -546,7 +544,7 @@ static enum omnimodbus_result serve_mask_write_register(struct exchange *exchang
 	return reply_with_echo(exchange, exchange->request_length);
 }
 
-static enum omnimodbus_result serve_read_write_registers(struct exchange *exchange)
+static enum omnimodbus_result serve_write_read_registers(struct exchange *exchange)
 {
 	const uint8_t *request = exchange->request;
 	enum omnimodbus_result result;
@@ -556,7 +554,7 @@ static enum omnimodbus_result serve_read_write_registers(struct exchange *exchan
 	uint16_t write_quantity;
 	size_t bytes;
 
-	if (exchange->request_length < READ_WRITE_HEADER_LENGTH) {
+	if (exchange->request_length < WRITE_READ_HEADER_LENGTH) {
 		return OMNIMODBUS_ILLEGAL_DATA_VALUE;
 	}
 	read_address = get_u16(&request[1]);
@@ -565,8 +563,8 @@ static enum omnimodbus_result serve_read_write_registers(struct exchange *exchan
 	write_quantity = get_u16(&request[7]);
 	bytes = 2U * (size_t)write_quantity;
 	if (!quantity_is_valid(read_quantity, OMNIMODBUS_READ_REGISTERS_MAX) ||
-	    !quantity_is_valid(write_quantity, OMNIMODBUS_READ_WRITE_REGISTERS_MAX) ||
-	    request[9] != bytes || exchange->request_length != READ_WRITE_HEADER_LENGTH + bytes) {
+	    !quantity_is_valid(write_quantity, OMNIMODBUS_WRITE_READ_REGISTERS_WRITE_MAX) ||
+	    request[9] != bytes || exchange->request_length != WRITE_READ_HEADER_LENGTH + bytes) {
 		return OMNIMODBUS_ILLEGAL_DATA_VALUE;
 	}
 	if (!range_is_valid(read_address, read_quantity) ||
@@ -582,7 +580,7 @@ static enum omnimodbus_result serve_read_write_registers(struct exchange *exchan
 	}
 	/* The write comes before the read (APS 6.17), so the reply shows its effect. */
 	result = write_registers(exchange, write_address, write_quantity,
-				 &request[READ_WRITE_HEADER_LENGTH]);
+				 &request[WRITE_READ_HEADER_LENGTH]);
 	if (result != OMNIMODBUS_OK) {
 		return result;
 	}
@@ -606,7 +604,7 @@ static enum omnimodbus_result serve_other_function(struct exchange *exchange)
 	}
 	if (length == EXCEPTION_REPLY_LENGTH &&
 	    reply[0] == (function | OMNIMODBUS_EXCEPTION_FLAG) && reply[1] != 0U) {
-		return callback_result(reply[1]);
+		return callback_result((enum omnimodbus_result)reply[1]);
 	}
 	if (length > OMNIMODBUS_PDU_MAX || reply[0] != function) {
 		return OMNIMODBUS_SERVER_DEVICE_FAILURE;
@@ -634,7 +632,7 @@ static bool has_callbacks(const struct omnimodbus_server_callbacks *callbacks, u
 	case OMNIMODBUS_REPORT_SERVER_ID:
 		return callbacks->report_server_id != NULL;
 	case OMNIMODBUS_MASK_WRITE_REGISTER:
-	case OMNIMODBUS_READ_WRITE_REGISTERS:
+	case OMNIMODBUS_WRITE_READ_REGISTERS:
 		return callbacks->read_registers != NULL && callbacks->write_registers != NULL;
 	default:
 		/* APS 4.1: 0 is not valid, and the codes with the flag are those of exceptions. */
@@ -669,8 +667,8 @@ static enum omnimodbus_result serve(struct exchange *exchange)
 		return serve_report_server_id(exchange);
 	case OMNIMODBUS_MASK_WRITE_REGISTER:
 		return serve_mask_write_register(exchange);
-	case OMNIMODBUS_READ_WRITE_REGISTERS:
-		return serve_read_write_registers(exchange);
+	case OMNIMODBUS_WRITE_READ_REGISTERS:
+		return serve_write_read_registers(exchange);
 	default:
 		return serve_other_function(exchange);
 	}

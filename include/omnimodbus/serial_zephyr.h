@@ -28,17 +28,16 @@
 extern "C" {
 #endif
 
-enum omnimodbus_parity {
-	OMNIMODBUS_PARITY_EVEN, /* the default of the specification (MSL 2.5.1) */
-	OMNIMODBUS_PARITY_ODD,
-	OMNIMODBUS_PARITY_NONE,
-};
-
-/* Whether the UART driver switches an RS-485 transceiver between sending and receiving. */
+/* Whether the UART driver switches an RS-485 transceiver between sending and receiving. The names do
+ * not say which line it is: RS-485 with a transceiver on GPIOs needs OMNIMODBUS_SERIAL_RS232.
+ *
+ * The wrong mode: if nobody switches the transceiver, requests end with OMNIMODBUS_ERROR_TIMEOUT. If
+ * the driver refuses to switch, opening the port returns OMNIMODBUS_ERROR_NOT_SUPPORTED. */
 enum omnimodbus_serial_mode {
-	/* It does not: RS-232, a transceiver that switches by itself, or one on the GPIOs below. */
+	/* The driver does not switch: RS-232, or RS-485 with a transceiver that switches by itself or
+	 * that the library switches with the GPIOs below. */
 	OMNIMODBUS_SERIAL_RS232,
-	/* It does (UART_CFG_FLOW_CTRL_RS485). Many drivers cannot do this. */
+	/* The driver switches the direction (UART_CFG_FLOW_CTRL_RS485). Many drivers cannot do this. */
 	OMNIMODBUS_SERIAL_RS485,
 };
 
@@ -122,8 +121,8 @@ struct omnimodbus_serial {
 };
 
 /* Prepares a UART, for example DEVICE_DT_GET(DT_NODELABEL(uart1)). The console and other parts of the
- * program must not use it. For a master, omnimodbus_client_open() starts to open it, and the first
- * request reports a failure. For a slave, omnimodbus_server_open() opens it and reports a failure:
+ * program must not use it. omnimodbus_client_open() for a master, or omnimodbus_server_open() for a
+ * slave, opens it and reports a failure:
  *
  * OMNIMODBUS_ERROR_SYSTEM: see serial->transport.system_error, for example ENODEV when the UART or the
  *     GPIO is not ready.

@@ -14,7 +14,7 @@
 #include <string.h>
 
 #define WHOLE_MESSAGE_MS 5000U
-#define REPLY_MS         5000U
+#define SEND_MS          5000U
 #define REPLACE_IDLE_MS  60000U
 #define REQUEST_AGE_MS   500U
 
@@ -195,7 +195,7 @@ static void answer(const struct omnimodbus_server *server, size_t channel,
 	connection->sent = 0U;
 	connection->phase = REPLYING;
 	/* The callbacks may have taken long, and that is not the client's time. */
-	connection->deadline_us = after(now_us(server), settings->reply_ms, REPLY_MS);
+	connection->deadline_us = after(now_us(server), settings->send_ms, SEND_MS);
 }
 
 /* When the message that has begun must end or go on. */
@@ -430,7 +430,7 @@ static void answer_line(const struct omnimodbus_server *server,
 	connection->sent = 0U;
 	connection->left_us = 0U;
 	connection->limit_us =
-		after(now_us(server), settings->reply_ms, REPLY_MS) +
+		after(now_us(server), settings->send_ms, SEND_MS) +
 		(uint64_t)connection->reply_length * server->transport->character_us;
 	connection->phase = REPLYING;
 }
@@ -822,6 +822,10 @@ enum omnimodbus_result omnimodbus_server_open(struct omnimodbus_server *server,
 	if (server->transport != NULL) {
 		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
+	/* The port of another one can be closed after a failure, so that open() would not refuse. */
+	if (transport->in_use) {
+		return OMNIMODBUS_ERROR_ARGUMENT;
+	}
 	if (is_serial(transport) ? !unit_is_valid(settings)
 				 : transport->ops->accept == NULL ||
 					   settings->connection_count > transport->channel_count) {
@@ -836,6 +840,7 @@ enum omnimodbus_result omnimodbus_server_open(struct omnimodbus_server *server,
 		*server = (struct omnimodbus_server){0};
 		return result;
 	}
+	transport->in_use = true;
 	/* Not before: if the transport is open already, they may be in use. An open serial line is in
 	 * use now. */
 	for (size_t i = 0U; !is_serial(transport) && i < settings->connection_count; i++) {
@@ -850,7 +855,7 @@ enum omnimodbus_result omnimodbus_server_open(struct omnimodbus_server *server,
 
 void omnimodbus_server_close(struct omnimodbus_server *server)
 {
-	const struct omnimodbus_transport *transport = server->transport;
+	struct omnimodbus_transport *transport = server->transport;
 
 	if (transport != NULL && is_serial(transport)) {
 		/* While the port is opening, there is no connection yet. */
@@ -864,6 +869,9 @@ void omnimodbus_server_close(struct omnimodbus_server *server)
 			}
 		}
 		transport->ops->close(transport->context, OMNIMODBUS_LISTENER);
+	}
+	if (transport != NULL) {
+		transport->in_use = false;
 	}
 	*server = (struct omnimodbus_server){0};
 }

@@ -390,39 +390,17 @@ static uint16_t sent_transaction(size_t number)
 	return (uint16_t)(frame[0] << 8 | frame[1]);
 }
 
-static enum omnimodbus_result read_with_transaction(uint16_t transaction)
-{
-	enum omnimodbus_result result;
-	const struct omnimodbus_request request = {.function = OMNIMODBUS_READ_HOLDING_REGISTERS,
-						   .quantity = 1,
-						   .registers = &value,
-						   .set_transaction = true,
-						   .transaction = transaction};
-
-	CHECK_INT(omnimodbus_client_start(&client, &request), OMNIMODBUS_OK);
-	while ((result = omnimodbus_client_step(&client)) == OMNIMODBUS_PENDING) {
-		sim_wait(&sim, omnimodbus_client_deadline(&client));
-	}
-	return result;
-}
-
 /* MTG 4.4.1.2: the identifier ties the reply to its request. */
 static void each_request_has_a_new_transaction_identifier(void)
 {
-	uint16_t next;
-
 	begin(NULL);
 	sim.on_request = answer;
 	CHECK_INT(read_one(0), OMNIMODBUS_OK);
 	CHECK_INT(read_one(0), OMNIMODBUS_OK);
-	next = (uint16_t)(sent_transaction(1) + 1U);
-	CHECK(sent_transaction(0) != sent_transaction(1));
-
-	CHECK_INT(read_with_transaction(0xBEEF), OMNIMODBUS_OK);
-	CHECK_INT(sent_transaction(2), 0xBEEF);
 	CHECK_INT(read_one(0), OMNIMODBUS_OK);
-	CHECK_INT(sent_transaction(3), next);
-
+	CHECK(sent_transaction(0) != sent_transaction(1));
+	CHECK(sent_transaction(1) != sent_transaction(2));
+	CHECK(sent_transaction(0) != sent_transaction(2));
 	omnimodbus_client_close(&client);
 }
 
@@ -430,20 +408,29 @@ static void each_request_has_a_new_transaction_identifier(void)
 
 static const struct omnimodbus_client_settings reconnecting = {.reconnect = true};
 
-static void the_first_request_reports_why_there_is_no_connection(void)
+static void open_reports_why_there_is_no_connection(void)
 {
 	sim_init(&sim);
 	sim.script[0].result = OMNIMODBUS_ERROR_SYSTEM;
 	client = (struct omnimodbus_client){0};
+	CHECK_INT(omnimodbus_client_open(&client, &sim.transport, NULL), OMNIMODBUS_ERROR_SYSTEM);
+	CHECK_INT(sim.events, 0);
+	/* The client is as before, so that it can be opened once more without a close. */
+	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_ARGUMENT);
+	CHECK(omnimodbus_client_deadline(&client) == OMNIMODBUS_NEVER);
+	sim.on_request = answer;
 	CHECK_INT(omnimodbus_client_open(&client, &sim.transport, NULL), OMNIMODBUS_OK);
-	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_SYSTEM);
-	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_CLOSED);
-	CHECK_INT(sim.opens, 1);
+	CHECK_INT(read_one(1), OMNIMODBUS_OK);
+	CHECK_INT(sim.opens, 2);
 	omnimodbus_client_close(&client);
+}
 
-	/* The same when the connection fails while the request waits for it. */
+/* The connection fails only after omnimodbus_client_open() has returned. */
+static void the_first_request_reports_why_there_is_no_connection(void)
+{
 	sim_init(&sim);
 	sim.script[0] = (struct sim_open){OMNIMODBUS_ERROR_SYSTEM, 20U * MS};
+	client = (struct omnimodbus_client){0};
 	CHECK_INT(omnimodbus_client_open(&client, &sim.transport, NULL), OMNIMODBUS_OK);
 	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_SYSTEM);
 	CHECK_INT(sim.events, 0); /* so that opening it again ends no wait either */
@@ -700,104 +687,74 @@ static void a_retry_needs_a_connection_and_a_request_connects_once(void)
 	omnimodbus_client_close(&client);
 }
 
-/* Chosen identifiers and late steps (TCP-4) */
+/* Late steps (TCP-4) */
 
-/* The automatic identifiers may meet a chosen one again, so no late reply to it may arrive. */
-static void a_chosen_identifier_without_a_reply_ends_the_connection(void)
+/* How many messages one step takes while it looks for the reply. */
+#define PASSED_MAX 16U
+
+/* Leaves the request for register 0x22 open, with so many late replies to an earlier one in the
+ * system. */
+static size_t start_behind_late_replies(unsigned int count)
 {
-	uint16_t first;
+	uint8_t late[OMNIMODBUS_TCP_FRAME_MAX];
+	size_t length = time_out_request(0x11, late);
 
-	begin(&(const struct omnimodbus_client_settings){.reconnect = true});
-	sim.on_request = answer;
-	CHECK_INT(read_one(0), OMNIMODBUS_OK);
-	first = (uint16_t)(sent_transaction(0) + 1U);
-	sim.on_request = NULL;
-	CHECK_INT(read_with_transaction(first), OMNIMODBUS_ERROR_TIMEOUT);
-	CHECK_INT(sim.closes, 1);
-	CHECK_INT(read_with_transaction((uint16_t)(first + 1U)), OMNIMODBUS_ERROR_TIMEOUT);
-	CHECK_INT(sim.closes, 2);
-
-	/* The next automatic one equals the first chosen one, on a connection of its own. */
-	sim.on_request = answer;
-	CHECK_INT(read_one(0x22), OMNIMODBUS_OK);
-	CHECK_INT(sent_transaction(3), first);
-	CHECK_INT(value, 0x22);
-	CHECK_INT(sim.opens, 3);
-	omnimodbus_client_close(&client);
-
-	/* Without "connect again", the next request finds no connection. */
-	begin(NULL);
-	CHECK_INT(read_with_transaction(9), OMNIMODBUS_ERROR_TIMEOUT);
-	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_CLOSED);
-	omnimodbus_client_close(&client);
-}
-
-static void a_repeated_request_never_has_the_chosen_identifier_again(void)
-{
-	/* After a time-out, on a new connection. */
-	begin(&(const struct omnimodbus_client_settings){.retries = 1, .reconnect = true});
-	CHECK_INT(read_with_transaction(0xBEEF), OMNIMODBUS_ERROR_TIMEOUT);
-	CHECK_INT(sim.frames, 2);
-	CHECK_INT(sim.opens, 2);
-	CHECK_INT(sent_transaction(0), 0xBEEF);
-	CHECK(sent_transaction(1) != 0xBEEF);
-	omnimodbus_client_close(&client);
-
-	/* After a wrong reply, on the same one. */
-	begin(&(const struct omnimodbus_client_settings){.retries = 1});
-	sim.on_request = answer_wrong_then_with_an_exception;
-	CHECK_INT(read_with_transaction(0xBEEF), OMNIMODBUS_SERVER_DEVICE_BUSY);
-	CHECK_INT(sim.frames, 2);
-	CHECK_INT(sim.opens, 1);
-	CHECK(sent_transaction(1) != 0xBEEF);
-	omnimodbus_client_close(&client);
-
-	/* Also when the chosen one is the next automatic one. */
-	begin(&(const struct omnimodbus_client_settings){.retries = 1});
-	sim.on_request = answer;
-	CHECK_INT(read_one(0), OMNIMODBUS_OK);
-	sim.on_request = answer_wrong_then_with_an_exception;
-	sim.frames = 0U;
-	CHECK_INT(read_with_transaction((uint16_t)(sent_transaction(0) + 1U)),
-		  OMNIMODBUS_SERVER_DEVICE_BUSY);
-	CHECK(sent_transaction(2) != sent_transaction(1));
-	omnimodbus_client_close(&client);
-
-	/* A request that was never sent is not repeated: it keeps its identifier. */
-	begin(&reconnecting);
-	sim.on_request = answer;
-	sim.closed_us = sim.now_us;
-	CHECK_INT(read_with_transaction(0xBEEF), OMNIMODBUS_OK);
-	CHECK_INT(sim.opens, 2);
-	CHECK_INT(sent_transaction(0), 0xBEEF);
-	omnimodbus_client_close(&client);
-}
-
-/* The program steps late, and the late reply to an earlier request waits before the right one. */
-static void a_late_step_reads_past_a_late_reply(void)
-{
-	static const uint8_t late[] = {0x77, 0x77, 0, 0, 0, 5, 0xFF, 0x03, 0x02, 0x11, 0x11};
-	uint8_t reply[OMNIMODBUS_TCP_FRAME_MAX];
-
-	/* The retry must not happen: it could write twice. */
-	begin(&(const struct omnimodbus_client_settings){.retries = 1});
 	CHECK_INT(start_read(0x22), OMNIMODBUS_OK);
 	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
-	sim_peer_sends(&sim, late, sizeof(late), 10U * MS, 0U);
-	sim_peer_sends(&sim, late, sizeof(late), 10U * MS, 0U);
-	sim_peer_sends(&sim, reply, reply_to(reply, sim.sent), 20U * MS, 0U);
-	sim.now_us += 9000U * MS;
-	for (unsigned int i = 0U; i < 2U; i++) {
-		CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
-		CHECK(omnimodbus_client_deadline(&client) <= sim.now_us);
+	for (unsigned int i = 0U; i < count; i++) {
+		sim_peer_sends(&sim, late, length, 10U * MS, 0U);
 	}
+	return length;
+}
+
+/* The program steps late, and late replies to an earlier request wait before the right one. */
+static void a_late_step_reads_past_late_replies(void)
+{
+	uint8_t reply[OMNIMODBUS_TCP_FRAME_MAX];
+
+	begin(NULL);
+	(void)start_behind_late_replies(PASSED_MAX - 1U);
+	sim_peer_sends(&sim, reply, reply_to(reply, &sim.sent[12]), 20U * MS, 0U);
+	sim.now_us += 9000U * MS;
 	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_OK);
 	CHECK_INT(value, 0x22);
-	CHECK_INT(sim.frames, 1);
+	CHECK_INT(sim.frames, 2);
 	omnimodbus_client_close(&client);
 }
 
-/* Late replies that come faster than the steps end the request, too. */
+static void a_step_reads_past_a_limited_number_of_messages(void)
+{
+	uint8_t reply[OMNIMODBUS_TCP_FRAME_MAX];
+	size_t length;
+	size_t taken;
+
+	begin(NULL);
+	length = start_behind_late_replies(PASSED_MAX + 1U);
+	sim_peer_sends(&sim, reply, reply_to(reply, &sim.sent[12]), 20U * MS, 0U);
+	sim.now_us += 20U * MS;
+	taken = sim.taken;
+	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
+	CHECK_INT(sim.taken - taken, PASSED_MAX * length);
+	/* The others end the next wait at once. */
+	taken = sim.now_us;
+	sim_wait(&sim, omnimodbus_client_deadline(&client));
+	CHECK_INT(sim.now_us, taken);
+	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_OK);
+	CHECK_INT(value, 0x22);
+	omnimodbus_client_close(&client);
+
+	/* When the time is over, there is no next step. */
+	begin(NULL);
+	length = start_behind_late_replies(PASSED_MAX + 1U);
+	sim.now_us += 1000U * MS;
+	taken = sim.taken;
+	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_ERROR_TIMEOUT);
+	CHECK_INT(sim.taken - taken, PASSED_MAX * length);
+	CHECK_INT(sim.closes, 0);
+	omnimodbus_client_close(&client);
+}
+
+/* Late replies that come faster than the steps do not hold the request. */
 static void late_replies_without_a_pause_end_the_request(void)
 {
 	uint8_t late[OMNIMODBUS_TCP_FRAME_MAX];
@@ -810,46 +767,37 @@ static void late_replies_without_a_pause_end_the_request(void)
 	CHECK_INT(start_read(0x22), OMNIMODBUS_OK);
 	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
 	start = sim.now_us;
-	for (unsigned int i = 0U; i < 700U && result == OMNIMODBUS_PENDING; i++) {
+	while (result == OMNIMODBUS_PENDING && sim.now_us < start + 7000U * MS) {
+		sim.now_us += 10U * MS;
 		sim_peer_sends(&sim, late, length, 0U, 0U);
 		result = omnimodbus_client_step(&client);
-		sim.now_us += 10U * MS;
 	}
 	CHECK_INT(result, OMNIMODBUS_ERROR_TIMEOUT);
-	/* The first byte in 1 s, then no more than the time of one whole reply. */
-	CHECK(sim.now_us - start <= 6100U * MS);
+	CHECK_INT(sim.now_us - start, 1000U * MS);
 	omnimodbus_client_close(&client);
 }
 
-/* A message that begins at the end of that time gets no more of it, and the next request has all of
- * its own time again. */
-static void the_time_for_late_replies_is_that_of_one_reply(void)
+/* Otherwise such messages, each with a part of the next one behind it, would never end. But without a
+ * late reply before it, a part gets the time of a whole reply, also in a late step. */
+static void a_part_behind_a_late_reply_gets_no_time_of_its_own(void)
 {
 	uint8_t late[OMNIMODBUS_TCP_FRAME_MAX];
-	uint64_t end;
 	size_t length;
 
 	begin(&reconnecting);
 	length = time_out_request(0x11, late);
 	CHECK_INT(start_read(0x22), OMNIMODBUS_OK);
 	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
-	sim.now_us += 2000U * MS;
-	end = sim.now_us + 5000U * MS;
-	for (unsigned int i = 0U; i < 490U; i++) {
-		sim_peer_sends(&sim, late, length, 0U, 0U);
-		CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
-		sim.now_us += 10U * MS;
-	}
+	sim_peer_sends(&sim, late, length, 0U, 0U);
 	sim_peer_sends(&sim, late, 4U, 0U, 0U);
-	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
-	CHECK_INT(omnimodbus_client_deadline(&client), end);
-	sim.now_us = end;
+	sim.now_us += 1000U * MS;
 	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_ERROR_TIMEOUT);
 	CHECK_INT(sim.closes, 1);
 
 	CHECK_INT(start_read(0x33), OMNIMODBUS_OK);
 	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
 	sim_peer_sends(&sim, late, 4U, 0U, 0U);
+	sim.now_us += 1000U * MS;
 	CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
 	CHECK_INT(omnimodbus_client_deadline(&client), sim.now_us + 5000U * MS);
 	omnimodbus_client_close(&client);
@@ -979,6 +927,7 @@ int main(void)
 	RUN(a_stream_of_late_replies_does_not_extend_the_limit);
 	RUN(one_step_takes_at_most_one_message);
 	RUN(each_request_has_a_new_transaction_identifier);
+	RUN(open_reports_why_there_is_no_connection);
 	RUN(the_first_request_reports_why_there_is_no_connection);
 	RUN(a_server_that_closed_in_the_meantime_is_noticed_before_sending);
 	RUN(a_server_that_stays_away_gets_one_try_for_each_request);
@@ -992,11 +941,10 @@ int main(void)
 	RUN(a_retry_needs_a_connection_and_a_request_connects_once);
 	RUN(the_trace_gets_each_frame_once);
 	RUN(the_trace_says_why_bytes_were_dropped);
-	RUN(a_chosen_identifier_without_a_reply_ends_the_connection);
-	RUN(a_repeated_request_never_has_the_chosen_identifier_again);
-	RUN(a_late_step_reads_past_a_late_reply);
+	RUN(a_late_step_reads_past_late_replies);
+	RUN(a_step_reads_past_a_limited_number_of_messages);
 	RUN(late_replies_without_a_pause_end_the_request);
-	RUN(the_time_for_late_replies_is_that_of_one_reply);
+	RUN(a_part_behind_a_late_reply_gets_no_time_of_its_own);
 	RUN(the_client_fits_into_one_kibibyte);
 	return check_result();
 }

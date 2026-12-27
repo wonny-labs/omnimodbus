@@ -24,7 +24,7 @@ static void a_client_talks_to_a_server_in_cpp()
 	uint16_t values[2] = {0, 0};
 	omnimodbus_tables tables = omnimodbus_tables();
 	omnimodbus_server_connection connections[1];
-	omnimodbus_tcp_slot slots[2];
+	omnimodbus_pollfd entries[2];
 	omnimodbus_server_settings settings = omnimodbus_server_settings();
 	omnimodbus_tcp server_tcp;
 	omnimodbus_tcp client_tcp;
@@ -39,7 +39,7 @@ static void a_client_talks_to_a_server_in_cpp()
 	settings.context = &tables;
 	settings.connections = connections;
 	settings.connection_count = 1;
-	CHECK_INT(omnimodbus_tcp_server(&server_tcp, "127.0.0.1", 0, slots, 2), OMNIMODBUS_OK);
+	CHECK_INT(omnimodbus_tcp_server(&server_tcp, "127.0.0.1", 0, entries, 2), OMNIMODBUS_OK);
 	CHECK_INT(omnimodbus_server_open(&server, &server_tcp.transport, &settings), OMNIMODBUS_OK);
 	CHECK_INT(omnimodbus_tcp_client(&client_tcp, "127.0.0.1", omnimodbus_tcp_port(&server_tcp)),
 		  OMNIMODBUS_OK);

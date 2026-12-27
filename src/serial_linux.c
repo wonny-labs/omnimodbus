@@ -14,6 +14,7 @@
 #endif
 
 #include "system_clock.h"
+#include "serial_line.h"
 #include "serial_linux_baud.h"
 #include <omnimodbus/serial_linux.h>
 
@@ -27,12 +28,9 @@
 #include <linux/serial.h>
 #endif
 
-#define NO_PORT           (-1)
-#define DEFAULT_BAUD      19200U
-#define DEFAULT_GAP_MS    20U
-#define FIXED_SILENCE_US  1750U /* above 19200 baud (MSL 2.5.1.1) */
-#define FIXED_ABOVE_BAUD  19200U
-#define MARK              0xFFU /* begins the mark of a damaged character */
+#define NO_PORT        (-1)
+#define DEFAULT_GAP_MS 20U
+#define MARK           0xFFU /* begins the mark of a damaged character */
 
 static enum omnimodbus_result system_error(struct omnimodbus_serial *serial, int error)
 {
@@ -574,23 +572,13 @@ static const struct omnimodbus_transport_ops serial_ops = {
 	.close = serial_close,
 };
 
-static uint32_t divide_up(uint32_t dividend, uint32_t divisor)
-{
-	return dividend / divisor + (dividend % divisor != 0U ? 1U : 0U);
-}
-
-static uint32_t larger(uint32_t a, uint32_t b)
-{
-	return a > b ? a : b;
-}
-
 static bool settings_are_valid(const struct omnimodbus_serial_settings *settings)
 {
-	return settings->stop_bits <= 2U &&
-	       (unsigned int)settings->parity <= OMNIMODBUS_PARITY_NONE &&
+	return serial_line_is_valid(settings->parity, settings->stop_bits) &&
 	       (unsigned int)settings->mode <= OMNIMODBUS_SERIAL_RTS &&
 	       (unsigned int)settings->rts_on_send <= OMNIMODBUS_RTS_LOW &&
 	       (settings->set_direction == NULL || settings->mode == OMNIMODBUS_SERIAL_RTS) &&
+	       (!settings->ignores_baud || settings->mode == OMNIMODBUS_SERIAL_RS232) &&
 	       settings->piece_gap_ms <= UINT32_MAX / 1000U;
 }
 
@@ -598,8 +586,9 @@ enum omnimodbus_result omnimodbus_serial_linux(struct omnimodbus_serial *serial,
 					       const struct omnimodbus_serial_settings *settings)
 {
 	struct omnimodbus_transport *transport;
-	uint32_t bits;
+	struct serial_line line;
 	uint32_t gap_ms;
+	size_t length;
 
 	if (serial == NULL) {
 		return OMNIMODBUS_ERROR_ARGUMENT;
@@ -610,19 +599,18 @@ enum omnimodbus_result omnimodbus_serial_linux(struct omnimodbus_serial *serial,
 	    (settings != NULL && !settings_are_valid(settings))) {
 		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
-	serial->device = device;
+	length = strnlen(device, sizeof(serial->device));
+	if (length == sizeof(serial->device)) {
+		return OMNIMODBUS_ERROR_ARGUMENT;
+	}
+	memcpy(serial->device, device, length);
 	if (settings != NULL) {
 		serial->settings = *settings;
 	}
-	if (serial->settings.baud == 0U) {
-		serial->settings.baud = DEFAULT_BAUD;
-	}
-	if (serial->settings.stop_bits == 0U) {
-		serial->settings.stop_bits = 1U;
-	}
-	/* A start bit, 8 data bits, the parity bit and the stop bits. */
-	bits = 9U + (serial->settings.parity != OMNIMODBUS_PARITY_NONE ? 1U : 0U) +
-	       serial->settings.stop_bits;
+	line = serial_line_of(serial->settings.baud, serial->settings.parity,
+			      serial->settings.stop_bits, serial->settings.silence_us);
+	serial->settings.baud = line.baud;
+	serial->settings.stop_bits = line.stop_bits;
 	gap_ms = serial->settings.piece_gap_ms != 0U ? serial->settings.piece_gap_ms
 						     : DEFAULT_GAP_MS;
 
@@ -631,13 +619,9 @@ enum omnimodbus_result omnimodbus_serial_linux(struct omnimodbus_serial *serial,
 	transport->context = serial;
 	transport->framing = OMNIMODBUS_FRAMING_RTU;
 	transport->channel_count = 1U;
-	transport->character_us = divide_up(bits * 1000000U, serial->settings.baud);
-	transport->silence_us =
-		larger(serial->settings.silence_us,
-		       serial->settings.baud > FIXED_ABOVE_BAUD
-			       ? FIXED_SILENCE_US
-			       : divide_up(bits * 3500000U, serial->settings.baud));
-	transport->piece_gap_us = larger(gap_ms * 1000U, transport->silence_us);
+	transport->character_us = serial->settings.ignores_baud ? 0U : line.character_us;
+	transport->silence_us = line.silence_us;
+	transport->piece_gap_us = serial_line_larger(gap_ms * 1000U, line.silence_us);
 	transport->local_echo = serial->settings.local_echo;
 	return OMNIMODBUS_OK;
 }
