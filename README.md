@@ -56,7 +56,7 @@ The client prints:
 12: 33
 ```
 
-A [development container](doc/build.md#development-container) has the compilers, the Zephyr tools and the test programs, if you prefer not to install them. On x86-64 it also has [J-Link](doc/build.md#j-link) for flashing boards.
+A [development container](doc/build.md#development-container) has the compilers, the Zephyr tools and the test programs, if you prefer not to install them. On x86-64 it can also have [J-Link](doc/build.md#j-link) for flashing boards (not tried).
 
 ## Choose a path
 

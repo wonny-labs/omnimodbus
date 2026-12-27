@@ -112,11 +112,11 @@ cmake --build build-board
 - **Flashing:** on x86-64 the container can flash through a J-Link probe, as [J-Link](#j-link) says. Otherwise, give `build-board/zephyr/zephyr.elf` to the program of your probe on your computer. `west flash` does not work outside the container with this build folder, because the folder holds paths of the container.
 - **Build folders:** CMake refuses a build folder that was made at another path. Use one name in the container and another outside, for example `build-container`.
 - **Clang** is not in the container, to keep it small; CI tests with it. To add it, put `clang` and `libclang-rt-dev` in the list of packages in the Dockerfile.
-- **Tested** on GitHub, on Linux with x86-64 and with 64-bit Arm. A Mac with Apple silicon runs the same 64-bit Arm container, but this was not tried on a Mac.
+- **Tested** on GitHub, on Linux with x86-64 and with 64-bit Arm, without J-Link. On a Mac with Apple silicon, only the build and `scripts/test-linux.sh` were tried.
 
 ### J-Link
 
-The x86-64 image holds SEGGER's J-Link software; the 64-bit Arm image does not. The image build downloads it from SEGGER, and so **accepts SEGGER's terms of use**. To leave it out:
+On x86-64, the image build downloads SEGGER's J-Link software and so **accepts SEGGER's terms of use**. If the download fails or its SHA-256 is wrong, the build prints a warning and leaves J-Link out. The 64-bit Arm image never has it. **The build with the real package was not tried**; if it fails, leave J-Link out:
 
 - with Docker alone, add `--build-arg OMB_JLINK=0` to `docker build`;
 - with a tool that reads [`devcontainer.json`](../.devcontainer/devcontainer.json), set the environment variable `OMB_JLINK=0` before the tool starts.
@@ -129,4 +129,4 @@ To reach a probe from the container on Linux or WSL 2 (Windows Subsystem for Lin
 2. On the Linux host or in WSL 2: `sudo cp .devcontainer/jlink/99-omnimodbus-jlink.rules /etc/udev/rules.d/`, then `sudo udevadm control --reload-rules`, and attach or plug the probe again.
 3. With Docker alone, add `--group-add plugdev --device-cgroup-rule='c 189:* rmw' -v /dev/bus/usb:/dev/bus/usb` to `docker run`. `devcontainer.json` has these settings already.
 
-On macOS, run J-Link on the Mac itself. **These steps were not tried on a board.**
+`devcontainer.json` gives the container access to the USB devices of the host, with or without a probe. On macOS, run J-Link on the Mac itself. **None of these steps was tried, with or without a board.**
