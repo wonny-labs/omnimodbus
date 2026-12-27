@@ -4,6 +4,8 @@ For a developer of Zephyr firmware. The calls are the same as on Linux; this pag
 
 The library was not yet tested on a real board. The two code parts below, for the serial line, were not compiled as printed.
 
+The [development container](build.md#development-container) has Zephyr and its Arm toolchain.
+
 ## TCP
 
 The library uses Zephyr's own socket calls, so your program does not need `CONFIG_POSIX_API`. Zephyr's defaults are too small for a server with several clients. For `n` clients at the same time:

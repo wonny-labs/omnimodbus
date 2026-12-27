@@ -56,6 +56,8 @@ The client prints:
 12: 33
 ```
 
+A [development container](doc/build.md#development-container) has the compilers, the Zephyr tools and the test programs, if you prefer not to install them.
+
 ## Choose a path
 
 The calls are the same on both systems. Take the path of the system on which your program runs.

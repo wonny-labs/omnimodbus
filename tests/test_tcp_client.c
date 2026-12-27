@@ -690,7 +690,7 @@ static void a_retry_needs_a_connection_and_a_request_connects_once(void)
 /* Late steps (TCP-4) */
 
 /* How many messages one step takes while it looks for the reply. */
-#define PASSED_MAX 16U
+#define SKIPPED_FRAMES_MAX 16U
 
 /* Leaves the request for register 0x22 open, with so many late replies to an earlier one in the
  * system. */
@@ -713,7 +713,7 @@ static void a_late_step_reads_past_late_replies(void)
 	uint8_t reply[OMB_TCP_FRAME_MAX];
 
 	begin(NULL);
-	(void)start_behind_late_replies(PASSED_MAX - 1U);
+	(void)start_behind_late_replies(SKIPPED_FRAMES_MAX - 1U);
 	sim_peer_sends(&sim, reply, reply_to(reply, &sim.sent[12]), 20U * MS, 0U);
 	sim.now_us += 9000U * MS;
 	CHECK_INT(omb_client_step(&client), OMB_OK);
@@ -729,12 +729,12 @@ static void a_step_reads_past_a_limited_number_of_messages(void)
 	size_t taken;
 
 	begin(NULL);
-	length = start_behind_late_replies(PASSED_MAX + 1U);
+	length = start_behind_late_replies(SKIPPED_FRAMES_MAX + 1U);
 	sim_peer_sends(&sim, reply, reply_to(reply, &sim.sent[12]), 20U * MS, 0U);
 	sim.now_us += 20U * MS;
 	taken = sim.taken;
 	CHECK_INT(omb_client_step(&client), OMB_PENDING);
-	CHECK_INT(sim.taken - taken, PASSED_MAX * length);
+	CHECK_INT(sim.taken - taken, SKIPPED_FRAMES_MAX * length);
 	/* The others end the next wait at once. */
 	taken = sim.now_us;
 	sim_wait(&sim, omb_client_deadline(&client));
@@ -745,11 +745,11 @@ static void a_step_reads_past_a_limited_number_of_messages(void)
 
 	/* When the time is over, there is no next step. */
 	begin(NULL);
-	length = start_behind_late_replies(PASSED_MAX + 1U);
+	length = start_behind_late_replies(SKIPPED_FRAMES_MAX + 1U);
 	sim.now_us += 1000U * MS;
 	taken = sim.taken;
 	CHECK_INT(omb_client_step(&client), OMB_ERROR_TIMEOUT);
-	CHECK_INT(sim.taken - taken, PASSED_MAX * length);
+	CHECK_INT(sim.taken - taken, SKIPPED_FRAMES_MAX * length);
 	CHECK_INT(sim.closes, 0);
 	omb_client_close(&client);
 }

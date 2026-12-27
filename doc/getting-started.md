@@ -4,6 +4,8 @@ For a developer who wants to see the library work before writing a program. This
 
 All commands run in the folder of the library. First build it for Linux, as in the [quick start](../README.md#quick-start-on-linux); the programs are then in `build/`.
 
+Without the tools on your computer, use the [development container](build.md#development-container).
+
 ## TCP on Linux
 
 The quick start runs the server and the client. More about the two:

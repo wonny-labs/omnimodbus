@@ -18,6 +18,8 @@ For anyone who wants to report a fault, ask for a feature or change the library.
 
 ## Before you open the pull request
 
+The [development container](doc/build.md#development-container) has what the tests below need, for Linux and for Zephyr.
+
 Run all tests on Linux:
 
 ```sh

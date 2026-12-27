@@ -10,8 +10,10 @@ if(CONFIG_OMNIMODBUS)
     ../src/tcp_frame.c
     ../src/transport.c
   )
-  zephyr_library_sources_ifdef(CONFIG_OMNIMODBUS_CLIENT ../src/client.c)
-  zephyr_library_sources_ifdef(CONFIG_OMNIMODBUS_SERVER ../src/server.c ../src/tables.c)
+  zephyr_library_sources_ifdef(CONFIG_OMNIMODBUS_CLIENT ../src/client.c
+    ../src/client_line.c)
+  zephyr_library_sources_ifdef(CONFIG_OMNIMODBUS_SERVER ../src/server.c
+    ../src/server_line.c ../src/tables.c)
   zephyr_library_sources_ifdef(CONFIG_OMNIMODBUS_TCP ../src/tcp.c)
   zephyr_library_sources_ifdef(CONFIG_OMNIMODBUS_SERIAL ../src/serial_zephyr.c)
   # A value cut to fewer bits is how a length check goes wrong, so it must not happen silently.

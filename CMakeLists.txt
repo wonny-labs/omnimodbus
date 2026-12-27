@@ -52,10 +52,10 @@ add_library(omnimodbus
   src/transport.c
 )
 if(OMNIMODBUS_CLIENT)
-  target_sources(omnimodbus PRIVATE src/client.c)
+  target_sources(omnimodbus PRIVATE src/client.c src/client_line.c)
 endif()
 if(OMNIMODBUS_SERVER)
-  target_sources(omnimodbus PRIVATE src/server.c src/tables.c)
+  target_sources(omnimodbus PRIVATE src/server.c src/server_line.c src/tables.c)
 endif()
 if(OMNIMODBUS_TCP)
   target_sources(omnimodbus PRIVATE src/tcp.c)
