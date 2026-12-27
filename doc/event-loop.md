@@ -71,7 +71,7 @@ enum omb_result run(struct omb_client *client, struct omb_tcp *tcp,
 [`examples/machine`](../examples/machine/linux.c) is a server that shares one `poll()` with the work of its program. The code above is for Linux. On Zephyr, call `zsock_poll()` in place of `poll()`; `omb_pollfd` is the right type for both.
 
 - **Server:** use `omb_server_step()` with `omb_tcp_poll_entries()` and `omb_server_deadline()`. The array for `poll()` needs as many entries as `omb_tcp_server_init()` got. The deadline is often `OMB_NEVER`, when only a client can give the server something to do. A step of the server never returns `OMB_PENDING`: step again after each `poll()`.
-- **Serial line:** use `omb_serial_poll_entries()` with a `struct pollfd` in place of `omb_tcp_poll_entries()`. Always step at the deadline: for a slave on Linux, it is never `OMB_NEVER`, and with `OMB_DIRECTION_LIBRARY` the port holds the line until you do.
+- **Serial line:** use `omb_serial_poll_entries()` with a `struct pollfd` in place of `omb_tcp_poll_entries()`. Always step at the deadline: for a slave on Linux, it is never `OMB_NEVER`, and with `OMB_SERIAL_RTS` the port holds the line until you do.
 - **Serial line on Zephyr:** the call needs `CONFIG_OMNIMODBUS_SERIAL_POLL` and takes a `struct zsock_pollfd`. [Zephyr](zephyr.md#serial-line) has the options that go with it.
 - Get the entries again after each step, because they change.
 - **Several clients, servers and times of your own:** give the earliest of all to `omb_poll_timeout()`. The times are on the clock `now_us()` of the transport, which is the same for all transports of the library on one system.

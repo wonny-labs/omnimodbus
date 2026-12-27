@@ -179,14 +179,14 @@ In the settings, 0 means the default. Pass `NULL` for all defaults. There are al
 | `baud` | 19200 | Any rate that the driver accepts |
 | `parity` | `OMB_PARITY_EVEN` | Also `OMB_PARITY_ODD`, `OMB_PARITY_NONE` |
 | `stop_bits` | 1 | 1 or 2 |
-| `direction` | `OMB_DIRECTION_AUTOMATIC` | [Who switches the direction](serial-line.md#who-switches-the-direction) of an RS-485 transceiver: the adapter, or nobody on RS-232. `OMB_DIRECTION_DRIVER`: the driver, with RTS. `OMB_DIRECTION_LIBRARY`: the library |
+| `mode` | `OMB_SERIAL_NORMAL` | The [mode in which the UART is used](serial-line.md#the-serial-mode): the ordinary UART mode, for RS-232 or an adapter that switches by itself. `OMB_SERIAL_RS485`: the RS-485 mode of the driver, with RTS. `OMB_SERIAL_RTS`: the library toggles RTS |
 | `rts_on_send` | `OMB_RTS_UNCHANGED` | The level of RTS while the port sends: `OMB_RTS_HIGH`, `OMB_RTS_LOW` |
 | `rts_before_ms`, `rts_after_ms` | as the driver has them, or 0 | Delays around the sent bytes |
-| `set_direction`, `direction_context` | none | Only for `OMB_DIRECTION_LIBRARY`: your function that switches in place of RTS |
+| `set_direction`, `direction_context` | none | Only for `OMB_SERIAL_RTS`: your function that switches in place of RTS |
 | `silence_us` | 3.5 characters, or 1750 above 19200 baud | The silence that ends a frame |
 | `piece_gap_ms` | 20 | The longest delay that the adapter or driver adds inside a frame |
 | `local_echo` | off | The line returns the sent bytes |
-| `ignores_baud` | off | The line is faster than the baud rate, as with simulators, `socat` and devices with a USB port of their own; only with `OMB_DIRECTION_AUTOMATIC` |
+| `ignores_baud` | off | The line is faster than the baud rate, as with simulators, `socat` and devices with a USB port of their own; only with `OMB_SERIAL_NORMAL` |
 
 ## `serial_zephyr.h`
 
@@ -203,7 +203,7 @@ The settings `baud`, `parity`, `stop_bits`, `silence_us` and `local_echo` are th
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `direction` | `OMB_DIRECTION_AUTOMATIC` | The library switches the direction with the two pins below. Without pins, the transceiver does it by itself. `OMB_DIRECTION_DRIVER`: the UART driver switches it |
+| `mode` | `OMB_SERIAL_NORMAL` | The ordinary UART mode. The library does not touch the direction, except that it drives the two pins below if you name them. `OMB_SERIAL_RS485`: the RS-485 mode of the UART driver |
 | `driver_enable`, `receiver_enable` | no pin | RS-485: the pins with which the library switches the transceiver |
 | `piece_gap_ms` | 0 | The longest delay that the UART adds inside a frame |
 

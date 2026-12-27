@@ -18,10 +18,7 @@ sed -i -E 's/\bomnimodbus_/omb_/g; s/\bOMNIMODBUS_/OMB_/g' *.c *.h
 |---|---|
 | `omb_tcp_client()`, `omb_tcp_server()` | `omb_tcp_client_init()`, `omb_tcp_server_init()` |
 | `omb_serial_linux()`, `omb_serial_zephyr()` | `omb_serial_linux_init()`, `omb_serial_zephyr_init()` |
-| `enum omb_serial_mode` and the member `mode` | `enum omb_direction` and the member `direction` |
-| `OMB_SERIAL_RS232` | `OMB_DIRECTION_AUTOMATIC` |
-| `OMB_SERIAL_RS485` | `OMB_DIRECTION_DRIVER` |
-| `OMB_SERIAL_RTS` | `OMB_DIRECTION_LIBRARY` |
+| `OMB_SERIAL_RS232` | `OMB_SERIAL_NORMAL` |
 | `omb_request_read()`, `omb_request_write_coils()`, `omb_request_write_registers()`, `omb_request_report_server_id()`, `omb_request_mask_write_register()`, `omb_request_write_read_registers()` | `omb_pdu_build_read()`, `omb_pdu_build_write_coils()`, `omb_pdu_build_write_registers()`, `omb_pdu_build_report_server_id()`, `omb_pdu_build_mask_write_register()`, `omb_pdu_build_write_read_registers()` |
 | `omb_reply_check()` | `omb_pdu_reply_check()` |
 | `omb_server_reply()` | `omb_pdu_answer()` |
@@ -34,10 +31,7 @@ Only the names changed, not what they do. With GNU sed, after the first command:
 ```sh
 sed -i -E '
 s/\bomb_(tcp_client|tcp_server|serial_linux|serial_zephyr)\b/omb_\1_init/g
-s/\benum omb_serial_mode\b/enum omb_direction/g
-s/\bOMB_SERIAL_RS232\b/OMB_DIRECTION_AUTOMATIC/g
-s/\bOMB_SERIAL_RS485\b/OMB_DIRECTION_DRIVER/g
-s/\bOMB_SERIAL_RTS\b/OMB_DIRECTION_LIBRARY/g
+s/\bOMB_SERIAL_RS232\b/OMB_SERIAL_NORMAL/g
 s/\bomb_request_(read|write_|report_|mask_)/omb_pdu_build_\1/g
 s/\bomb_reply_check\b/omb_pdu_reply_check/g
 s/\bomb_server_reply\b/omb_pdu_answer/g
@@ -45,8 +39,6 @@ s/\bstruct omb_address\b/struct omb_peer_address/g
 s/\benum omb_order\b/enum omb_byte_order/g
 s/\b(reply|message)_gap_ms\b/byte_gap_ms/g' *.c *.h
 ```
-
-Change the member `mode` of `struct omb_serial_settings` by hand, because the word is too common for a command.
 
 ### What keeps its name
 

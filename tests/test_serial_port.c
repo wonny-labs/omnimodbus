@@ -164,7 +164,7 @@ static void the_function_of_the_caller_switches_around_a_request(void)
 {
 	const struct omb_serial_settings settings = {.baud = 115200,
 						     .parity = OMB_PARITY_NONE,
-						     .direction = OMB_DIRECTION_LIBRARY,
+						     .mode = OMB_SERIAL_RTS,
 						     .rts_before_ms = 20U,
 						     .rts_after_ms = 20U,
 						     .set_direction = count_direction,
@@ -463,8 +463,8 @@ static void a_second_program_cannot_open_the_port(void)
 static void what_the_driver_cannot_do_is_not_supported(void)
 {
 	static const struct omb_serial_settings switching[] = {
-		{.parity = OMB_PARITY_NONE, .direction = OMB_DIRECTION_DRIVER},
-		{.parity = OMB_PARITY_NONE, .direction = OMB_DIRECTION_LIBRARY},
+		{.parity = OMB_PARITY_NONE, .mode = OMB_SERIAL_RS485},
+		{.parity = OMB_PARITY_NONE, .mode = OMB_SERIAL_RTS},
 	};
 
 	pty_open(&pty);
@@ -628,14 +628,14 @@ static void wrong_arguments_are_refused(void)
 	static const struct omb_serial_settings wrong[] = {
 		{.stop_bits = 3U},
 		{.parity = (enum omb_parity)3},
-		{.direction = (enum omb_direction)3},
+		{.mode = (enum omb_serial_mode)3},
 		/* Nobody would call the function. */
 		{.set_direction = count_direction},
-		{.direction = OMB_DIRECTION_DRIVER, .set_direction = count_direction},
+		{.mode = OMB_SERIAL_RS485, .set_direction = count_direction},
 		{.rts_on_send = (enum omb_rts_level)3},
 		{.piece_gap_ms = UINT32_MAX / 1000U + 1U},
-		{.direction = OMB_DIRECTION_DRIVER, .ignores_baud = true},
-		{.direction = OMB_DIRECTION_LIBRARY, .ignores_baud = true},
+		{.mode = OMB_SERIAL_RS485, .ignores_baud = true},
+		{.mode = OMB_SERIAL_RTS, .ignores_baud = true},
 	};
 
 	CHECK_INT(omb_serial_linux_init(NULL, "/dev/none", NULL), OMB_ERROR_ARGUMENT);

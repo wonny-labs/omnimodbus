@@ -485,7 +485,7 @@ static void the_line_is_free_only_after_the_delays_of_rts(void)
 
 static void the_driver_switches_an_rs485_line(void)
 {
-	struct omb_serial_settings settings = {.direction = OMB_DIRECTION_DRIVER};
+	struct omb_serial_settings settings = {.mode = OMB_SERIAL_RS485};
 
 	begin();
 	CHECK_INT(open_with(&settings), OMB_OK);
@@ -520,7 +520,7 @@ static void the_driver_keeps_what_the_caller_does_not_set(void)
 	driver.rs485.flags = SER_RS485_RTS_AFTER_SEND | SER_RS485_TERMINATE_BUS;
 	driver.rs485.delay_rts_before_send = 1U;
 	CHECK_INT(open_with(&(const struct omb_serial_settings){
-			  .direction = OMB_DIRECTION_DRIVER}),
+			  .mode = OMB_SERIAL_RS485}),
 		  OMB_OK);
 	CHECK_INT(driver.rs485.flags & SWITCH_FLAGS, SER_RS485_RTS_AFTER_SEND);
 	CHECK((driver.rs485.flags & SER_RS485_TERMINATE_BUS) != 0U);
@@ -537,7 +537,7 @@ static void the_driver_keeps_what_the_caller_does_not_set(void)
 static void a_driver_without_rs485_is_not_supported(void)
 {
 	static const int errors[] = {ENOTTY, EINVAL, ENOSYS, EOPNOTSUPP};
-	const struct omb_serial_settings settings = {.direction = OMB_DIRECTION_DRIVER};
+	const struct omb_serial_settings settings = {.mode = OMB_SERIAL_RS485};
 
 	for (size_t i = 0U; i < sizeof(errors) / sizeof(errors[0]); i++) {
 		begin();
@@ -560,14 +560,14 @@ static void a_driver_with_another_level_is_not_supported(void)
 	begin();
 	driver.rs485_refused = SER_RS485_RTS_AFTER_SEND;
 	CHECK_INT(open_with(&(const struct omb_serial_settings){
-			  .direction = OMB_DIRECTION_DRIVER, .rts_on_send = OMB_RTS_LOW}),
+			  .mode = OMB_SERIAL_RS485, .rts_on_send = OMB_RTS_LOW}),
 		  OMB_ERROR_NOT_SUPPORTED);
 }
 
 /* A shorter delay would cut off the end of a request. */
 static void a_driver_with_a_shorter_delay_is_not_supported(void)
 {
-	struct omb_serial_settings settings = {.direction = OMB_DIRECTION_DRIVER,
+	struct omb_serial_settings settings = {.mode = OMB_SERIAL_RS485,
 					       .rts_after_ms = 101U};
 
 	begin();
