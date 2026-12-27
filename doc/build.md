@@ -109,7 +109,7 @@ cmake -G Ninja -S examples/tcp_server/zephyr -B build-board \
 cmake --build build-board
 ```
 
-- **Flash outside the container.** It has no access to a USB debug probe and no program for one. On your computer, give `build-board/zephyr/zephyr.hex` to the program of your probe. `west flash` does not work there with this build folder, because the folder holds paths of the container.
+- **Flash outside the container.** It has no access to a USB debug probe and no program for one. On your computer, give `build-board/zephyr/zephyr.elf` to the program of your probe. `west flash` does not work there with this build folder, because the folder holds paths of the container.
 - **Build folders:** CMake refuses a build folder that was made at another path. Use one name in the container and another outside, for example `build-container`.
-- **Clang** is not in the container, to keep it small; CI tests with it. To add it, put `clang` in the list of packages in the Dockerfile.
+- **Clang** is not in the container, to keep it small; CI tests with it. To add it, put `clang` and `libclang-rt-dev` in the list of packages in the Dockerfile.
 - **Tested** on GitHub, on Linux with x86-64 and with 64-bit Arm. A Mac with Apple silicon runs the same 64-bit Arm container, but this was not tried on a Mac.

@@ -68,9 +68,6 @@ jobs:
       - name: Linux tests with sanitizers
         run: in-container sh scripts/test-linux.sh -s
 
-      - name: Zephyr tests
-        run: in-container sh scripts/test-zephyr.sh
-
       # The serial examples have no overlay for this board. The one for the FRDM-K64F fits, because it
       # names only the Arduino connector, which both boards have.
       - name: Examples for the MIMXRT1060-EVKB
@@ -84,8 +81,11 @@ jobs:
               cmake -G Ninja -S examples/$example/zephyr -B build-board/$example \
                 -DBOARD=mimxrt1060_evk@B/mimxrt1062/qspi -DZEPHYR_EXTRA_MODULES=\"\$PWD\" $overlay
               cmake --build build-board/$example
-              ls -l build-board/$example/zephyr/zephyr.hex"
+              ls -l build-board/$example/zephyr/zephyr.elf"
           done
+
+      - name: Zephyr tests
+        run: in-container sh scripts/test-zephyr.sh
 
       # In a folder of its own, because this tool mounts the repository at another path.
       - name: The same with the tool for development containers
