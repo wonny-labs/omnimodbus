@@ -269,7 +269,7 @@ static void reserve_port(struct omb_serial *serial)
 	int reserved = 0;
 
 #ifdef TIOCGEXCL
-	if (ioctl(serial->entry.fd, TIOCGEXCL, &reserved) != 0) {
+	if (ioctl(serial->entry.fd, IOCTL_REQUEST(TIOCGEXCL), &reserved) != 0) {
 		reserved = 0;
 	}
 #endif

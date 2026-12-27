@@ -132,7 +132,7 @@ static int fake_ioctl(int descriptor, unsigned long request, ...)
 	argument = va_arg(arguments, void *);
 	va_end(arguments);
 #ifdef TIOCGEXCL
-	if (request == (unsigned long)TIOCGEXCL) {
+	if (request == (unsigned long)IOCTL_REQUEST(TIOCGEXCL)) {
 		*(int *)argument = driver.exclusive ? 1 : 0;
 		return 0;
 	}
