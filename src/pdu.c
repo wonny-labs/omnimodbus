@@ -13,7 +13,6 @@
 
 #define ADDRESS_COUNT          65536U
 #define EXCEPTION_REPLY_LENGTH 2U
-#define EXCEPTION_CODE_MAX     0x0BU
 #define COIL_ON                0xFF00U
 #define COIL_OFF               0x0000U
 
@@ -299,11 +298,10 @@ struct exchange {
 	size_t reply_length;
 };
 
-/* What the client gets for the result that a callback returned. */
+/* What the client gets for the result that a callback returned. An exception has one byte for it. */
 static enum omb_result callback_result(enum omb_result result)
 {
-	return (unsigned int)result <= EXCEPTION_CODE_MAX ? result
-							  : OMB_SERVER_DEVICE_FAILURE;
+	return (unsigned int)result <= UINT8_MAX ? result : OMB_SERVER_DEVICE_FAILURE;
 }
 
 static enum omb_result serve_read_bits(struct exchange *exchange,
@@ -604,7 +602,7 @@ static enum omb_result serve_other_function(struct exchange *exchange)
 	}
 	if (length == EXCEPTION_REPLY_LENGTH &&
 	    reply[0] == (function | OMB_EXCEPTION_FLAG) && reply[1] != 0U) {
-		return callback_result((enum omb_result)reply[1]);
+		return (enum omb_result)reply[1];
 	}
 	if (length > OMB_PDU_MAX || reply[0] != function) {
 		return OMB_SERVER_DEVICE_FAILURE;

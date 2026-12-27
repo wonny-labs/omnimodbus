@@ -186,8 +186,8 @@ struct omb_access {
  *
  * The read and write callbacks return a result:
  *   OMB_OK           the access is done; a read has filled the whole buffer
- *   1 to 0x0B        the client gets this exception as it is, also 7 and 9, which APS 7 does not
- *                    define; a read buffer is ignored
+ *   1 to 0xFF        the client gets this exception as it is, also a code that APS 7 does not
+ *                    define, which only its manual explains; a read buffer is ignored
  *   any other        the client gets exception 4 (server device failure), also for an error of this
  *                    library, such as that of a client that the callback uses
  * A write callback that does not return OMB_OK must not have stored any part of this write.
@@ -226,9 +226,8 @@ struct omb_server_callbacks {
 	 * whole request PDU, checks its length itself, writes the whole reply PDU, which starts
 	 * with the function code, and returns its length, or 0 for exception 1. To refuse with
 	 * another exception, it writes the function code with OMB_EXCEPTION_FLAG and an
-	 * exception code from 1 to 0x0B, and returns 2. The client gets exception 4 for any other
-	 * exception code, and for a reply that is longer than reply_size or has another function
-	 * code. */
+	 * exception code from 1 to 0xFF, and returns 2. The client gets exception 4 for exception
+	 * code 0, and for a reply that is longer than reply_size or has another function code. */
 	size_t (*other_function)(const struct omb_access *access, const uint8_t *request,
 				 size_t request_length, uint8_t *reply, size_t reply_size);
 };

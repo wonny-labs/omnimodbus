@@ -355,7 +355,7 @@ It runs in the thread that calls `step`, once for each frame: when the transport
 
 ### Results
 
-One type for all calls, `enum omb_result`. 0 is success, 1 to 0xFF is the exception from the other side, and the library's own errors start at 0x100. The client hands on every exception code but 0, because devices also use codes that the specification does not define (*project-specific*). A server of this library sends only 1 to 0x0B.
+One type for all calls, `enum omb_result`. 0 is success, 1 to 0xFF is the exception from the other side, and the library's own errors start at 0x100. Client and server hand on every exception code but 0, because devices also use codes that the specification does not define; its section 7 lists the codes and does not forbid others (*project-specific*). A callback can so pass on the exception of a device unchanged. Rejected: exception 4 in place of an unknown code, because the cause is lost.
 
 | Value | Name | Meaning |
 |---|---|---|
