@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Runs scripts/test-linux.sh with GCC and with Clang, each without and with sanitizers, and with
-# libmodbus and pymodbus for the interop tests; then the tests with threads under ThreadSanitizer.
+# libmodbus and pymodbus for the interop tests; then the tests as C17, because a program that uses the
+# library may build it so, and the tests with threads under ThreadSanitizer.
 # platforms.yml has 32-bit Arm and musl, and fuzz.yml the long fuzzing. Zephyr is not tested here.
 name: CI
 
@@ -47,6 +48,13 @@ jobs:
 
       - name: Clang with sanitizers
         run: CC=clang CXX=clang++ sh scripts/test-linux.sh -s build-clang-sanitizers
+
+      - name: GCC as C17
+        run: |
+          cmake -S . -B build-c17 -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_STANDARD=17 -DCMAKE_C_EXTENSIONS=OFF
+          cmake --build build-c17 --parallel
+          ctest --test-dir build-c17 --output-on-failure --no-tests=error
 
       - name: Threads with ThreadSanitizer
         run: |
