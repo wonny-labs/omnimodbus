@@ -18,7 +18,7 @@ In the first four, the Modbus part is the same source for both systems and for b
 
 ## Copy an example into your project
 
-An example needs more files than its own folder has. Copy them together and keep the folders, because the sources include each other with paths such as `../arguments.h`.
+Most examples need files from outside their own folder. Copy the files of a row together and keep the folders, because the sources include each other with paths such as `../arguments.h`. The paths in the table start at `examples/`.
 
 | Example | Files for Linux | Files for Zephyr |
 |---|---|---|
@@ -28,6 +28,6 @@ An example needs more files than its own folder has. Copy them together and keep
 | `rtu_slave` | `rtu_slave/linux.c`, `tcp_server/server.c`, `tcp_server/server.h` | `rtu_slave/zephyr/`, `tcp_server/server.c`, `tcp_server/server.h` |
 | `requests`, `monitor`, `machine` | `linux.c` of its folder, `arguments.h` | – |
 
-For Linux, list the `.c` files of the row in `add_executable()` of the [`CMakeLists.txt` of the first program](../README.md#your-first-program).
+For Linux, list the `.c` files of the row, in place of `main.c`, in `add_executable()` of the [`CMakeLists.txt` of the first program](../README.md#your-first-program).
 
 **Modbus has no login and no encryption.** Run the servers only on a protected network. The clients, except `monitor`, can change the registers of a device.

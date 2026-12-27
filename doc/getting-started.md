@@ -2,13 +2,7 @@
 
 For a developer who wants to see the library work before writing a program. This page runs the [examples](../examples/README.md), on Linux and on Zephyr. After it, [write a client](client.md) or [a server](server.md) of your own.
 
-All commands run in the folder of the library. First build it for Linux, as in the [quick start](../README.md#quick-start-on-linux); the programs are then in `build/`. The same build makes the tests. To run them:
-
-```sh
-ctest --test-dir build
-```
-
-It shows the result of each test. At the end it says how many of them passed, and it names those that failed. [Test OmniModbus](testing.md) says more.
+All commands run in the folder of the library. First build it for Linux, as in the [quick start](../README.md#quick-start-on-linux); the programs are then in `build/`. The quick start also runs the tests; [Test OmniModbus](testing.md) says more.
 
 Without the tools on your computer, use the [development container](build.md#development-container).
 

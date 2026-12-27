@@ -144,6 +144,8 @@ build/my_program
 - the port `OMB_TCP_PORT` to `1502`;
 - the first register `100` to `10`, because the example server has only the addresses 0 to 99.
 
+With a freshly started example server, the program then prints `100 110`.
+
 ## Where to read next
 
 | You want to | Read |
