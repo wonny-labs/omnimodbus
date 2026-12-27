@@ -24,6 +24,7 @@
 #include <unistd.h>
 #ifdef __linux__
 #include <linux/serial.h>
+#include "../src/serial_linux_baud.h"
 #endif
 
 /* The driver */
