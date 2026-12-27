@@ -141,7 +141,7 @@ void note_closed(void *context, const struct omb_address *peer, enum omb_result 
 	machine->client_lost = true;
 }
 
-/* After each omb_server_run() */
+/* After each omb_server_run(), and after omb_server_close() */
 void look_at_clients(const struct omb_server *server, size_t connection_count,
 		     struct machine *machine)
 {

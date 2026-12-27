@@ -116,7 +116,10 @@ struct omb_server_settings {
 	 * OMB_ERROR_SYSTEM: a system call failed; see omb_transport.system_error.
 	 *
 	 * A client that goes without a word, for example with its cable cut, is noticed only by idle_ms
-	 * or by the keep-alive of the system. */
+	 * or by the keep-alive of the system.
+	 *
+	 * The function must not call this server, also not omb_server_close(). It is called outside
+	 * begin and end below: if other threads use the data that it changes, it takes their lock. */
 	void (*closed)(void *context, const struct omb_address *peer, enum omb_result reason);
 	/* Called before and after the callbacks of one request, always in pairs. The place for a lock,
 	 * if other threads use the same data: no other thread then sees half of a write. */
@@ -179,9 +182,9 @@ enum omb_result omb_server_open(struct omb_server *server,
 				const struct omb_server_settings *settings);
 
 /* Closes all connections and stops listening, or closes the serial port. A reply that is not sent
- * yet is lost, and one that a serial line still sends is cut off. Allowed at any time, also on a
- * server that is zero-initialised or closed. The server can then be opened again, on the same
- * transport too. */
+ * yet is lost, and one that a serial line still sends is cut off. closed() is called for each
+ * connected client. Allowed at any time, also on a server that is zero-initialised or closed. The
+ * server can then be opened again, on the same transport too. */
 void omb_server_close(struct omb_server *server);
 
 /* Waits until there is something to do, but at most wait_ms, and then does one step. Call it in a
