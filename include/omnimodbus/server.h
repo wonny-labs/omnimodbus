@@ -5,13 +5,13 @@
  * A Modbus server on a transport: a TCP server with tcp.h, which serves several clients at the same
  * time in one thread, or a slave on a serial line with serial_linux.h or serial_zephyr.h. There are
  * two forms:
- *   - blocking: omnimodbus_server_run() in a loop;
- *   - steps: omnimodbus_server_step(), which never waits, for a program with its own event loop.
+ *   - blocking: omb_server_run() in a loop;
+ *   - steps: omb_server_step(), which never waits, for a program with its own event loop.
  *     On Zephyr, tcp.h and serial_zephyr.h each name an exception to every "never waits" of this
  *     file.
  *
- * The data are either arrays, with omnimodbus_table_callbacks below, or come from your own
- * functions; see struct omnimodbus_server_callbacks in pdu.h.
+ * The data are either arrays, with omb_table_callbacks below, or come from your own
+ * functions; see struct omb_server_callbacks in pdu.h.
  *
  * Modbus has no login and no encryption: everyone who reaches the server can read and write its
  * data. Use it only on a protected network or line.
@@ -19,8 +19,8 @@
  * One server belongs to one thread at a time. It allocates nothing. The calls may change with each
  * 0.x release.
  */
-#ifndef OMNIMODBUS_SERVER_H_
-#define OMNIMODBUS_SERVER_H_
+#ifndef OMB_SERVER_H_
+#define OMB_SERVER_H_
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -36,25 +36,25 @@ extern "C" {
 #endif
 
 /* What a connection has received and not used yet. The members are private. */
-union omnimodbus_server_input {
-	struct omnimodbus_tcp_decoder decoder; /* TCP: one message */
+union omb_server_input {
+	struct omb_tcp_decoder decoder; /* TCP: one message */
 	/* Serial line: the longest frame, and a short request behind it. */
-	uint8_t line[OMNIMODBUS_RTU_FRAME_MAX + 8U];
+	uint8_t line[OMB_RTU_FRAME_MAX + 8U];
 };
 
 /* The place for one client, or for the serial line. The members are private. */
-struct omnimodbus_server_connection {
+struct omb_server_connection {
 	int phase;
-	struct omnimodbus_address peer;
-	union omnimodbus_server_input input;
+	struct omb_address peer;
+	union omb_server_input input;
 	bool in_message; /* the decoder holds the first part of a frame */
 	uint64_t message_start_us;
 	uint64_t last_byte_us;
 	uint64_t idle_since_us;
-	uint8_t reply[OMNIMODBUS_TCP_FRAME_MAX];
+	uint8_t reply[OMB_TCP_FRAME_MAX];
 	size_t reply_length;
 	size_t sent;
-	uint64_t deadline_us; /* OMNIMODBUS_NEVER: none */
+	uint64_t deadline_us; /* OMB_NEVER: none */
 
 	/* Serial line only. */
 	size_t line_length; /* bytes in input.line */
@@ -68,20 +68,20 @@ struct omnimodbus_server_connection {
 /* Initialise it with zeros and by member name: 0 always means the default. Times are in
  * milliseconds. All functions run in the thread that calls the server, and must not call the same
  * server. */
-struct omnimodbus_server_settings {
+struct omb_server_settings {
 	/* Needed: the data, and the memory for the clients. As many clients as there are connections
 	 * can be connected at the same time. A serial line uses only the first one. */
-	const struct omnimodbus_server_callbacks *callbacks;
-	/* For the callbacks and for the three functions below. omnimodbus_table_callbacks need
-	 * their struct omnimodbus_tables here; your own functions may do with NULL. */
+	const struct omb_server_callbacks *callbacks;
+	/* For the callbacks and for the three functions below. omb_table_callbacks need
+	 * their struct omb_tables here; your own functions may do with NULL. */
 	void *context;
-	struct omnimodbus_server_connection *connections;
+	struct omb_server_connection *connections;
 	size_t connection_count;
 
 	/* Serial line, and needed there: the unit of this slave, 1 to unit_max. A TCP server answers
 	 * every unit; the callbacks see which. */
 	uint8_t unit;
-	/* Serial line: the highest unit that this slave may have: 247, OMNIMODBUS_RTU_UNIT_MAX. A
+	/* Serial line: the highest unit that this slave may have: 247, OMB_RTU_UNIT_MAX. A
 	 * higher one, up to 255, is only for a line on which units from 248 to 255 are in use against
 	 * the specification, which reserves them (MSL 2.2). */
 	uint8_t unit_max;
@@ -105,7 +105,7 @@ struct omnimodbus_server_settings {
 
 	/* TCP: whether a new client may connect. Refuse it by its address, before anything is read from
 	 * it: return false. Without this function, every client may. */
-	bool (*accept)(void *context, const struct omnimodbus_address *peer);
+	bool (*accept)(void *context, const struct omb_address *peer);
 	/* Called before and after the callbacks of one request, always in pairs. The place for a lock,
 	 * if other threads use the same data: no other thread then sees half of a write. */
 	void (*begin)(void *context);
@@ -122,7 +122,7 @@ struct omnimodbus_server_settings {
 	 * the next two.
 	 *
 	 * On a serial line, for the driver to send the reply, in addition to the time of its bytes.
-	 * Then the port is closed, and the server ends with OMNIMODBUS_ERROR_TIMEOUT: the driver is
+	 * Then the port is closed, and the server ends with OMB_ERROR_TIMEOUT: the driver is
 	 * stuck, or the program did not step for that long after a reply began, so that nobody can
 	 * tell. */
 	uint32_t send_ms;
@@ -135,14 +135,14 @@ struct omnimodbus_server_settings {
 
 	/* Gets each frame that is received, dropped or sent. The channel of the event is the index of
 	 * the connection, 0 on a serial line. */
-	void (*trace)(void *context, const struct omnimodbus_trace_event *event);
+	void (*trace)(void *context, const struct omb_trace_event *event);
 	void *trace_context;
 };
 
 /* The members are private. */
-struct omnimodbus_server {
-	struct omnimodbus_transport *transport; /* NULL: not open */
-	struct omnimodbus_server_settings settings;
+struct omb_server {
+	struct omb_transport *transport; /* NULL: not open */
+	struct omb_server_settings settings;
 	bool listening;
 	size_t first; /* the connection with which the next step begins */
 	uint32_t pause_ms;        /* before it looks for new clients again; 0: no pause */
@@ -151,65 +151,65 @@ struct omnimodbus_server {
 
 /* Starts to listen, or opens the serial port, and never waits. The server must be zero-initialised or
  * closed. The settings are copied; what they point to, and the transport, must stay in place until
- * omnimodbus_server_close(). Until then, the transport serves only this server, also when the port is
+ * omb_server_close(). Until then, the transport serves only this server, also when the port is
  * lost.
  *
- * Returns OMNIMODBUS_OK; OMNIMODBUS_ERROR_ARGUMENT, also when the transport is that of a TCP client
+ * Returns OMB_OK; OMB_ERROR_ARGUMENT, also when the transport is that of a TCP client
  * or has fewer channels than the server has connections, or when the unit for a serial line is not
- * valid; or OMNIMODBUS_ERROR_SYSTEM, for example when another program uses the TCP port, when there
+ * valid; or OMB_ERROR_SYSTEM, for example when another program uses the TCP port, when there
  * is no such serial port, or when there are more entries than the system lets one call of poll()
- * take; see omnimodbus_transport.system_error. OMNIMODBUS_ERROR_NOT_SUPPORTED: the driver of the
+ * take; see omb_transport.system_error. OMB_ERROR_NOT_SUPPORTED: the driver of the
  * serial port cannot do what its settings ask for. After an error the server is closed, with one
  * exception: if it is open already, or the transport serves another server or a master, the result is
- * OMNIMODBUS_ERROR_ARGUMENT and the open one goes on. */
-enum omnimodbus_result omnimodbus_server_open(struct omnimodbus_server *server,
-					      struct omnimodbus_transport *transport,
-					      const struct omnimodbus_server_settings *settings);
+ * OMB_ERROR_ARGUMENT and the open one goes on. */
+enum omb_result omb_server_open(struct omb_server *server,
+				struct omb_transport *transport,
+				const struct omb_server_settings *settings);
 
 /* Closes all connections and stops listening, or closes the serial port. A reply that is not sent
  * yet is lost, and one that a serial line still sends is cut off. Allowed at any time, also on a
  * server that is zero-initialised or closed. The server can then be opened again, on the same
  * transport too. */
-void omnimodbus_server_close(struct omnimodbus_server *server);
+void omb_server_close(struct omb_server *server);
 
 /* Waits until there is something to do, but at most wait_ms, and then does one step. Call it in a
- * loop. The results are those of omnimodbus_server_step(). */
-enum omnimodbus_result omnimodbus_server_run(struct omnimodbus_server *server, uint32_t wait_ms);
+ * loop. The results are those of omb_server_step(). */
+enum omb_result omb_server_run(struct omb_server *server, uint32_t wait_ms);
 
 /* Serves what has arrived, without waiting: at most one request of each client, and one new client.
  *
- * Returns OMNIMODBUS_OK. A fault of a client only closes its connection, and damaged bytes on a
+ * Returns OMB_OK. A fault of a client only closes its connection, and damaged bytes on a
  * serial line are only dropped. Any other result means that the server cannot get new clients or
- * requests any more: OMNIMODBUS_ERROR_SYSTEM, see omnimodbus_transport.system_error; on a serial
- * line also OMNIMODBUS_ERROR_TIMEOUT, when a reply did not leave within send_ms, and
- * OMNIMODBUS_ERROR_CLOSED in each step after such a fault; or OMNIMODBUS_ERROR_ARGUMENT, because
+ * requests any more: OMB_ERROR_SYSTEM, see omb_transport.system_error; on a serial
+ * line also OMB_ERROR_TIMEOUT, when a reply did not leave within send_ms, and
+ * OMB_ERROR_CLOSED in each step after such a fault; or OMB_ERROR_ARGUMENT, because
  * the server is not open. Then close it. It can be opened again.
  *
  * Step again when the transport has something to receive or send, for which tcp.h and the serial
  * headers fill the entries of poll(), and at the latest at the deadline. On a serial line, a step
  * that comes much later than that finds requests that are too old to answer; see request_age_ms. */
-enum omnimodbus_result omnimodbus_server_step(struct omnimodbus_server *server);
+enum omb_result omb_server_step(struct omb_server *server);
 
 /* When to step at the latest, on the clock now_us() of the transport. It may be in the past.
- * OMNIMODBUS_NEVER if only a client can give the server something to do. A slave on Linux asks for
+ * OMB_NEVER if only a client can give the server something to do. A slave on Linux asks for
  * a step at least every half of request_age_ms, also on a quiet line. */
-uint64_t omnimodbus_server_deadline(const struct omnimodbus_server *server);
+uint64_t omb_server_deadline(const struct omb_server *server);
 
 /* Data in arrays. The first member of the array has the address start; a request for an address
  * outside gets exception 2 (illegal data address). A table with a count of 0 does not exist: a
  * valid request for it gets exception 1 (illegal function). In both cases, a wrong quantity, such as
  * 0, gets exception 3 (illegal data value). A refused request changes nothing. */
 
-struct omnimodbus_bit_table {
+struct omb_bit_table {
 	/* Eight bits in a byte, the lowest address in bit 0 of the first byte:
-	 * OMNIMODBUS_BITS_TO_BYTES(count) bytes. See omnimodbus_get_bit() and omnimodbus_set_bit()
+	 * OMB_BITS_TO_BYTES(count) bytes. See omb_get_bit() and omb_set_bit()
 	 * in convert.h. */
 	uint8_t *bits;
 	uint16_t start;
 	uint32_t count; /* of bits */
 };
 
-struct omnimodbus_register_table {
+struct omb_register_table {
 	uint16_t *registers;
 	uint16_t start;
 	uint32_t count;
@@ -217,21 +217,21 @@ struct omnimodbus_register_table {
 
 /* Initialise it with zeros and by member name. A client can write only coils and holding
  * registers. */
-struct omnimodbus_tables {
-	struct omnimodbus_bit_table coils;
-	struct omnimodbus_bit_table discrete_inputs;
-	struct omnimodbus_register_table holding_registers;
-	struct omnimodbus_register_table input_registers;
+struct omb_tables {
+	struct omb_bit_table coils;
+	struct omb_bit_table discrete_inputs;
+	struct omb_register_table holding_registers;
+	struct omb_register_table input_registers;
 };
 
-/* The callbacks for these arrays. The context in the settings is the struct omnimodbus_tables, and
+/* The callbacks for these arrays. The context in the settings is the struct omb_tables, and
  * must not be NULL. They serve every unit, and codes 1 to 6, 15, 16, 22 and 23. To add a code, copy
- * the structure and set another member of the copy; its function gets the struct omnimodbus_tables
+ * the structure and set another member of the copy; its function gets the struct omb_tables
  * as its context, too. */
-extern const struct omnimodbus_server_callbacks omnimodbus_table_callbacks;
+extern const struct omb_server_callbacks omb_table_callbacks;
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* OMNIMODBUS_SERVER_H_ */
+#endif /* OMB_SERVER_H_ */

@@ -19,10 +19,10 @@
 #define CONNECTIONS 3U
 #define ENTRIES     (CONNECTIONS + 1U)
 
-extern struct omnimodbus_tcp server_tcp;
-extern struct omnimodbus_server server;
-extern struct omnimodbus_tcp client_tcp;
-extern struct omnimodbus_client client;
+extern struct omb_tcp server_tcp;
+extern struct omb_server server;
+extern struct omb_tcp client_tcp;
+extern struct omb_client client;
 
 uint64_t now_us(void);
 
@@ -32,7 +32,7 @@ void open_server(const char *address, uint16_t port);
 void settle(void);
 
 /* The client of the library asks the server for a register. The result is that of the client. */
-enum omnimodbus_result ask(uint16_t address, uint16_t *value);
+enum omb_result ask(uint16_t address, uint16_t *value);
 
 /* A plain socket that is connected to the port of the server. */
 int connect_here(void);

@@ -19,8 +19,8 @@
 BUILD_ASSERT(CONFIG_SYS_CLOCK_TICKS_PER_SEC == 1000000U / TICK_US);
 BUILD_ASSERT(CONFIG_OMNIMODBUS_SERIAL_BUFFER_SIZE < 255, "an echo must not fit into the ring");
 
-static struct omnimodbus_serial serial;
-static const struct omnimodbus_serial_settings settings = {
+static struct omb_serial serial;
+static const struct omb_serial_settings settings = {
 	.baud = 460800U,
 	.driver_enable = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), driver_enable_gpios),
 };
@@ -32,8 +32,8 @@ static void before(void *fixture)
 	line_reset();
 	line_driver.fast_character_us = CHARACTER_US;
 	line_driver.can_complete = false;
-	zassert_equal(omnimodbus_serial_zephyr(&serial, line_uart, &settings), OMNIMODBUS_OK);
-	zassert_equal(serial.transport.ops->open(&serial), OMNIMODBUS_OK);
+	zassert_equal(omb_serial_zephyr(&serial, line_uart, &settings), OMB_OK);
+	zassert_equal(serial.transport.ops->open(&serial), OMB_OK);
 }
 
 static void after(void *fixture)
@@ -57,7 +57,7 @@ static int32_t send(size_t length, uint32_t after_tick_us)
 	}
 	k_busy_wait(after_tick_us);
 	zassert_equal(serial.transport.ops->send(&serial, 0U, frame, length, &count),
-		      OMNIMODBUS_OK);
+		      OMB_OK);
 	zassert_equal(count, length);
 	start = k_cycle_get_32();
 	while (gpio_emul_output_get_dt(&settings.driver_enable) == 1) {
@@ -115,10 +115,10 @@ ZTEST(ticks, test_uart_does_not_send_and_the_driver_calls)
 	line_driver.calls_until_disabled = true;
 	line_driver.stuck = true;
 	zassert_equal(serial.transport.ops->send(&serial, 0U, frame, sizeof(frame), &count),
-		      OMNIMODBUS_OK);
+		      OMB_OK);
 	zassert_true(k_uptime_get() - start_ms < 50);
 	zassert_equal(serial.transport.ops->send(&serial, 0U, frame, sizeof(frame), &count),
-		      OMNIMODBUS_ERROR_SYSTEM);
+		      OMB_ERROR_SYSTEM);
 	zassert_equal(serial.transport.system_error, EIO);
 }
 
@@ -145,7 +145,7 @@ static unsigned int runs_while_sending(size_t length)
 	size_t count = 0U;
 
 	zassert_equal(serial.transport.ops->send(&serial, 0U, frame, length, &count),
-		      OMNIMODBUS_OK);
+		      OMB_OK);
 	zassert_equal(count, length);
 	return other_runs - runs;
 }
@@ -154,8 +154,8 @@ static unsigned int runs_while_sending(size_t length)
 ZTEST(ticks, test_other_threads_run_while_the_driver_calls)
 {
 	const int priority = k_thread_priority_get(k_current_get());
-	const struct omnimodbus_transport_ops *ops = serial.transport.ops;
-	struct omnimodbus_received received;
+	const struct omb_transport_ops *ops = serial.transport.ops;
+	struct omb_received received;
 	uint8_t bytes[sizeof(frame)];
 	unsigned int runs[2];
 
@@ -177,16 +177,16 @@ ZTEST(ticks, test_other_threads_run_while_the_driver_calls)
 	k_msleep(20);
 	zassert_true(ops->sent(&serial, 0U));
 	zassert_false(line_fast_gap());
-	zassert_equal(ops->receive(&serial, 0U, bytes, sizeof(bytes), &received), OMNIMODBUS_OK);
+	zassert_equal(ops->receive(&serial, 0U, bytes, sizeof(bytes), &received), OMB_OK);
 	zassert_equal(received.count, 100U, "%zu bytes", received.count);
 	zassert_false(received.damaged);
 	zassert_mem_equal(bytes, frame, 100U);
 	/* The echo of a longer frame does not fit, because this thread cannot take it in time. */
 	(void)runs_while_sending(sizeof(frame));
 	k_msleep(20);
-	zassert_equal(ops->receive(&serial, 0U, bytes, sizeof(bytes), &received), OMNIMODBUS_OK);
+	zassert_equal(ops->receive(&serial, 0U, bytes, sizeof(bytes), &received), OMB_OK);
 	zassert_equal(received.count, CONFIG_OMNIMODBUS_SERIAL_BUFFER_SIZE);
-	zassert_equal(ops->receive(&serial, 0U, bytes, sizeof(bytes), &received), OMNIMODBUS_OK);
+	zassert_equal(ops->receive(&serial, 0U, bytes, sizeof(bytes), &received), OMB_OK);
 	zassert_true(received.damaged);
 	k_thread_abort(&other_thread);
 	k_thread_priority_set(k_current_get(), priority);

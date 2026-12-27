@@ -56,33 +56,33 @@ Offer both forms from one core (*project-specific*):
 
 | Form | Call | Use |
 |---|---|---|
-| Blocking | `omnimodbus_read_holding_registers()` and the like; `omnimodbus_server_run(server, wait_ms)` | A program or thread that does only this |
-| Step | `omnimodbus_client_start()`, `omnimodbus_client_step()`, `omnimodbus_server_step()` | An event loop, or several instances in one thread |
+| Blocking | `omb_read_holding_registers()` and the like; `omb_server_run(server, wait_ms)` | A program or thread that does only this |
+| Step | `omb_client_start()`, `omb_client_step()`, `omb_server_step()` | An event loop, or several instances in one thread |
 
 A blocking call is: start, then step and wait in turn until the result is there. **Recommendation for users:** the blocking form, with one thread for each serial line and one for each TCP server.
 
 - `step` never waits, with two exceptions on Zephyr: TCP (section 5, "Zephyr's own network") and a serial line with some UART drivers (section 6, "Drivers that call the handler in a loop"). It takes what has arrived, sends what fits, checks the time limits and returns.
 - A step does a limited amount of work, so that no peer can hold it: at most one new client, and one request for each connection; for a client, at most 16 messages, so it finds the reply behind at most 15 others. The next step starts with the next connection. What is left makes the next wait return at once.
 - The time is a 64-bit count of microseconds from a clock that never goes back. It does not wrap, so no comparison needs care.
-- Apart from these, only the lookup of a host name waits. It happens once, in `omnimodbus_tcp_client()`. A reconnect uses the addresses that it found; otherwise a step could wait.
+- Apart from these, only the lookup of a host name waits. It happens once, in `omb_tcp_client()`. A reconnect uses the addresses that it found; otherwise a step could wait.
 
 **Names and the heap (QUA-4).** A numeric address is read with `inet_pton()` (*standard*), which needs neither the heap nor a lookup. For a name, Linux uses `getaddrinfo()`, which the requirement allows; the system sets its time limit. On Zephyr, `getaddrinfo()` takes its result from `calloc()`, so the library uses the resolver call below it, `dns_get_addr_info()` (*documented but optional*). It sends each question only once, so the library asks a second time if no answer comes; all questions together take about 5 s at most (*project-specific*). The resolver itself uses no heap: the tests run in an image that has none. With offloaded sockets that call does not exist, and only numeric addresses work.
 
 ## 4. Public API
 
-Sketches leave out the include guards and the `extern "C"` block that every header has. Until 1.0, every header may change with a release, and the release notes list it. Only the numbers of `enum omnimodbus_result` stay, because applications may store them.
+Sketches leave out the include guards and the `extern "C"` block that every header has. Until 1.0, every header may change with a release, and the release notes list it. Only the numbers of `enum omb_result` stay, because applications may store them.
 
 ### Transport
 
 ```c
-struct omnimodbus_address {
+struct omb_address {
 	uint8_t family;      /* 4 or 6 */
 	uint8_t bytes[16];   /* network byte order; 4 are used for IPv4 */
 	uint16_t port;
 	uint32_t scope;      /* interface of an IPv6 link-local address, else 0 */
 };
 
-struct omnimodbus_received {
+struct omb_received {
 	size_t count;           /* may be 0 */
 	/* When the last of these bytes came in. If more bytes wait because size was too small, the
 	 * transport may give the time of the newest byte that it holds. */
@@ -90,30 +90,30 @@ struct omnimodbus_received {
 	bool damaged;           /* serial: parity, framing or overrun error in these bytes */
 };
 
-struct omnimodbus_transport_ops {
+struct omb_transport_ops {
 	uint64_t (*now_us)(void *context);
-	/* Starts or continues to open; OMNIMODBUS_PENDING while it goes on. */
-	enum omnimodbus_result (*open)(void *context);
+	/* Starts or continues to open; OMB_PENDING while it goes on. */
+	enum omb_result (*open)(void *context);
 
 	/* TCP server. accept() takes one new client from the system and tells its address. Then
-	 * exactly one of the other two follows. OMNIMODBUS_PENDING: there is none. OMNIMODBUS_ERROR_BUSY: no
+	 * exactly one of the other two follows. OMB_PENDING: there is none. OMB_ERROR_BUSY: no
 	 * descriptor or memory now. */
-	enum omnimodbus_result (*accept)(void *context, struct omnimodbus_address *peer);
+	enum omb_result (*accept)(void *context, struct omb_address *peer);
 	void (*assign)(void *context, size_t channel);
 	void (*reject)(void *context);
 
-	/* OMNIMODBUS_ERROR_CLOSED: the peer closed. OMNIMODBUS_ERROR_SYSTEM: the port or socket is gone.
+	/* OMB_ERROR_CLOSED: the peer closed. OMB_ERROR_SYSTEM: the port or socket is gone.
 	 * Damaged bytes are neither. */
-	enum omnimodbus_result (*receive)(void *context, size_t channel, uint8_t *data, size_t size,
-				   struct omnimodbus_received *received);
+	enum omb_result (*receive)(void *context, size_t channel, uint8_t *data, size_t size,
+				   struct omb_received *received);
 	/* Takes *count bytes. The caller keeps them unchanged until sent() is true. */
-	enum omnimodbus_result (*send)(void *context, size_t channel, const uint8_t *data, size_t length,
+	enum omb_result (*send)(void *context, size_t channel, const uint8_t *data, size_t length,
 				size_t *count);
 	/* TCP: always true. Serial line: the last stop bit has left and the line is released. A
 	 * transport may do its own work here, at step_us. */
 	bool (*sent)(void *context, size_t channel);
 
-	/* What wait() waits for on this channel: OMNIMODBUS_WANT_RECEIVE, OMNIMODBUS_WANT_SEND, both or 0. While
+	/* What wait() waits for on this channel: OMB_WANT_RECEIVE, OMB_WANT_SEND, both or 0. While
 	 * open() is pending, any value but 0 means what the transport needs to open. */
 	void (*want)(void *context, size_t channel, unsigned int events);
 	void (*wait)(void *context, uint64_t until_us);
@@ -121,10 +121,10 @@ struct omnimodbus_transport_ops {
 	void (*close)(void *context, size_t channel);
 };
 
-struct omnimodbus_transport {
-	const struct omnimodbus_transport_ops *ops;
+struct omb_transport {
+	const struct omb_transport_ops *ops;
 	void *context;
-	enum omnimodbus_framing framing;   /* OMNIMODBUS_FRAMING_TCP or OMNIMODBUS_FRAMING_RTU */
+	enum omb_framing framing;   /* OMB_FRAMING_TCP or OMB_FRAMING_RTU */
 	size_t channel_count;       /* TCP server: how many clients at the same time */
 	bool knows_arrival;         /* last_byte_us is exact, not the time of the call */
 	uint32_t character_us;      /* RTU: one character; says when to ask sent() first */
@@ -132,14 +132,14 @@ struct omnimodbus_transport {
 	uint32_t piece_gap_us;      /* RTU: the longest delay inside a frame, see section 6 */
 	bool local_echo;            /* RTU: the line returns the sent bytes, see section 6 */
 	bool in_use;                /* a client or server has it open and has not closed it yet */
-	int system_error;           /* errno value behind the last OMNIMODBUS_ERROR_SYSTEM */
+	int system_error;           /* errno value behind the last OMB_ERROR_SYSTEM */
 	uint64_t step_us;           /* when the transport itself needs a step; 0: never */
 };
 ```
 
-A *channel* is one connection. A client and a serial line use channel 0. A TCP server uses the channels from 0 to `channel_count - 1`, and `OMNIMODBUS_LISTENER` for `want` and `close` of the listening socket. A server without interest in a connection, for example while a gateway waits for the serial line, sets `want` to 0. Otherwise bytes that nobody takes would end every wait at once. A client without a request does the same, also while its connection is still opening: nobody would act on the end of that wait, so the program's loop would spin.
+A *channel* is one connection. A client and a serial line use channel 0. A TCP server uses the channels from 0 to `channel_count - 1`, and `OMB_LISTENER` for `want` and `close` of the listening socket. A server without interest in a connection, for example while a gateway waits for the serial line, sets `want` to 0. Otherwise bytes that nobody takes would end every wait at once. A client without a request does the same, also while its connection is still opening: nobody would act on the end of that wait, so the program's loop would spin.
 
-A transport serves one client or server from its `open` to its `close`; another one gets `OMNIMODBUS_ERROR_ARGUMENT` (*project-specific*). `in_use` says so, because the transport's own `open` cannot: while it connects, a further call goes on with the attempt, and after a lost connection it starts again. The member has no pointer to the client or server, because only the one that has the transport open ever closes it.
+A transport serves one client or server from its `open` to its `close`; another one gets `OMB_ERROR_ARGUMENT` (*project-specific*). `in_use` says so, because the transport's own `open` cannot: while it connects, a further call goes on with the attempt, and after a lost connection it starts again. The member has no pointer to the client or server, because only the one that has the transport open ever closes it.
 
 A transport that has work at a time of its own, such as switching the direction of a line, sets `step_us`. The deadline of the client or server is then not later, so an own event loop needs nothing new (*project-specific*). After the calculated end of sending, the state machine still asks `sent()` every millisecond, also during a delay. The rejected alternative, to rely on these questions alone: the first one comes only after that calculated end, which is too late to begin the frame.
 
@@ -147,66 +147,66 @@ The library's transports live in the caller's memory:
 
 ```c
 /* tcp.h, Linux and Zephyr */
-enum omnimodbus_result omnimodbus_tcp_client(struct omnimodbus_tcp *tcp, const char *host, uint16_t port);
-enum omnimodbus_result omnimodbus_tcp_server(struct omnimodbus_tcp *tcp, const char *address, uint16_t port,
-			       omnimodbus_pollfd *entries, size_t entry_count);
-uint16_t omnimodbus_tcp_port(const struct omnimodbus_tcp *tcp); /* on which a server listens now */
+enum omb_result omb_tcp_client(struct omb_tcp *tcp, const char *host, uint16_t port);
+enum omb_result omb_tcp_server(struct omb_tcp *tcp, const char *address, uint16_t port,
+			       omb_pollfd *entries, size_t entry_count);
+uint16_t omb_tcp_port(const struct omb_tcp *tcp); /* on which a server listens now */
 
 /* serial_linux.h; settings: baud, parity, stop bits, who switches RS-485 (nobody, the driver, or the
  * library with RTS or a function of the caller), the level and the delays of RTS, silence_us,
  * piece_gap_ms, local_echo, ignores_baud */
-enum omnimodbus_result omnimodbus_serial_linux(struct omnimodbus_serial *serial, const char *device,
-				 const struct omnimodbus_serial_settings *settings);
+enum omb_result omb_serial_linux(struct omb_serial *serial, const char *device,
+				 const struct omb_serial_settings *settings);
 
 /* serial_zephyr.h; settings: the same without RTS, the function and ignores_baud, and the GPIOs for
  * driver and receiver enable. The poll call takes a struct zsock_pollfd. */
-enum omnimodbus_result omnimodbus_serial_zephyr(struct omnimodbus_serial *serial, const struct device *uart,
-				  const struct omnimodbus_serial_settings *settings);
+enum omb_result omb_serial_zephyr(struct omb_serial *serial, const struct device *uart,
+				  const struct omb_serial_settings *settings);
 
-/* Entries for the caller's own poll(). omnimodbus_pollfd is struct pollfd or struct zsock_pollfd. */
-size_t omnimodbus_tcp_poll_entries(const struct omnimodbus_tcp *tcp, omnimodbus_pollfd *entries, size_t size);
-size_t omnimodbus_serial_poll_entries(const struct omnimodbus_serial *serial, struct pollfd *entries, size_t size);
+/* Entries for the caller's own poll(). omb_pollfd is struct pollfd or struct zsock_pollfd. */
+size_t omb_tcp_poll_entries(const struct omb_tcp *tcp, omb_pollfd *entries, size_t size);
+size_t omb_serial_poll_entries(const struct omb_serial *serial, struct pollfd *entries, size_t size);
 ```
 
-`serial_linux.h` names `struct pollfd` itself, because C99 does not allow the type name `omnimodbus_pollfd` in two headers.
+`serial_linux.h` names `struct pollfd` itself, because C99 does not allow the type name `omb_pollfd` in two headers.
 
-`struct omnimodbus_tcp` and `struct omnimodbus_serial` start with a `struct omnimodbus_transport`. `omnimodbus_serial_linux()` copies the name of the device, up to 255 bytes, because a name that the program built in a local array would be gone when the port opens again (*project-specific*). `omnimodbus_tcp_server()` needs memory for one entry of `poll()` for each connection, and one more for listening. It takes its address only in numbers, because a name could mean another interface than the caller thinks (SEC-5, *project-specific*). With port 0 the system chooses the port (common practice, but *not verified*: the POSIX pages in section 12 do not define it), and `omnimodbus_tcp_port()` tells it; the tests need this (*project-specific*).
+`struct omb_tcp` and `struct omb_serial` start with a `struct omb_transport`. `omb_serial_linux()` copies the name of the device, up to 255 bytes, because a name that the program built in a local array would be gone when the port opens again (*project-specific*). `omb_tcp_server()` needs memory for one entry of `poll()` for each connection, and one more for listening. It takes its address only in numbers, because a name could mean another interface than the caller thinks (SEC-5, *project-specific*). With port 0 the system chooses the port (common practice, but *not verified*: the POSIX pages in section 12 do not define it), and `omb_tcp_port()` tells it; the tests need this (*project-specific*).
 
 ### Client (TCP client, RTU master)
 
 ```c
-struct omnimodbus_tcp tcp;
-struct omnimodbus_client client = {0}; /* so that close is allowed at any time */
+struct omb_tcp tcp;
+struct omb_client client = {0}; /* so that close is allowed at any time */
 uint16_t values[2];
 
-result = omnimodbus_tcp_client(&tcp, "192.0.2.10", OMNIMODBUS_TCP_PORT);
-/* RTU: result = omnimodbus_serial_linux(&serial, "/dev/ttyUSB0", &settings); */
-if (result == OMNIMODBUS_OK) {
-	result = omnimodbus_client_open(&client, &tcp.transport, NULL); /* NULL: default settings */
+result = omb_tcp_client(&tcp, "192.0.2.10", OMB_TCP_PORT);
+/* RTU: result = omb_serial_linux(&serial, "/dev/ttyUSB0", &settings); */
+if (result == OMB_OK) {
+	result = omb_client_open(&client, &tcp.transport, NULL); /* NULL: default settings */
 }
-if (result == OMNIMODBUS_OK) {
-	result = omnimodbus_read_holding_registers(&client, OMNIMODBUS_UNIT_TCP, 100, 2, values);
+if (result == OMB_OK) {
+	result = omb_read_holding_registers(&client, OMB_UNIT_TCP, 100, 2, values);
 }
-if (result != OMNIMODBUS_OK) {
-	fprintf(stderr, "%s\n", omnimodbus_result_text(result));
+if (result != OMB_OK) {
+	fprintf(stderr, "%s\n", omb_result_text(result));
 }
-omnimodbus_client_close(&client);
+omb_client_close(&client);
 ```
 
-The blocking calls take `enum omnimodbus_result (struct omnimodbus_client *, uint8_t unit, ...)`. `omnimodbus_client_open()` only starts to connect and never waits. It returns the error of a port or connection that fails at once, and then the client is closed, because no later call could succeed. With "connect again" on, one can, so it returns `OMNIMODBUS_OK` there (*project-specific*). The first request waits for the connection and reports a later failure. The time to connect starts with this request, because nobody waited before.
+The blocking calls take `enum omb_result (struct omb_client *, uint8_t unit, ...)`. `omb_client_open()` only starts to connect and never waits. It returns the error of a port or connection that fails at once, and then the client is closed, because no later call could succeed. With "connect again" on, one can, so it returns `OMB_OK` there (*project-specific*). The first request waits for the connection and reports a later failure. The time to connect starts with this request, because nobody waited before.
 
 | Codes | Blocking calls, each with client, unit, address, quantity and data |
 |---|---|
-| 1 to 4 | `omnimodbus_read_coils`, `omnimodbus_read_discrete_inputs`, `omnimodbus_read_holding_registers`, `omnimodbus_read_input_registers` |
-| 5, 6, 15, 16 | `omnimodbus_write_coil`, `omnimodbus_write_register`, `omnimodbus_write_coils`, `omnimodbus_write_registers` |
-| 17, 22, 23 | `omnimodbus_report_server_id`, `omnimodbus_mask_write_register`, `omnimodbus_write_read_registers` |
-| 43/14, 8, 7, 11, 12 (after 1.0) | `omnimodbus_read_device_id`, `omnimodbus_diagnostics`, `omnimodbus_read_exception_status`, `omnimodbus_read_event_counter`, `omnimodbus_read_event_log` |
-| Any other | `omnimodbus_raw_request`: a request PDU in, the reply PDU out. |
+| 1 to 4 | `omb_read_coils`, `omb_read_discrete_inputs`, `omb_read_holding_registers`, `omb_read_input_registers` |
+| 5, 6, 15, 16 | `omb_write_coil`, `omb_write_register`, `omb_write_coils`, `omb_write_registers` |
+| 17, 22, 23 | `omb_report_server_id`, `omb_mask_write_register`, `omb_write_read_registers` |
+| 43/14, 8, 7, 11, 12 (after 1.0) | `omb_read_device_id`, `omb_diagnostics`, `omb_read_exception_status`, `omb_read_event_counter`, `omb_read_event_log` |
+| Any other | `omb_raw_request`: a request PDU in, the reply PDU out. |
 
 The step form uses one request structure, which the blocking calls also fill:
 
 ```c
-struct omnimodbus_request {
+struct omb_request {
 	uint8_t unit;
 	uint8_t function;
 	uint16_t address;
@@ -221,21 +221,21 @@ struct omnimodbus_request {
 	uint8_t *bits;                      /* result of codes 1, 2 */
 	const uint8_t *raw;                 /* a whole request PDU; of the fields above, only unit is used */
 	size_t raw_length;
-	uint8_t *reply;                     /* result of a raw request and of all other codes; OMNIMODBUS_PDU_MAX bytes */
+	uint8_t *reply;                     /* result of a raw request and of all other codes; OMB_PDU_MAX bytes */
 	size_t reply_size;
 	size_t *reply_length;
 };
 
-enum omnimodbus_result omnimodbus_client_start(struct omnimodbus_client *client, const struct omnimodbus_request *request);
-enum omnimodbus_result omnimodbus_client_step(struct omnimodbus_client *client);   /* OMNIMODBUS_PENDING, or the result */
-uint64_t omnimodbus_client_deadline(const struct omnimodbus_client *client); /* when to step at the latest */
+enum omb_result omb_client_start(struct omb_client *client, const struct omb_request *request);
+enum omb_result omb_client_step(struct omb_client *client);   /* OMB_PENDING, or the result */
+uint64_t omb_client_deadline(const struct omb_client *client); /* when to step at the latest */
 ```
 
-After 1.0, code 8 uses `address` for the sub-function, and `raw` when it carries free data. Code 43/14 uses `address` for the kind of access (1 to 4) and `quantity` for the first object. Both put the reply PDU into `reply`. Code 17 puts only its data there. A `reply` with less than `OMNIMODBUS_PDU_MAX` bytes is an argument error, because a reply that does not fit would show only after the request was carried out (*project-specific*).
+After 1.0, code 8 uses `address` for the sub-function, and `raw` when it carries free data. Code 43/14 uses `address` for the kind of access (1 to 4) and `quantity` for the first object. Both put the reply PDU into `reply`. Code 17 puts only its data there. A `reply` with less than `OMB_PDU_MAX` bytes is an argument error, because a reply that does not fit would show only after the request was carried out (*project-specific*).
 
-The arrays in the request belong to the client until the result is there. A second `start` before that returns `OMNIMODBUS_ERROR_BUSY`.
+The arrays in the request belong to the client until the result is there. A second `start` before that returns `OMB_ERROR_BUSY`.
 
-For an own event loop, `omnimodbus_tcp_poll_entries()` and `omnimodbus_serial_poll_entries()` say what to wait for. They leave out a connection without a wanted event, because `poll()` reports its end all the same (*standard*, POSIX). `omnimodbus_client_deadline()` or `omnimodbus_server_deadline()` says until when. This is the same on Linux and Zephyr (API-4).
+For an own event loop, `omb_tcp_poll_entries()` and `omb_serial_poll_entries()` say what to wait for. They leave out a connection without a wanted event, because `poll()` reports its end all the same (*standard*, POSIX). `omb_client_deadline()` or `omb_server_deadline()` says until when. This is the same on Linux and Zephyr (API-4).
 
 In the settings, 0 means the default.
 
@@ -254,54 +254,54 @@ In the settings, 0 means the default.
 
 ```c
 static uint16_t holding[100];
-static struct omnimodbus_tables tables = {.holding_registers = {holding, 0, 100}};
-static struct omnimodbus_server_connection connections[4];
-static omnimodbus_pollfd entries[5];
+static struct omb_tables tables = {.holding_registers = {holding, 0, 100}};
+static struct omb_server_connection connections[4];
+static omb_pollfd entries[5];
 
-struct omnimodbus_tcp tcp;
-struct omnimodbus_server server = {0};
-const struct omnimodbus_server_settings settings = {
-	.callbacks = &omnimodbus_table_callbacks,
+struct omb_tcp tcp;
+struct omb_server server = {0};
+const struct omb_server_settings settings = {
+	.callbacks = &omb_table_callbacks,
 	.context = &tables,
 	.connections = connections,
 	.connection_count = 4,
 };
 
-result = omnimodbus_tcp_server(&tcp, "0.0.0.0", OMNIMODBUS_TCP_PORT, entries, 5);
-if (result == OMNIMODBUS_OK) {
-	result = omnimodbus_server_open(&server, &tcp.transport, &settings);
+result = omb_tcp_server(&tcp, "0.0.0.0", OMB_TCP_PORT, entries, 5);
+if (result == OMB_OK) {
+	result = omb_server_open(&server, &tcp.transport, &settings);
 }
-while (result == OMNIMODBUS_OK) {
-	result = omnimodbus_server_run(&server, 1000);
+while (result == OMB_OK) {
+	result = omb_server_run(&server, 1000);
 }
-omnimodbus_server_close(&server);
+omb_server_close(&server);
 ```
 
-A slave uses one connection, `omnimodbus_serial_linux()` or `omnimodbus_serial_zephyr()`, and sets `.unit`, which has no default. `.unit_max` allows a reserved unit, as for the client. `.request_age_ms` changes the limit of SER-10 (section 6). Both have no effect on TCP. A failure of one client never ends `omnimodbus_server_run()`; only a failure of the listening socket or of the serial port does.
+A slave uses one connection, `omb_serial_linux()` or `omb_serial_zephyr()`, and sets `.unit`, which has no default. `.unit_max` allows a reserved unit, as for the client. `.request_age_ms` changes the limit of SER-10 (section 6). Both have no effect on TCP. A failure of one client never ends `omb_server_run()`; only a failure of the listening socket or of the serial port does.
 
 **Data functions.** The callbacks need the application's context and the unit (SRV-1), so their first argument is a structure. It can grow later without a change of every function (*project-specific*):
 
 ```c
-struct omnimodbus_access {
+struct omb_access {
 	void *context;
 	uint8_t unit;
-	const struct omnimodbus_address *peer;   /* NULL on a serial line */
+	const struct omb_address *peer;   /* NULL on a serial line */
 };
 
-enum omnimodbus_result (*read_registers)(const struct omnimodbus_access *access,
-					 enum omnimodbus_table table, uint16_t address,
-					 uint16_t quantity, uint16_t *registers);
+enum omb_result (*read_registers)(const struct omb_access *access,
+				  enum omb_table table, uint16_t address,
+				  uint16_t quantity, uint16_t *registers);
 
-size_t omnimodbus_server_reply(const struct omnimodbus_server_callbacks *callbacks,
-			const struct omnimodbus_access *access, const uint8_t *request,
+size_t omb_server_reply(const struct omb_server_callbacks *callbacks,
+			const struct omb_access *access, const uint8_t *request,
 			size_t request_length, uint8_t *reply, size_t reply_size);
 ```
 
-They return `OMNIMODBUS_OK` or an exception code; any other result gives exception 4. The type is the enum and not a byte, because a byte would cut 0x100, an error of the library, to 0, and a failed access would pass for a good one (*project-specific*).
+They return `OMB_OK` or an exception code; any other result gives exception 4. The type is the enum and not a byte, because a byte would cut 0x100, an error of the library, to 0, and a failed access would pass for a good one (*project-specific*).
 
 One optional function of the callbacks is `other_function` for any other code (FC-7). It gets the request PDU and returns the length of the reply PDU, or 0 for exception 1. The server settings have `begin(context)` and `end(context)` around each request for a lock (SRV-4), and `accept(context, peer)`, which returns false to refuse a new client (SEC-4). The header has the rules, above all: a write function that refuses has stored nothing.
 
-The ready-made tables check the whole range before they write (SRV-3). Coils are packed eight to a byte, as in the message, and `omnimodbus_get_bit()` and `omnimodbus_set_bit()` read and write one.
+The ready-made tables check the whole range before they write (SRV-3). Coils are packed eight to a byte, as in the message, and `omb_get_bit()` and `omb_set_bit()` read and write one.
 
 | Setting | Default | Reason |
 |---|---|---|
@@ -316,39 +316,39 @@ The ready-made tables check the whole range before they write (SRV-3). Coils are
 Client and server settings take a function for API-8:
 
 ```c
-struct omnimodbus_trace_event {
+struct omb_trace_event {
 	uint64_t time_us;
 	size_t channel;
 	bool sent;                 /* else received */
-	enum omnimodbus_result result;    /* OMNIMODBUS_OK, or why received bytes were dropped; OMNIMODBUS_ERROR_TIMEOUT for
+	enum omb_result result;    /* OMB_OK, or why received bytes were dropped; OMB_ERROR_TIMEOUT for
 	                            * a whole TCP frame that belongs to no open request, and for bytes
 	                            * that a serial line held before a request */
 	const uint8_t *data;       /* the whole frame, valid only during the call */
 	size_t length;
 };
 
-void (*trace)(void *context, const struct omnimodbus_trace_event *event);
+void (*trace)(void *context, const struct omb_trace_event *event);
 ```
 
 It runs in the thread that calls `step`, once for each frame: when the transport has taken the last byte of a sent frame, and when a received frame is complete or dropped. It must not call the same client or server. Without it, nothing is written anywhere.
 
 ### Results
 
-One type for all calls, `enum omnimodbus_result`. 0 is success, 1 to 0xFF is the exception from the other side, and the library's own errors start at 0x100. The client hands on every exception code but 0, because devices also use codes that the specification does not define (*project-specific*). A server of this library sends only 1 to 0x0B.
+One type for all calls, `enum omb_result`. 0 is success, 1 to 0xFF is the exception from the other side, and the library's own errors start at 0x100. The client hands on every exception code but 0, because devices also use codes that the specification does not define (*project-specific*). A server of this library sends only 1 to 0x0B.
 
 | Value | Name | Meaning |
 |---|---|---|
-| 5, 6, 8, 0x0A, 0x0B | `OMNIMODBUS_ACKNOWLEDGE`, `OMNIMODBUS_SERVER_DEVICE_BUSY`, `OMNIMODBUS_MEMORY_PARITY_ERROR`, `OMNIMODBUS_GATEWAY_PATH_UNAVAILABLE`, `OMNIMODBUS_GATEWAY_TARGET_FAILED` | Names for the other exceptions of the specification |
-| 0x100 to 0x106 | `OMNIMODBUS_ERROR_MALFORMED` to `OMNIMODBUS_ERROR_UNIT_MISMATCH` | Damaged or unexpected message |
-| 0x107 | `OMNIMODBUS_ERROR_TIMEOUT` | A time limit has passed |
-| 0x108 | `OMNIMODBUS_ERROR_CLOSED` | The peer closed the connection, or there is none any more |
-| 0x109 | `OMNIMODBUS_ERROR_SYSTEM` | A system call failed; `system_error` in the transport holds the `errno` value |
-| 0x10A | `OMNIMODBUS_ERROR_ARGUMENT` | The call itself is wrong; nothing was sent |
-| 0x10B | `OMNIMODBUS_ERROR_BUSY` | A request is still open |
-| 0x10C | `OMNIMODBUS_ERROR_NOT_SUPPORTED` | The driver cannot do this, for example RS-485 |
-| 0x10D | `OMNIMODBUS_ERROR_HOST` | The host name was not found |
-| 0x10E | `OMNIMODBUS_ERROR_LINE` | Serial line: parity, framing, overrun or a wrong echo |
-| 0x200 | `OMNIMODBUS_PENDING` | Not finished; not an error |
+| 5, 6, 8, 0x0A, 0x0B | `OMB_ACKNOWLEDGE`, `OMB_SERVER_DEVICE_BUSY`, `OMB_MEMORY_PARITY_ERROR`, `OMB_GATEWAY_PATH_UNAVAILABLE`, `OMB_GATEWAY_TARGET_FAILED` | Names for the other exceptions of the specification |
+| 0x100 to 0x106 | `OMB_ERROR_MALFORMED` to `OMB_ERROR_UNIT_MISMATCH` | Damaged or unexpected message |
+| 0x107 | `OMB_ERROR_TIMEOUT` | A time limit has passed |
+| 0x108 | `OMB_ERROR_CLOSED` | The peer closed the connection, or there is none any more |
+| 0x109 | `OMB_ERROR_SYSTEM` | A system call failed; `system_error` in the transport holds the `errno` value |
+| 0x10A | `OMB_ERROR_ARGUMENT` | The call itself is wrong; nothing was sent |
+| 0x10B | `OMB_ERROR_BUSY` | A request is still open |
+| 0x10C | `OMB_ERROR_NOT_SUPPORTED` | The driver cannot do this, for example RS-485 |
+| 0x10D | `OMB_ERROR_HOST` | The host name was not found |
+| 0x10E | `OMB_ERROR_LINE` | Serial line: parity, framing, overrun or a wrong echo |
+| 0x200 | `OMB_PENDING` | Not finished; not an error |
 
 The library does not report errors through `errno`, because an exception from a device is not a system error.
 
@@ -371,7 +371,7 @@ If a host name has several addresses, one attempt to connect tries them in turn.
 
 **Server, for each connection:** receive one message, answer it, send the whole reply, and only then receive again. One step answers at most one request for each connection. Requests that arrive together wait in the system's buffer (TCP-3). A client that does not read its replies stops only itself.
 
-To need no second buffer, the server asks the system for exactly the bytes that are missing in the current message. This costs two receive calls for each message in place of one (*project-specific*). `omnimodbus_tcp_decoder_missing()` tells how many bytes these are.
+To need no second buffer, the server asks the system for exactly the bytes that are missing in the current message. This costs two receive calls for each message in place of one (*project-specific*). `omb_tcp_decoder_missing()` tells how many bytes these are.
 
 **New clients.** One for each step, in this order:
 
@@ -414,7 +414,7 @@ The state machine therefore uses two times. `silence` is 3.5 characters, or 1.75
 4. If the bytes at the front have no possible length with a valid checksum, are reported as damaged, or fill the buffer, they are dropped. The slave is then *out of step*: it drops everything until a pause of `piece_gap`, because it no longer knows where a frame starts. If a pause of `piece_gap` passes while the bytes at the front are not a complete frame, they are dropped, and the next byte starts a new frame. The state machine starts out of step, because a slave that opens the port can be inside a frame.
 5. For a function code that the library does not know, the length is unknown. The frame ends at a pause of `piece_gap`, and everything received must be one frame with a valid checksum.
 
-`omnimodbus_rtu_next_request()` in `rtu_frame.h` does this. The state machine measures the time and drops the bytes while it is out of step.
+`omb_rtu_next_request()` in `rtu_frame.h` does this. The state machine measures the time and drops the bytes while it is out of step.
 
 - This is a *project-specific workaround* for SER-3. The rejected alternative is to search for a valid frame at any place in the buffer. By chance, one in 65536 places passes the checksum, and the result could be a write that nobody sent.
 - **Why the longest length:** the first bytes of a frame can pass as a shorter frame. This is no rare accident: unit 3, code 4, address 0x0083 always starts like a reply without data, so this request would never be answered. Behind a shorter frame, the data of a reply could also be read as a write. The price is a reply after `piece_gap` instead of `silence` when a request could be the start of a longer reply. For codes 1 to 4 these are the addresses from 0x0400.
@@ -436,7 +436,7 @@ The state machine therefore uses two times. `silence` is 3.5 characters, or 1.75
 | 43/14 | The list of objects has ended: each object has its own length |
 | Any other, 43/13, and code 8 with sub-function 0 | A pause of `piece_gap` has passed, and everything received is one frame with a valid checksum from this unit |
 
-`omnimodbus_rtu_reply_missing()` in `rtu_frame.h` gives the length, and the master never asks the transport for more. The length comes from the reply alone, not from the request (*project-specific*): a reply with a wrong byte count is then reported at once, and a raw request needs no rule of its own. The check against the request follows, as on TCP. A reply that ends before its length, by a pause of `piece_gap`, is damaged. A frame of another unit is dropped and the wait goes on (*standard*); if no other reply follows, the result is `OMNIMODBUS_ERROR_UNIT_MISMATCH`.
+`omb_rtu_reply_missing()` in `rtu_frame.h` gives the length, and the master never asks the transport for more. The length comes from the reply alone, not from the request (*project-specific*): a reply with a wrong byte count is then reported at once, and a raw request needs no rule of its own. The check against the request follows, as on TCP. A reply that ends before its length, by a pause of `piece_gap`, is damaged. A frame of another unit is dropped and the wait goes on (*standard*); if no other reply follows, the result is `OMB_ERROR_UNIT_MISMATCH`.
 
 ### Sending
 
@@ -445,7 +445,7 @@ A slave replies at the earliest 3.5 characters after the request. A master keeps
 How the master keeps these rules (*project-specific*):
 
 - It reports a damaged reply at once. The next request, or the repeated one, then waits for the rest of the time. After damaged or dropped bytes, also after a frame of another unit, it waits for a pause of `piece_gap`, because the rest of a frame can still be on its way. Closing the client forgets both waits.
-- If the line is not silent within the time for a reply, at least twice `piece_gap`, the request ends with `OMNIMODBUS_ERROR_TIMEOUT`. Nothing is sent after this limit, and the port stays open.
+- If the line is not silent within the time for a reply, at least twice `piece_gap`, the request ends with `OMB_ERROR_TIMEOUT`. Nothing is sent after this limit, and the port stays open.
 - Bytes that come before the request has left are no reply and are dropped, unless `local_echo` is set. On Linux, `ignores_baud` switches the calculated time off for a line that is faster than its baud rate, such as a simulator or a device with a USB port of its own; then only the driver says when the request has left. Always keeping early bytes is rejected: an echo that nobody expects would pass for the reply to codes 5 and 6.
 - Frames of other units are read past in the same way as late replies on TCP (section 5): one step takes up to 16 frames, and then the time counts.
 - If the request itself does not leave in time, the port is closed: a part of it is still in the driver, and the next request would continue it.
@@ -454,12 +454,12 @@ How the master keeps these rules (*project-specific*):
 How the slave keeps them (*project-specific*):
 
 - While its reply leaves, it takes nothing but its echo, and other received bytes wait in the system. On a line without real timing, they can already be the next request. Only with `local_echo`, it drops what comes before the first byte of the reply (see Echo).
-- If the reply has not left at its limit, the port is closed and `omnimodbus_server_run()` returns `OMNIMODBUS_ERROR_TIMEOUT`, because a part of the reply can still be in the driver. The limit comes before any more sending: what the driver takes after it is behind a gap and no frame. A program that does not step until the limit gets the same result, although the reply may have left.
+- If the reply has not left at its limit, the port is closed and `omb_server_run()` returns `OMB_ERROR_TIMEOUT`, because a part of the reply can still be in the driver. The limit comes before any more sending: what the driver takes after it is behind a gap and no frame. A program that does not step until the limit gets the same result, although the reply may have left.
 
 **Too late to reply.** A slave whose program was busy elsewhere finds an old request. A reply now would collide with other traffic. The slave therefore drops a request whose last byte came in more than 500 ms (settable) ago. If the data functions themselves took longer, or the driver does not take the reply in time, the request is carried out but gets no reply. The age counts until the port begins to send; an RS-485 delay before the first bit comes on top. This is *project-specific* and requirement SER-10.
 
 - On Zephyr, the interrupt handler notes the time of each byte, so the age is exact.
-- Linux does not tell when a byte came in. There the age counts from the last look at the line that found nothing, so it is never too short, but up to one look too long. The slave asks to be stepped at least every half of the time, 250 ms, also on a quiet line. So a request is in time if the program steps when asked and its data functions take less than about 200 ms. `omnimodbus_server_run()` steps by itself; an own event loop gets the time from the deadline. The price is four wake-ups each second.
+- Linux does not tell when a byte came in. There the age counts from the last look at the line that found nothing, so it is never too short, but up to one look too long. The slave asks to be stepped at least every half of the time, 250 ms, also on a quiet line. So a request is in time if the program steps when asked and its data functions take less than about 200 ms. `omb_server_run()` steps by itself; an own event loop gets the time from the deadline. The price is four wake-ups each second.
 - While a reply leaves, there is no look. The age of a request that waits when the slave looks again therefore counts from before the reply. A program that steps when asked finds an empty line first and loses nothing. But the longest reply takes about 580 ms at 4800 baud. There and below, a program that is busy as the reply ends can lose a request that is still in time; at 9600 baud, 290 of the 500 ms are used up. The rejected alternative counts from the end of the reply, because no master sends before that. A master that gave up early does, and a write would then be carried out long after its time.
 
 **Echo.** Some RS-485 circuits return the sent bytes. The reply to code 6 equals its request, so a slave would write again and reply to itself for ever. With the setting `local_echo`, the state machine compares what comes in after sending with what it sent, byte by byte, and drops it when it is the same (SER-7).
@@ -467,7 +467,7 @@ How the slave keeps them (*project-specific*):
 - With `local_echo`, a slave drops what comes in between the request and the first byte of its reply (*project-specific*). If its reply starts late and the master repeats the request, these bytes can be equal to the echo, and the real echo would then be carried out as a request. The price: a request that comes in this time is lost, and the master must repeat it. If the reply is dropped because it is too late, the slave is out of step after such bytes: it takes nothing until a pause of `piece_gap`, because the rest of a frame can still come.
 - Both take the echo already while the frame leaves, because a port may hold less than a whole frame, on Zephyr with a smaller buffer than the default. What comes behind the echo waits in the system until the frame has left.
 - An echo that does not come after a broadcast is no error, because the broadcast was sent. A slave waits for its echo until a pause of `piece_gap`, and then receives again.
-- At the first different byte, a master ends the request with `OMNIMODBUS_ERROR_LINE`, after the request has left, and stays quiet as after a damaged reply; a slave is out of step. This shows a collision or a broken line.
+- At the first different byte, a master ends the request with `OMB_ERROR_LINE`, after the request has left, and stays quiet as after a damaged reply; a slave is out of step. This shows a collision or a broken line.
 - If the setting is on but the line does not echo, a normal reply is taken for a wrong echo or, for codes 5 and 6, for the echo itself; then the time for the reply runs out. The master then reports an error for every request, so the wrong setting is found at the first try.
 - On Zephyr, `local_echo` together with a GPIO for the receiver enable is an argument error: the receiver is off while the slave sends, so no echo can come.
 - The setting is off by default: the library cannot tell an echo from a master that repeats the same write.
@@ -480,7 +480,7 @@ How the slave keeps them (*project-specific*):
 | Other baud rates | The `termios2` interface of the kernel, in a source file of its own, because its header conflicts with `<termios.h>`. A rate that the driver misses by more than 2 percent is refused; this limit is *project-specific*. The baud rates with a name use `<termios.h>` | *documented but optional* |
 | Settings that the driver does not take | The transport reads parity, stop bits and baud rate back, because `tcsetattr()` also succeeds when only a part was taken. Opening then fails with "not supported". Pseudo terminals of Linux have no parity, so tests on them use none | *standard* (POSIX) |
 | Damaged characters | `INPCK` and `PARMRK`: the system replaces a damaged character by three bytes, 0xFF 0x00 and the character, and doubles a good 0xFF. The transport removes all three bytes and reports `damaged`, and makes one 0xFF of two, also when they are split between two reads. Without the marks, a damaged character reads as 0 and would pass if a 0 was sent | *standard* (POSIX) |
-| RS-485 | The kernel switches the direction (`TIOCSRS485`). The level of RTS and the delays that the caller does not set stay as the driver has them, for example from the devicetree. If the driver refuses the mode, or a level or delay that the caller set, opening fails with "not supported", and the port gets its earlier mode back. The name `OMNIMODBUS_SERIAL_RS485` means that the driver switches; RS-485 lines that something else switches do not use it (*project-specific*). The headers and the [guide](serial-line.md#which-mode-for-rs-485) say so | *standard* |
+| RS-485 | The kernel switches the direction (`TIOCSRS485`). The level of RTS and the delays that the caller does not set stay as the driver has them, for example from the devicetree. If the driver refuses the mode, or a level or delay that the caller set, opening fails with "not supported", and the port gets its earlier mode back. The name `OMB_SERIAL_RS485` means that the driver switches; RS-485 lines that something else switches do not use it (*project-specific*). The headers and the [guide](serial-line.md#which-mode-for-rs-485) say so | *standard* |
 | RTS by the library or by the caller's function (API-7) | For drivers without RS-485 support, see below. The delay of the system adds to the switching time, so the documentation recommends the kernel's way | *project-specific workaround* |
 
 `tcdrain()` waits until everything is sent, so the library does not use it. It computes the end of sending from length and baud rate, and then asks the driver whether its buffers are empty (`TIOCOUTQ`). A driver that cannot tell counts as empty. `close` first discards what is not sent (`tcflush()`), because closing a terminal can otherwise wait for its output.
@@ -496,7 +496,7 @@ How the slave keeps them (*project-specific*):
 
 ### Zephyr
 
-**Receiving** uses the interrupt-driven UART API (*documented but optional*; the asynchronous API can follow as an option). The interrupt handler stores each byte in a ring in the caller's `struct omnimodbus_serial`, notes the time, and restarts a kernel timer of 3.5 characters. It wakes the thread when the ring is half full. The size of the ring is a Kconfig option with 256 bytes by default, which holds the longest frame (*project-specific*). So a thread that is busy while one frame comes in only replies later. If more bytes follow at 115200 baud, it must come within 11 ms of the wake-up. The rejected alternatives: 112 bytes keep a line below 1 KiB, but then a busy thread loses long frames; and frames that the state machine reads directly in the ring need another `transport.h`.
+**Receiving** uses the interrupt-driven UART API (*documented but optional*; the asynchronous API can follow as an option). The interrupt handler stores each byte in a ring in the caller's `struct omb_serial`, notes the time, and restarts a kernel timer of 3.5 characters. It wakes the thread when the ring is half full. The size of the ring is a Kconfig option with 256 bytes by default, which holds the longest frame (*project-specific*). So a thread that is busy while one frame comes in only replies later. If more bytes follow at 115200 baud, it must come within 11 ms of the wake-up. The rejected alternatives: 112 bytes keep a line below 1 KiB, but then a busy thread loses long frames; and frames that the state machine reads directly in the ring need another `transport.h`.
 
 - The handler asks `uart_err_check()` for parity, framing and overrun errors, before and after each single byte. The API does not say when to call it, and the drivers differ: some report only the errors of the last byte, others lose them when it is read (*project-specific*). A driver without this function leaves the errors to the checksum, and the header says so.
 - Many drivers never clear what they report. So an error counts only when it was not there at the call before (*project-specific workaround*). A repeated error of the same kind can then go unnoticed, also with a driver that clears it, such as that of STM32 F1, F2 and F4. The checksum protects the frame. The rejected alternative counts every report; then one error would damage every later frame.
@@ -543,16 +543,16 @@ This timed release is a *project-specific workaround*. The release depends neith
 The gateway comes after 1.0 (SRV-5).
 
 ```c
-enum omnimodbus_result omnimodbus_gateway_open(struct omnimodbus_gateway *gateway, struct omnimodbus_transport *tcp,
-				 struct omnimodbus_transport *serial,
-				 const struct omnimodbus_gateway_settings *settings);
-enum omnimodbus_result omnimodbus_gateway_step(struct omnimodbus_gateway *gateway);
-enum omnimodbus_result omnimodbus_gateway_run(struct omnimodbus_gateway *gateway, uint32_t wait_ms);
-uint64_t omnimodbus_gateway_deadline(const struct omnimodbus_gateway *gateway);
-void omnimodbus_gateway_close(struct omnimodbus_gateway *gateway);
+enum omb_result omb_gateway_open(struct omb_gateway *gateway, struct omb_transport *tcp,
+				 struct omb_transport *serial,
+				 const struct omb_gateway_settings *settings);
+enum omb_result omb_gateway_step(struct omb_gateway *gateway);
+enum omb_result omb_gateway_run(struct omb_gateway *gateway, uint32_t wait_ms);
+uint64_t omb_gateway_deadline(const struct omb_gateway *gateway);
+void omb_gateway_close(struct omb_gateway *gateway);
 ```
 
-A gateway is a TCP server and an RTU master in one object. Each TCP connection holds at most one request, in its own receive buffer, so the gateway needs no queue (*project-specific*). It takes the connections in turn, which keeps one busy client from blocking the others. `omnimodbus_gateway_run()` waits for both sides with one poll call and works with the library's own transports; other transports use the step form.
+A gateway is a TCP server and an RTU master in one object. Each TCP connection holds at most one request, in its own receive buffer, so the gateway needs no queue (*project-specific*). It takes the connections in turn, which keeps one busy client from blocking the others. `omb_gateway_run()` waits for both sides with one poll call and works with the library's own transports; other transports use the step form.
 
 The exceptions 0x0A and 0x0B for these cases are *standard* (application specification, 7; the exact cases are not verified). The other choices in the table are *project-specific*.
 
@@ -571,16 +571,16 @@ After exception 0x0B for a write, the device may still have carried it out. The 
 
 | Part, on a 32-bit CPU | Size | Source |
 |---|---|---|
-| TCP connection of a server: `struct omnimodbus_server_connection` | 0.6 KiB | *measured*, 32-bit Arm with GCC |
-| Serial line on Linux: `struct omnimodbus_server_connection` or `struct omnimodbus_client`, and `struct omnimodbus_serial` with 256 bytes for the name of the device | 1040 or 1064 bytes | *measured*, 32-bit Arm with Clang |
-| Serial line on Zephyr, slave: `struct omnimodbus_server_connection` and `struct omnimodbus_serial` (456 bytes, or 480 with the event descriptor) | 1104 or 1128 bytes | *measured*, Cortex-M3 with GCC |
-| Serial line on Zephyr, master: `struct omnimodbus_client` and `struct omnimodbus_serial` | 1128 or 1152 bytes | The client *measured* on Cortex-M3 with Clang, the rest as above |
-| Client on TCP: `struct omnimodbus_client` and `struct omnimodbus_tcp` | 0.8 KiB | *measured*, 32-bit Arm with GCC |
-| Stack of the library's own functions at its deepest: `omnimodbus_server_run()` on TCP with the ready-made tables | 1.0 KiB | *measured*, the same: the largest sum along the call graph of GCC |
+| TCP connection of a server: `struct omb_server_connection` | 0.6 KiB | *measured*, 32-bit Arm with GCC |
+| Serial line on Linux: `struct omb_server_connection` or `struct omb_client`, and `struct omb_serial` with 256 bytes for the name of the device | 1040 or 1064 bytes | *measured*, 32-bit Arm with Clang |
+| Serial line on Zephyr, slave: `struct omb_server_connection` and `struct omb_serial` (456 bytes, or 480 with the event descriptor) | 1104 or 1128 bytes | *measured*, Cortex-M3 with GCC |
+| Serial line on Zephyr, master: `struct omb_client` and `struct omb_serial` | 1128 or 1152 bytes | The client *measured* on Cortex-M3 with Clang, the rest as above |
+| Client on TCP: `struct omb_client` and `struct omb_tcp` | 0.8 KiB | *measured*, 32-bit Arm with GCC |
+| Stack of the library's own functions at its deepest: `omb_server_run()` on TCP with the ready-made tables | 1.0 KiB | *measured*, the same: the largest sum along the call graph of GCC |
 | The same on a serial line of Zephyr, without the kernel and the drivers: slave, master, interrupt handler | 0.9, 0.6 and 0.1 KiB | *measured*, the same |
 | Code: codec, client, server with tables, TCP, serial line on Zephyr | 5, 4, 4, 3 and 3 KiB | *measured*, the same |
 
-All are inside QUA-6. The tests check the limit at compile time on the 32-bit build, and also lengths and offsets. `omnimodbus_tcp_client()` stores up to four addresses of a host name in 24 bytes each and frees the system's list at once.
+All are inside QUA-6. The tests check the limit at compile time on the 32-bit build, and also lengths and offsets. `omb_tcp_client()` stores up to four addresses of a host name in 24 bytes each and frees the system's list at once.
 
 The build leaves out roles and transports by source file: `OMNIMODBUS_CLIENT`, `_SERVER`, `_TCP`, `_SERIAL` in CMake and `CONFIG_OMNIMODBUS_...` in Kconfig (ROL-3).
 
@@ -609,7 +609,7 @@ The promise: no input from outside makes a step wait or stops another connection
 
 ### Traps for the implementation
 
-- **Zephyr, number of sockets:** one poll call takes 3 entries by default (`ZVFS_POLL_MAX`). An entry that waits for sending and receiving counts twice. A server with 4 clients needs 5. `omnimodbus_server_open()` returns `OMNIMODBUS_ERROR_SYSTEM` when the entries exceed the limit. The network stack has limits of its own: `NET_MAX_CONTEXTS` (6) and `NET_MAX_CONN` (4, or 8 with IPv4 and IPv6). A server with 4 clients needs 6 contexts: the listening one, the clients, and one for a new client that will be refused. Each serial line with an event descriptor needs one entry in the poll call and one in `ZVFS_EVENTFD_MAX`, which is 1 by default. The documentation and the example configuration name all four.
+- **Zephyr, number of sockets:** one poll call takes 3 entries by default (`ZVFS_POLL_MAX`). An entry that waits for sending and receiving counts twice. A server with 4 clients needs 5. `omb_server_open()` returns `OMB_ERROR_SYSTEM` when the entries exceed the limit. The network stack has limits of its own: `NET_MAX_CONTEXTS` (6) and `NET_MAX_CONN` (4, or 8 with IPv4 and IPv6). A server with 4 clients needs 6 contexts: the listening one, the clients, and one for a new client that will be refused. Each serial line with an event descriptor needs one entry in the poll call and one in `ZVFS_EVENTFD_MAX`, which is 1 by default. The documentation and the example configuration name all four.
 - **Zephyr, clock:** a kernel tick can be 10 ms on simulators and old drivers. The silence is rounded up to a tick and one is added, so replies get slower but no frame is cut. Real boards need at least 2000 ticks per second for 1.75 ms.
 - **Zephyr, hardware buffer:** if a UART interrupts only every 8 characters, 3.5 characters of silence appear inside a frame. `piece_gap` must then be larger. Only a board shows this.
 - **Zephyr, joined UARTs in QEMU:** the time of the emulated board runs ahead of the connection between the two. The test needs `CONFIG_QEMU_ICOUNT_SLEEP`.
@@ -642,8 +642,8 @@ These hold for all code and are checked in every step: PLT-1, PLT-3, PLT-4, PLT-
 
 | Step | Content | Needs | Completes | Lines |
 |---|---|---|---|---|
-| 1 | Rename today's code to OmniModbus and `omnimodbus_`; own test values; licence lines; trademark note. No change in behaviour | – | – | mechanical |
-| 2 | Codec: client side of 17, 22 and 23; `struct omnimodbus_access`; `other_function`; number conversion; names and texts for results; `omnimodbus_tcp_decoder_missing()`; lengths of RTU frames and slave side of RTU framing; highest unit as an argument of `omnimodbus_rtu_frame_finish()` | 1 | API-10: tests also run on a big-endian CPU in the emulator QEMU | 800 + 1000 |
+| 1 | Rename today's code to OmniModbus and `omb_`; own test values; licence lines; trademark note. No change in behaviour | – | – | mechanical |
+| 2 | Codec: client side of 17, 22 and 23; `struct omb_access`; `other_function`; number conversion; names and texts for results; `omb_tcp_decoder_missing()`; lengths of RTU frames and slave side of RTU framing; highest unit as an argument of `omb_rtu_frame_finish()` | 1 | API-10: tests also run on a big-endian CPU in the emulator QEMU | 800 + 1000 |
 | 3 | `transport.h`, simulated transport, TCP client on Linux; example; first interop test and fuzz targets | 2 | TCP-4, API-1, API-5, API-6 | 1000 + 1200 |
 | 4 | TCP server and ready-made tables on Linux; example; how to report a vulnerability | 3 | TCP-2, TCP-3, API-3, SRV-1, SRV-2, SRV-3, SRV-4, QUA-3, SEC-2, SEC-3, SEC-4, SEC-5, SEC-6, SEC-8 | 800 + 1200 |
 | 5 | TCP client and server on Zephyr; examples | 4 | TCP-1 | 300 + 400 |
@@ -671,7 +671,7 @@ SER-1, SER-6 and API-7 wait for the bench, because pseudo terminals have neither
 
 After 1.0, each with its own page: ASCII (SER-9), several open requests (TCP-5), codes 20, 21 and 24 (FC-5), TLS (SEC-7). TLS fits behind `transport.h`; Zephyr has TLS sockets. Whether they give access to the role in the client's certificate, which Modbus Security needs, is not verified.
 
-**Cost to undo.** Before 1.0, `transport.h`, client and server can change with a 0.x release. After 1.0 the hard parts are `transport.h`, `struct omnimodbus_access` and the values of `enum omnimodbus_result`. A reason to decide again: a second system without a clock or without a way to wait for several sources.
+**Cost to undo.** Before 1.0, `transport.h`, client and server can change with a 0.x release. After 1.0 the hard parts are `transport.h`, `struct omb_access` and the values of `enum omb_result`. A reason to decide again: a second system without a clock or without a way to wait for several sources.
 
 ## 11. Hardware
 

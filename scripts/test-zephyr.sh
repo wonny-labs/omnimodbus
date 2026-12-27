@@ -55,7 +55,7 @@ build() {
 	if cmake -G Ninja -S "$root/$folder" -B "$work/$name" -DBOARD="$board" \
 		-DZEPHYR_EXTRA_MODULES="$root" "$@" >"$work/$name.log" 2>&1 &&
 		cmake --build "$work/$name" >>"$work/$name.log" 2>&1; then
-		if grep "warning: .*omnimodbus\|omnimodbus.*warning:" "$work/$name.log"; then
+		if grep -E "warning: .*(omnimodbus|omb_)|(omnimodbus|omb_).*warning:" "$work/$name.log"; then
 			bad "$name: warnings" "$work/$name.log"
 			return 1
 		fi
@@ -152,8 +152,8 @@ build parts $arm tests/zephyr/parts -DCONFIG_ZVFS_EVENTFD=y \
 	-DCONFIG_OMNIMODBUS_SERIAL_POLL=y "$@"
 nm "$(find "$work/parts" -name libomnimodbus.a)" >"$work/names" 2>&1
 clean parts
-if ! grep -q " T omnimodbus_tcp_client$" "$work/names" ||
-	! grep -q " T omnimodbus_serial_poll_entries$" "$work/names"; then
+if ! grep -q " T omb_tcp_client$" "$work/names" ||
+	! grep -q " T omb_serial_poll_entries$" "$work/names"; then
 	bad "the library has no names to check" "$work/names"
 elif grep -E " U (k_)?(malloc|calloc|realloc|free|aligned_alloc)$| [BbCDdGgSs] " "$work/names"; then
 	bad "the library uses the heap or has writable data" "$work/names"

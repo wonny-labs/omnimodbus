@@ -43,7 +43,7 @@ static bool get_arguments(int argc, char **argv, const char **address, uint16_t 
 {
 	int option;
 
-	*port = OMNIMODBUS_TCP_PORT;
+	*port = OMB_TCP_PORT;
 	while ((option = getopt(argc, argv, "p:")) != -1) {
 		if (option != 'p' || !get_port(optarg, port)) {
 			return false;
@@ -55,33 +55,33 @@ static bool get_arguments(int argc, char **argv, const char **address, uint16_t 
 
 int main(int argc, char **argv)
 {
-	static omnimodbus_pollfd entries[CLIENTS + 1U]; /* and one for listening */
-	struct omnimodbus_tcp tcp;
-	struct omnimodbus_server server = {0};
-	enum omnimodbus_result result = OMNIMODBUS_ERROR_ARGUMENT;
+	static omb_pollfd entries[CLIENTS + 1U]; /* and one for listening */
+	struct omb_tcp tcp;
+	struct omb_server server = {0};
+	enum omb_result result = OMB_ERROR_ARGUMENT;
 	const char *address;
 	uint16_t port;
 
 	if (get_arguments(argc, argv, &address, &port)) {
-		result = omnimodbus_tcp_server(&tcp, address, port, entries, CLIENTS + 1U);
+		result = omb_tcp_server(&tcp, address, port, entries, CLIENTS + 1U);
 	}
-	if (result == OMNIMODBUS_ERROR_ARGUMENT) {
+	if (result == OMB_ERROR_ARGUMENT) {
 		fprintf(stderr, USAGE, argv[0]);
 		return 2;
 	}
-	if (result == OMNIMODBUS_OK) {
+	if (result == OMB_OK) {
 		result = open_server(&server, &tcp.transport, 0U);
 	}
-	if (result == OMNIMODBUS_OK) {
+	if (result == OMB_OK) {
 		printf("listening on %s port %u; Ctrl-C ends it\n", address,
-		       (unsigned int)omnimodbus_tcp_port(&tcp));
+		       (unsigned int)omb_tcp_port(&tcp));
 		(void)fflush(stdout);
 	}
-	while (result == OMNIMODBUS_OK) {
-		result = omnimodbus_server_run(&server, 1000);
+	while (result == OMB_OK) {
+		result = omb_server_run(&server, 1000);
 	}
-	fprintf(stderr, "%s: %s\n", omnimodbus_result_text(result),
-		result == OMNIMODBUS_ERROR_SYSTEM ? strerror(tcp.transport.system_error) : address);
-	omnimodbus_server_close(&server);
+	fprintf(stderr, "%s: %s\n", omb_result_text(result),
+		result == OMB_ERROR_SYSTEM ? strerror(tcp.transport.system_error) : address);
+	omb_server_close(&server);
 	return 1;
 }

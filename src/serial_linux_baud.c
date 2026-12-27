@@ -16,7 +16,7 @@
 #endif
 
 #if defined(__linux__) && defined(TCGETS2)
-int omnimodbus_serial_set_baud(int descriptor, uint32_t baud)
+int omb_serial_set_baud(int descriptor, uint32_t baud)
 {
 	struct termios2 settings;
 	uint32_t difference;
@@ -38,7 +38,7 @@ int omnimodbus_serial_set_baud(int descriptor, uint32_t baud)
 	return difference > baud / 50U ? ENOTSUP : 0;
 }
 #else
-int omnimodbus_serial_set_baud(int descriptor, uint32_t baud)
+int omb_serial_set_baud(int descriptor, uint32_t baud)
 {
 	(void)descriptor;
 	(void)baud;

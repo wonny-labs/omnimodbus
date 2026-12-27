@@ -12,7 +12,7 @@ For anyone who wants to report a fault, ask for a feature or change the library.
 2. **Test first.** Write a test that fails, then the change. Do not weaken a test to make a change pass.
 3. **Keep the promises of the design:** no heap, no thread, no global data that change, and no call that waits without being asked to. The [requirements](doc/requirements.md#6-platforms-and-quality) have the full list.
 4. **C99 without warnings,** with GCC and Clang, also when built as C17, and headers that also work in C++. Follow the style of the code around yours.
-5. **Public names** start with `omnimodbus_` or `OMNIMODBUS_`. The comment in the header is the contract of a call: arguments, limits, results, and what must stay in place.
+5. **Public names** in C start with `omb_` or `OMB_`. Files, include paths, programs, and the names in CMake and Kconfig have `omnimodbus` in full. The comment in the header is the contract of a call: arguments, limits, results, and what must stay in place.
 6. **Each file** begins with the copyright and licence lines of the others: Apache-2.0.
 7. **No names of companies, customers or products** in code, tests or documents, except those of the hardware and software that the library works with.
 

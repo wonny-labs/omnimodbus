@@ -26,11 +26,11 @@
 
 /* A client and its server. */
 struct pair {
-	struct omnimodbus_client client;
-	struct omnimodbus_server server;
-	struct omnimodbus_server_connection connection;
+	struct omb_client client;
+	struct omb_server server;
+	struct omb_server_connection connection;
 	uint16_t registers[REGISTERS];
-	struct omnimodbus_tables tables;
+	struct omb_tables tables;
 };
 
 /* Everything that belongs to one thread. */
@@ -39,12 +39,12 @@ struct worker {
 	unsigned int number;
 	unsigned int failures; /* check.h counts for one thread only */
 	struct pair on_tcp;
-	struct omnimodbus_tcp tcp_client;
-	struct omnimodbus_tcp tcp_server;
-	omnimodbus_pollfd entries[2];
+	struct omb_tcp tcp_client;
+	struct omb_tcp tcp_server;
+	omb_pollfd entries[2];
 	struct pair on_line;
-	struct omnimodbus_serial master;
-	struct omnimodbus_serial slave;
+	struct omb_serial master;
+	struct omb_serial slave;
 	struct pty master_end;
 	struct pty slave_end;
 };
@@ -60,29 +60,29 @@ static void expect(struct worker *worker, bool condition, const char *what)
 }
 
 static void open_server(struct worker *worker, struct pair *pair,
-			struct omnimodbus_transport *transport)
+			struct omb_transport *transport)
 {
-	const struct omnimodbus_server_settings settings = {
-		.callbacks = &omnimodbus_table_callbacks,
+	const struct omb_server_settings settings = {
+		.callbacks = &omb_table_callbacks,
 		.context = &pair->tables,
 		.connections = &pair->connection,
 		.connection_count = 1U,
 		.unit = UNIT,
 	};
 
-	pair->tables = (struct omnimodbus_tables){
+	pair->tables = (struct omb_tables){
 		.holding_registers = {pair->registers, 0U, REGISTERS}};
-	expect(worker, omnimodbus_server_open(&pair->server, transport, &settings) == OMNIMODBUS_OK,
+	expect(worker, omb_server_open(&pair->server, transport, &settings) == OMB_OK,
 	       "open the server");
 }
 
 static void open_client(struct worker *worker, struct pair *pair,
-			struct omnimodbus_transport *transport)
+			struct omb_transport *transport)
 {
 	/* Longer than the default, because a sanitizer or an emulator can be slow. */
-	const struct omnimodbus_client_settings settings = {.reply_ms = 10000U};
+	const struct omb_client_settings settings = {.reply_ms = 10000U};
 
-	expect(worker, omnimodbus_client_open(&pair->client, transport, &settings) == OMNIMODBUS_OK,
+	expect(worker, omb_client_open(&pair->client, transport, &settings) == OMB_OK,
 	       "open the client");
 }
 
@@ -107,9 +107,9 @@ static void exchange(struct worker *worker, struct pair *pair, unsigned int turn
 	const uint32_t value = (worker->number << 24) | turn;
 	uint16_t written[2];
 	uint16_t read[2] = {0};
-	const struct omnimodbus_request request = {
+	const struct omb_request request = {
 		.unit = UNIT,
-		.function = OMNIMODBUS_WRITE_READ_REGISTERS,
+		.function = OMB_WRITE_READ_REGISTERS,
 		.address = 1U,
 		.quantity = 2U,
 		.registers = read,
@@ -117,56 +117,56 @@ static void exchange(struct worker *worker, struct pair *pair, unsigned int turn
 		.write_quantity = 2U,
 		.write_registers = written,
 	};
-	enum omnimodbus_result result;
+	enum omb_result result;
 
-	omnimodbus_set_uint32(written, value, OMNIMODBUS_ORDER_ABCD);
-	result = omnimodbus_client_start(&pair->client, &request);
-	expect(worker, result == OMNIMODBUS_OK, "start the request");
-	if (result == OMNIMODBUS_OK) {
-		result = OMNIMODBUS_PENDING;
+	omb_set_uint32(written, value, OMB_ORDER_ABCD);
+	result = omb_client_start(&pair->client, &request);
+	expect(worker, result == OMB_OK, "start the request");
+	if (result == OMB_OK) {
+		result = OMB_PENDING;
 	}
-	for (unsigned int i = 0U; i < STEPS_MAX && result == OMNIMODBUS_PENDING; i++) {
-		result = omnimodbus_client_step(&pair->client);
-		expect(worker, omnimodbus_server_step(&pair->server) == OMNIMODBUS_OK,
+	for (unsigned int i = 0U; i < STEPS_MAX && result == OMB_PENDING; i++) {
+		result = omb_client_step(&pair->client);
+		expect(worker, omb_server_step(&pair->server) == OMB_OK,
 		       "step the server");
 		if (pair == &worker->on_line) {
 			pass(&worker->master_end, &worker->slave_end);
 			pass(&worker->slave_end, &worker->master_end);
 		}
-		if (result == OMNIMODBUS_PENDING) {
+		if (result == OMB_PENDING) {
 			(void)poll(NULL, 0, 1);
 		}
 	}
-	expect(worker, result == OMNIMODBUS_OK, omnimodbus_result_text(result));
-	expect(worker, omnimodbus_get_uint32(read, OMNIMODBUS_ORDER_ABCD) == value,
+	expect(worker, result == OMB_OK, omb_result_text(result));
+	expect(worker, omb_get_uint32(read, OMB_ORDER_ABCD) == value,
 	       "read the written value");
 }
 
 static void *work(void *argument)
 {
-	const struct omnimodbus_serial_settings line = {.baud = 115200,
-							.parity = OMNIMODBUS_PARITY_NONE};
+	const struct omb_serial_settings line = {.baud = 115200,
+						 .parity = OMB_PARITY_NONE};
 	struct worker *worker = argument;
 
 	expect(worker,
-	       omnimodbus_tcp_server(&worker->tcp_server, "127.0.0.1", 0U, worker->entries, 2U) ==
-		       OMNIMODBUS_OK,
+	       omb_tcp_server(&worker->tcp_server, "127.0.0.1", 0U, worker->entries, 2U) ==
+		       OMB_OK,
 	       "prepare the TCP server");
 	open_server(worker, &worker->on_tcp, &worker->tcp_server.transport);
 	expect(worker,
-	       omnimodbus_tcp_client(&worker->tcp_client, "127.0.0.1",
-				     omnimodbus_tcp_port(&worker->tcp_server)) == OMNIMODBUS_OK,
+	       omb_tcp_client(&worker->tcp_client, "127.0.0.1",
+			      omb_tcp_port(&worker->tcp_server)) == OMB_OK,
 	       "prepare the TCP client");
 	open_client(worker, &worker->on_tcp, &worker->tcp_client.transport);
 
 	expect(worker,
-	       omnimodbus_serial_linux(&worker->slave, worker->slave_end.name, &line) ==
-		       OMNIMODBUS_OK,
+	       omb_serial_linux(&worker->slave, worker->slave_end.name, &line) ==
+		       OMB_OK,
 	       "prepare the slave");
 	open_server(worker, &worker->on_line, &worker->slave.transport);
 	expect(worker,
-	       omnimodbus_serial_linux(&worker->master, worker->master_end.name, &line) ==
-		       OMNIMODBUS_OK,
+	       omb_serial_linux(&worker->master, worker->master_end.name, &line) ==
+		       OMB_OK,
 	       "prepare the master");
 	open_client(worker, &worker->on_line, &worker->master.transport);
 
@@ -176,10 +176,10 @@ static void *work(void *argument)
 	for (unsigned int i = 0U; i < LINE_TURNS && worker->failures == 0U; i++) {
 		exchange(worker, &worker->on_line, i);
 	}
-	omnimodbus_client_close(&worker->on_tcp.client);
-	omnimodbus_server_close(&worker->on_tcp.server);
-	omnimodbus_client_close(&worker->on_line.client);
-	omnimodbus_server_close(&worker->on_line.server);
+	omb_client_close(&worker->on_tcp.client);
+	omb_server_close(&worker->on_tcp.server);
+	omb_client_close(&worker->on_line.client);
+	omb_server_close(&worker->on_line.server);
 	return NULL;
 }
 

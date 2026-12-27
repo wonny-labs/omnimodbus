@@ -13,19 +13,19 @@
 
 int main(void)
 {
-	static struct omnimodbus_serial serial;
+	static struct omb_serial serial;
 	static uint16_t registers[CONFIG_EXAMPLE_QUANTITY];
 	const uint16_t value = (uint16_t)MAX(CONFIG_EXAMPLE_VALUE, 0);
-	enum omnimodbus_result result = prepare_line(&serial);
+	enum omb_result result = prepare_line(&serial);
 
-	if (result == OMNIMODBUS_OK) {
+	if (result == OMB_OK) {
 		result = write_and_read(&serial.transport, CONFIG_EXAMPLE_UNIT,
 					CONFIG_EXAMPLE_REGISTER, &value,
 					CONFIG_EXAMPLE_VALUE >= 0 ? 1U : 0U, registers,
 					CONFIG_EXAMPLE_QUANTITY);
 	}
-	if (result != OMNIMODBUS_OK) {
-		printk("%s (errno %d)\n", omnimodbus_result_text(result),
+	if (result != OMB_OK) {
+		printk("%s (errno %d)\n", omb_result_text(result),
 		       serial.transport.system_error);
 		return 0;
 	}

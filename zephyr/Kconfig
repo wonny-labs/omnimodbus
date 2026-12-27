@@ -85,7 +85,7 @@ config OMNIMODBUS_SERIAL_POLL
 	bool "Serial line in the poll call of the program"
 	depends on ZVFS_EVENTFD
 	help
-	  For a program with its own event loop: omnimodbus_serial_poll_entries() gives an entry for
+	  For a program with its own event loop: omb_serial_poll_entries() gives an entry for
 	  zsock_poll(). It is an event descriptor, so ZVFS_EVENTFD_MAX must be at least the number of
 	  serial lines. The other calls of the library work without this option.
 

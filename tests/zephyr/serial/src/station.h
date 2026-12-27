@@ -15,16 +15,16 @@
 #define OTHER 10U /* a unit that is not here */
 #define MS    1000U
 
-extern struct omnimodbus_serial serial;
-extern struct omnimodbus_server server;
-extern struct omnimodbus_client client;
+extern struct omb_serial serial;
+extern struct omb_server server;
+extern struct omb_client client;
 extern uint16_t registers[130]; /* the holding registers of the slave */
-extern const struct omnimodbus_serial_settings line_settings;
+extern const struct omb_serial_settings line_settings;
 
 uint64_t now_us(void);
 /* Prepares the port for the line of the test and opens the slave, or the master. */
-void open_slave(const struct omnimodbus_serial_settings *settings);
-void open_master(const struct omnimodbus_serial_settings *settings);
+void open_slave(const struct omb_serial_settings *settings);
+void open_master(const struct omb_serial_settings *settings);
 /* Runs the slave for this time. */
 void serve(uint32_t ms);
 /* The length of the frame, whose PDU is at frame[1]. */

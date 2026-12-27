@@ -37,7 +37,7 @@ static struct {
 	tcflag_t dropped_flags; /* of c_cflag, which the driver does not take */
 	int set_error;          /* of tcsetattr() */
 	speed_t kept_speed;     /* if not 0, the driver keeps this one */
-	uint32_t other_baud;    /* from omnimodbus_serial_set_baud() */
+	uint32_t other_baud;    /* from omb_serial_set_baud() */
 	int baud_error;
 
 	int write_ms; /* write() takes the bytes at once, but returns so much later */
@@ -163,22 +163,22 @@ static int fake_ioctl(int descriptor, unsigned long request, ...)
 #include "../src/serial_linux.c"
 
 /* In place of serial_linux_baud.c. */
-int omnimodbus_serial_set_baud(int descriptor, uint32_t baud)
+int omb_serial_set_baud(int descriptor, uint32_t baud)
 {
 	(void)descriptor;
 	driver.other_baud = baud;
 	return driver.baud_error;
 }
 
-static struct omnimodbus_serial serial;
+static struct omb_serial serial;
 
-static enum omnimodbus_result open_with(const struct omnimodbus_serial_settings *settings)
+static enum omb_result open_with(const struct omb_serial_settings *settings)
 {
-	enum omnimodbus_result result;
+	enum omb_result result;
 
-	CHECK_INT(omnimodbus_serial_linux(&serial, "/dev/null", settings), OMNIMODBUS_OK);
+	CHECK_INT(omb_serial_linux(&serial, "/dev/null", settings), OMB_OK);
 	result = serial_open(&serial);
-	CHECK((result == OMNIMODBUS_OK) == (serial.entry.fd >= 0));
+	CHECK((result == OMB_OK) == (serial.entry.fd >= 0));
 	return result;
 }
 
@@ -199,7 +199,7 @@ static void begin(void)
 static void the_port_is_raw_with_the_settings_of_the_caller(void)
 {
 	begin();
-	CHECK_INT(open_with(NULL), OMNIMODBUS_OK);
+	CHECK_INT(open_with(NULL), OMB_OK);
 	CHECK_INT(driver.settings.c_iflag, INPCK | PARMRK);
 	CHECK_INT(driver.settings.c_oflag, 0);
 	CHECK_INT(driver.settings.c_lflag, 0);
@@ -214,17 +214,17 @@ static void the_port_is_raw_with_the_settings_of_the_caller(void)
 	CHECK_INT(driver.flushed, TCIOFLUSH);
 
 	begin();
-	CHECK_INT(open_with(&(const struct omnimodbus_serial_settings){
-			  .baud = 9600, .parity = OMNIMODBUS_PARITY_ODD, .stop_bits = 2U}),
-		  OMNIMODBUS_OK);
+	CHECK_INT(open_with(&(const struct omb_serial_settings){
+			  .baud = 9600, .parity = OMB_PARITY_ODD, .stop_bits = 2U}),
+		  OMB_OK);
 	CHECK(cfgetospeed(&driver.settings) == B9600);
 	CHECK((driver.settings.c_cflag & (PARENB | PARODD | CSTOPB)) == (PARENB | PARODD | CSTOPB));
 	serial_close(&serial, 0U);
 
 	begin();
-	CHECK_INT(open_with(&(const struct omnimodbus_serial_settings){
-			  .baud = 115200, .parity = OMNIMODBUS_PARITY_NONE}),
-		  OMNIMODBUS_OK);
+	CHECK_INT(open_with(&(const struct omb_serial_settings){
+			  .baud = 115200, .parity = OMB_PARITY_NONE}),
+		  OMB_OK);
 	CHECK((driver.settings.c_cflag & (PARENB | PARODD | CSTOPB)) == 0);
 	serial_close(&serial, 0U);
 }
@@ -232,8 +232,8 @@ static void the_port_is_raw_with_the_settings_of_the_caller(void)
 static void a_rate_without_a_name_is_set_as_a_number(void)
 {
 	begin();
-	CHECK_INT(open_with(&(const struct omnimodbus_serial_settings){.baud = 187500}),
-		  OMNIMODBUS_OK);
+	CHECK_INT(open_with(&(const struct omb_serial_settings){.baud = 187500}),
+		  OMB_OK);
 	CHECK_INT(driver.other_baud, 187500);
 	/* Rate 0 would hang up. */
 	CHECK(cfgetospeed(&driver.settings) != B0);
@@ -241,11 +241,11 @@ static void a_rate_without_a_name_is_set_as_a_number(void)
 
 	begin();
 	driver.baud_error = ENOTSUP;
-	CHECK_INT(open_with(&(const struct omnimodbus_serial_settings){.baud = 187500}),
-		  OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	CHECK_INT(open_with(&(const struct omb_serial_settings){.baud = 187500}),
+		  OMB_ERROR_NOT_SUPPORTED);
 	driver.baud_error = EIO;
-	CHECK_INT(open_with(&(const struct omnimodbus_serial_settings){.baud = 187500}),
-		  OMNIMODBUS_ERROR_SYSTEM);
+	CHECK_INT(open_with(&(const struct omb_serial_settings){.baud = 187500}),
+		  OMB_ERROR_SYSTEM);
 	CHECK_INT(serial.transport.system_error, EIO);
 }
 
@@ -253,21 +253,21 @@ static void a_rate_without_a_name_is_set_as_a_number(void)
 static void settings_that_the_driver_does_not_take_are_an_error(void)
 {
 	static const tcflag_t flags[] = {PARENB, CSTOPB, CS8 & ~CS7};
-	const struct omnimodbus_serial_settings settings = {.stop_bits = 2U};
+	const struct omb_serial_settings settings = {.stop_bits = 2U};
 
 	for (size_t i = 0U; i < sizeof(flags) / sizeof(flags[0]); i++) {
 		begin();
 		driver.dropped_flags = flags[i];
-		CHECK_INT(open_with(&settings), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+		CHECK_INT(open_with(&settings), OMB_ERROR_NOT_SUPPORTED);
 	}
 	begin();
 	driver.kept_speed = B1200;
-	CHECK_INT(open_with(NULL), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	CHECK_INT(open_with(NULL), OMB_ERROR_NOT_SUPPORTED);
 	begin();
 	driver.set_error = EINVAL;
-	CHECK_INT(open_with(NULL), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	CHECK_INT(open_with(NULL), OMB_ERROR_NOT_SUPPORTED);
 	driver.set_error = EIO;
-	CHECK_INT(open_with(NULL), OMNIMODBUS_ERROR_SYSTEM);
+	CHECK_INT(open_with(NULL), OMB_ERROR_SYSTEM);
 	CHECK_INT(serial.transport.system_error, EIO);
 }
 
@@ -284,10 +284,10 @@ static size_t receive_all(const uint8_t *input, size_t length, size_t size, size
 	driver.read_max = read_max;
 	*damaged = false;
 	for (;;) {
-		struct omnimodbus_received received;
+		struct omb_received received;
 
 		CHECK_INT(serial_receive(&serial, 0U, &data[total], size, &received),
-			  OMNIMODBUS_OK);
+			  OMB_OK);
 		CHECK(received.count <= size);
 		total += received.count;
 		*damaged = *damaged || received.damaged;
@@ -310,7 +310,7 @@ static void marks_are_taken_out_wherever_a_read_ends(void)
 	static const uint8_t line_break[] = {0xFF, 0x00, 0x00, 0x44};
 
 	begin();
-	CHECK_INT(open_with(NULL), OMNIMODBUS_OK);
+	CHECK_INT(open_with(NULL), OMB_OK);
 	for (size_t size = 1U; size <= 12U; size++) {
 		for (size_t read_max = 1U; read_max <= size; read_max++) {
 			uint8_t data[32];
@@ -342,10 +342,10 @@ static void half_a_mark_is_forgotten_when_the_port_closes(void)
 	bool damaged;
 
 	begin();
-	CHECK_INT(open_with(NULL), OMNIMODBUS_OK);
+	CHECK_INT(open_with(NULL), OMB_OK);
 	CHECK_INT(receive_all(half, sizeof(half), 4U, 4U, data, &damaged), 0);
 	serial_close(&serial, 0U);
-	CHECK_INT(serial_open(&serial), OMNIMODBUS_OK);
+	CHECK_INT(serial_open(&serial), OMB_OK);
 	CHECK_INT(receive_all(byte, sizeof(byte), 4U, 4U, data, &damaged), 1);
 	CHECK(!damaged);
 	serial_close(&serial, 0U);
@@ -356,39 +356,39 @@ static void half_a_mark_is_forgotten_when_the_port_closes(void)
 static void a_signal_does_not_hide_received_bytes(void)
 {
 	static const uint8_t byte[] = {0x55};
-	struct omnimodbus_received received;
+	struct omb_received received;
 	uint8_t data[4];
 
 	begin();
-	CHECK_INT(open_with(NULL), OMNIMODBUS_OK);
+	CHECK_INT(open_with(NULL), OMB_OK);
 	driver.input = byte;
 	driver.input_length = sizeof(byte);
 	driver.interrupts = 2U;
-	CHECK_INT(serial_receive(&serial, 0U, data, sizeof(data), &received), OMNIMODBUS_OK);
+	CHECK_INT(serial_receive(&serial, 0U, data, sizeof(data), &received), OMB_OK);
 	CHECK_INT(received.count, 1);
 	driver.interrupts = 1U;
-	CHECK_INT(serial_receive(&serial, 0U, data, sizeof(data), &received), OMNIMODBUS_OK);
+	CHECK_INT(serial_receive(&serial, 0U, data, sizeof(data), &received), OMB_OK);
 	CHECK_INT(received.count, 0);
 	serial_close(&serial, 0U);
 }
 
 static void a_port_that_is_gone_is_a_system_error(void)
 {
-	struct omnimodbus_received received;
+	struct omb_received received;
 	uint8_t data[4];
 
 	begin();
-	CHECK_INT(open_with(NULL), OMNIMODBUS_OK);
-	CHECK_INT(serial_receive(&serial, 0U, data, sizeof(data), &received), OMNIMODBUS_OK);
+	CHECK_INT(open_with(NULL), OMB_OK);
+	CHECK_INT(serial_receive(&serial, 0U, data, sizeof(data), &received), OMB_OK);
 	driver.read_error = EIO;
 	CHECK_INT(serial_receive(&serial, 0U, data, sizeof(data), &received),
-		  OMNIMODBUS_ERROR_SYSTEM);
+		  OMB_ERROR_SYSTEM);
 	CHECK_INT(serial.transport.system_error, EIO);
 	/* The end of the file: the terminal has hung up. */
 	serial.transport.system_error = 0;
 	driver.read_error = 0;
 	CHECK_INT(serial_receive(&serial, 0U, data, sizeof(data), &received),
-		  OMNIMODBUS_ERROR_SYSTEM);
+		  OMB_ERROR_SYSTEM);
 	CHECK_INT(serial.transport.system_error, EIO);
 	serial_close(&serial, 0U);
 }
@@ -400,9 +400,9 @@ static void a_request_has_not_left_while_the_driver_holds_bytes(void)
 	size_t count = 0U;
 
 	begin();
-	CHECK_INT(open_with(&(const struct omnimodbus_serial_settings){.baud = 4000000}),
-		  OMNIMODBUS_OK);
-	CHECK_INT(serial_send(&serial, 0U, (const uint8_t[]){1U, 2U}, 2U, &count), OMNIMODBUS_OK);
+	CHECK_INT(open_with(&(const struct omb_serial_settings){.baud = 4000000}),
+		  OMB_OK);
+	CHECK_INT(serial_send(&serial, 0U, (const uint8_t[]){1U, 2U}, 2U, &count), OMB_OK);
 	CHECK_INT(count, 2);
 	driver.unsent = 1;
 	serial.send_end_us = 0U;
@@ -425,15 +425,15 @@ static void a_write_that_returns_late_does_not_move_the_end_of_the_request(void)
 	size_t count = 0U;
 
 	begin();
-	CHECK_INT(open_with(&(const struct omnimodbus_serial_settings){.baud = 4000000}),
-		  OMNIMODBUS_OK);
+	CHECK_INT(open_with(&(const struct omb_serial_settings){.baud = 4000000}),
+		  OMB_OK);
 	driver.write_ms = 50;
-	CHECK_INT(serial_send(&serial, 0U, (const uint8_t[]){1U, 2U}, 2U, &count), OMNIMODBUS_OK);
+	CHECK_INT(serial_send(&serial, 0U, (const uint8_t[]){1U, 2U}, 2U, &count), OMB_OK);
 	CHECK_INT(count, 2);
 	CHECK(serial_sent(&serial, 0U));
 	/* What is still being sent counts all the same. */
 	serial.send_end_us = UINT64_MAX / 2U;
-	CHECK_INT(serial_send(&serial, 0U, (const uint8_t[]){1U, 2U}, 2U, &count), OMNIMODBUS_OK);
+	CHECK_INT(serial_send(&serial, 0U, (const uint8_t[]){1U, 2U}, 2U, &count), OMB_OK);
 	CHECK(serial.send_end_us == UINT64_MAX / 2U + 6U);
 	serial_close(&serial, 0U);
 }
@@ -447,11 +447,11 @@ static void the_line_is_free_only_after_the_delays_of_rts(void)
 	uint64_t start_us;
 
 	begin();
-	CHECK_INT(open_with(&(const struct omnimodbus_serial_settings){.baud = 4000000}),
-		  OMNIMODBUS_OK);
+	CHECK_INT(open_with(&(const struct omb_serial_settings){.baud = 4000000}),
+		  OMB_OK);
 	serial.turnaround_us = 5000U;
 	start_us = system_now_us(NULL);
-	CHECK_INT(serial_send(&serial, 0U, (const uint8_t[]){1U, 2U}, 2U, &count), OMNIMODBUS_OK);
+	CHECK_INT(serial_send(&serial, 0U, (const uint8_t[]){1U, 2U}, 2U, &count), OMB_OK);
 	/* Two characters of 3 microseconds, rounded up. */
 	CHECK(serial.send_end_us >= start_us + 5000U + 6U);
 	serial_close(&serial, 0U);
@@ -462,19 +462,19 @@ static void the_line_is_free_only_after_the_delays_of_rts(void)
 
 static void the_driver_switches_an_rs485_line(void)
 {
-	struct omnimodbus_serial_settings settings = {.mode = OMNIMODBUS_SERIAL_RS485};
+	struct omb_serial_settings settings = {.mode = OMB_SERIAL_RS485};
 
 	begin();
-	CHECK_INT(open_with(&settings), OMNIMODBUS_OK);
+	CHECK_INT(open_with(&settings), OMB_OK);
 	CHECK_INT(driver.rs485.flags, SER_RS485_ENABLED | SER_RS485_RTS_ON_SEND);
 	CHECK_INT(serial.turnaround_us, 0);
 	serial_close(&serial, 0U);
 
-	settings.rts_on_send = OMNIMODBUS_RTS_LOW;
+	settings.rts_on_send = OMB_RTS_LOW;
 	settings.rts_before_ms = 2U;
 	settings.rts_after_ms = 3U;
 	settings.local_echo = true;
-	CHECK_INT(open_with(&settings), OMNIMODBUS_OK);
+	CHECK_INT(open_with(&settings), OMB_OK);
 	CHECK_INT(driver.rs485.flags,
 		  SER_RS485_ENABLED | SER_RS485_RTS_AFTER_SEND | SER_RS485_RX_DURING_TX);
 	CHECK_INT(driver.rs485.delay_rts_before_send, 2);
@@ -483,9 +483,9 @@ static void the_driver_switches_an_rs485_line(void)
 	CHECK_INT(serial.turnaround_us, 5000);
 	serial_close(&serial, 0U);
 
-	settings.rts_on_send = OMNIMODBUS_RTS_HIGH;
+	settings.rts_on_send = OMB_RTS_HIGH;
 	settings.local_echo = false;
-	CHECK_INT(open_with(&settings), OMNIMODBUS_OK);
+	CHECK_INT(open_with(&settings), OMB_OK);
 	CHECK_INT(driver.rs485.flags, SER_RS485_ENABLED | SER_RS485_RTS_ON_SEND);
 	serial_close(&serial, 0U);
 }
@@ -496,9 +496,9 @@ static void the_driver_keeps_what_the_caller_does_not_set(void)
 	begin();
 	driver.rs485.flags = SER_RS485_RTS_AFTER_SEND | SER_RS485_TERMINATE_BUS;
 	driver.rs485.delay_rts_before_send = 1U;
-	CHECK_INT(open_with(&(const struct omnimodbus_serial_settings){
-			  .mode = OMNIMODBUS_SERIAL_RS485}),
-		  OMNIMODBUS_OK);
+	CHECK_INT(open_with(&(const struct omb_serial_settings){
+			  .mode = OMB_SERIAL_RS485}),
+		  OMB_OK);
 	CHECK_INT(driver.rs485.flags & SWITCH_FLAGS, SER_RS485_RTS_AFTER_SEND);
 	CHECK((driver.rs485.flags & SER_RS485_TERMINATE_BUS) != 0U);
 	CHECK_INT(serial.turnaround_us, 1000);
@@ -506,7 +506,7 @@ static void the_driver_keeps_what_the_caller_does_not_set(void)
 
 	/* RS-232 leaves the mode alone. */
 	begin();
-	CHECK_INT(open_with(NULL), OMNIMODBUS_OK);
+	CHECK_INT(open_with(NULL), OMB_OK);
 	CHECK_INT(driver.rs485_calls, 0);
 	serial_close(&serial, 0U);
 }
@@ -514,21 +514,21 @@ static void the_driver_keeps_what_the_caller_does_not_set(void)
 static void a_driver_without_rs485_is_not_supported(void)
 {
 	static const int errors[] = {ENOTTY, EINVAL, ENOSYS, EOPNOTSUPP};
-	const struct omnimodbus_serial_settings settings = {.mode = OMNIMODBUS_SERIAL_RS485};
+	const struct omb_serial_settings settings = {.mode = OMB_SERIAL_RS485};
 
 	for (size_t i = 0U; i < sizeof(errors) / sizeof(errors[0]); i++) {
 		begin();
 		driver.rs485_error = errors[i];
-		CHECK_INT(open_with(&settings), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+		CHECK_INT(open_with(&settings), OMB_ERROR_NOT_SUPPORTED);
 	}
 	begin();
 	driver.rs485_error = EIO;
-	CHECK_INT(open_with(&settings), OMNIMODBUS_ERROR_SYSTEM);
+	CHECK_INT(open_with(&settings), OMB_ERROR_SYSTEM);
 	CHECK_INT(serial.transport.system_error, EIO);
 	/* The call succeeds, but the driver says that it does not switch. */
 	begin();
 	driver.rs485_refused = SER_RS485_ENABLED;
-	CHECK_INT(open_with(&settings), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	CHECK_INT(open_with(&settings), OMB_ERROR_NOT_SUPPORTED);
 }
 
 /* A line that is driven with the wrong level would send all the time and hear nothing. */
@@ -536,26 +536,26 @@ static void a_driver_with_another_level_is_not_supported(void)
 {
 	begin();
 	driver.rs485_refused = SER_RS485_RTS_AFTER_SEND;
-	CHECK_INT(open_with(&(const struct omnimodbus_serial_settings){
-			  .mode = OMNIMODBUS_SERIAL_RS485, .rts_on_send = OMNIMODBUS_RTS_LOW}),
-		  OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	CHECK_INT(open_with(&(const struct omb_serial_settings){
+			  .mode = OMB_SERIAL_RS485, .rts_on_send = OMB_RTS_LOW}),
+		  OMB_ERROR_NOT_SUPPORTED);
 }
 
 /* A shorter delay would cut off the end of a request. */
 static void a_driver_with_a_shorter_delay_is_not_supported(void)
 {
-	struct omnimodbus_serial_settings settings = {.mode = OMNIMODBUS_SERIAL_RS485,
-						      .rts_after_ms = 101U};
+	struct omb_serial_settings settings = {.mode = OMB_SERIAL_RS485,
+					       .rts_after_ms = 101U};
 
 	begin();
 	driver.rs485_delay_max = 100U;
 	driver.rs485.delay_rts_after_send = 7U;
-	CHECK_INT(open_with(&settings), OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	CHECK_INT(open_with(&settings), OMB_ERROR_NOT_SUPPORTED);
 	/* The port is as before, and not in a mode that nobody asked for. */
 	CHECK_INT(driver.rs485.flags, 0);
 	CHECK_INT(driver.rs485.delay_rts_after_send, 7);
 	settings.rts_after_ms = 100U;
-	CHECK_INT(open_with(&settings), OMNIMODBUS_OK);
+	CHECK_INT(open_with(&settings), OMB_OK);
 	serial_close(&serial, 0U);
 }
 #endif

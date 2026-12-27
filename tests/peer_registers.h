@@ -17,33 +17,33 @@
 
 static uint16_t peer_holding[PEER_REGISTERS];
 
-static enum omnimodbus_result peer_read(const struct omnimodbus_access *access,
-					enum omnimodbus_table table, uint16_t address,
-					uint16_t quantity, uint16_t *registers)
+static enum omb_result peer_read(const struct omb_access *access,
+				 enum omb_table table, uint16_t address,
+				 uint16_t quantity, uint16_t *registers)
 {
 	(void)access;
-	if (table != OMNIMODBUS_HOLDING_REGISTERS) {
-		return OMNIMODBUS_ILLEGAL_FUNCTION;
+	if (table != OMB_HOLDING_REGISTERS) {
+		return OMB_ILLEGAL_FUNCTION;
 	}
 	if ((size_t)address + quantity > PEER_REGISTERS) {
-		return OMNIMODBUS_ILLEGAL_DATA_ADDRESS;
+		return OMB_ILLEGAL_DATA_ADDRESS;
 	}
 	memcpy(registers, &peer_holding[address], quantity * sizeof(peer_holding[0]));
-	return OMNIMODBUS_OK;
+	return OMB_OK;
 }
 
-static enum omnimodbus_result peer_write(const struct omnimodbus_access *access, uint16_t address,
-					 uint16_t quantity, const uint16_t *registers)
+static enum omb_result peer_write(const struct omb_access *access, uint16_t address,
+				  uint16_t quantity, const uint16_t *registers)
 {
 	(void)access;
 	if ((size_t)address + quantity > PEER_REGISTERS) {
-		return OMNIMODBUS_ILLEGAL_DATA_ADDRESS;
+		return OMB_ILLEGAL_DATA_ADDRESS;
 	}
 	memcpy(&peer_holding[address], registers, quantity * sizeof(peer_holding[0]));
-	return OMNIMODBUS_OK;
+	return OMB_OK;
 }
 
-static const struct omnimodbus_server_callbacks peer_callbacks = {
+static const struct omb_server_callbacks peer_callbacks = {
 	.read_registers = peer_read,
 	.write_registers = peer_write,
 };

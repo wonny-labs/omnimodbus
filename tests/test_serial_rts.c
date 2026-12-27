@@ -72,9 +72,9 @@ static struct {
 	int receiving_error;
 	unsigned int receiving_errors; /* so many times; 0: always */
 
-	uint8_t frame[OMNIMODBUS_RTU_FRAME_MAX]; /* that the port has sent */
+	uint8_t frame[OMB_RTU_FRAME_MAX]; /* that the port has sent */
 	size_t length;
-	uint8_t input[OMNIMODBUS_RTU_FRAME_MAX];
+	uint8_t input[OMB_RTU_FRAME_MAX];
 	size_t input_length;
 	uint64_t input_us;
 
@@ -262,19 +262,19 @@ static int fake_ioctl(int descriptor, unsigned long request, ...)
 #include "../src/serial_linux.c"
 
 /* In place of serial_linux_baud.c. */
-int omnimodbus_serial_set_baud(int descriptor, uint32_t baud)
+int omb_serial_set_baud(int descriptor, uint32_t baud)
 {
 	(void)descriptor;
 	(void)baud;
 	return ENOTSUP;
 }
 
-static struct omnimodbus_serial serial;
-static struct omnimodbus_client client;
-static struct omnimodbus_server server;
-static struct omnimodbus_server_connection connection;
+static struct omb_serial serial;
+static struct omb_client client;
+static struct omb_server server;
+static struct omb_server_connection connection;
 static uint16_t registers[4];
-static struct omnimodbus_tables tables = {.holding_registers = {registers, 0, 4}};
+static struct omb_tables tables = {.holding_registers = {registers, 0, 4}};
 static uint16_t value;
 
 static int switch_direction(void *context, bool sending)
@@ -298,26 +298,26 @@ static void line_carries(const uint8_t *pdu, size_t length, uint64_t delay_us)
 {
 	memcpy(&port.input[1], pdu, length);
 	port.input_length =
-		omnimodbus_rtu_frame_finish(port.input, sizeof(port.input), UNIT, 247U, length);
+		omb_rtu_frame_finish(port.input, sizeof(port.input), UNIT, 247U, length);
 	port.input_us = port.now_us + delay_us;
 }
 
-static void prepare(struct omnimodbus_serial_settings settings)
+static void prepare(struct omb_serial_settings settings)
 {
 	memset(&port, 0, sizeof(port));
 	port.now_us = 1000000U;
 	port.settings.c_cflag = HUPCL;
 	settings.baud = 9600U;
-	CHECK_INT(omnimodbus_serial_linux(&serial, "/dev/null", &settings), OMNIMODBUS_OK);
-	client = (struct omnimodbus_client){0};
-	server = (struct omnimodbus_server){0};
+	CHECK_INT(omb_serial_linux(&serial, "/dev/null", &settings), OMB_OK);
+	client = (struct omb_client){0};
+	server = (struct omb_server){0};
 	value = 0x7777U;
 }
 
-static void begin_master(struct omnimodbus_serial_settings settings)
+static void begin_master(struct omb_serial_settings settings)
 {
 	prepare(settings);
-	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+	CHECK_INT(omb_client_open(&client, &serial.transport, NULL), OMB_OK);
 }
 
 static void wait_for_step(uint64_t deadline_us)
@@ -329,29 +329,29 @@ static void wait_for_step(uint64_t deadline_us)
 
 static void start_read(void)
 {
-	const struct omnimodbus_request request = {.unit = UNIT,
-						   .function = OMNIMODBUS_READ_HOLDING_REGISTERS,
-						   .quantity = 1U,
-						   .registers = &value};
+	const struct omb_request request = {.unit = UNIT,
+					    .function = OMB_READ_HOLDING_REGISTERS,
+					    .quantity = 1U,
+					    .registers = &value};
 
-	CHECK_INT(omnimodbus_client_start(&client, &request), OMNIMODBUS_OK);
+	CHECK_INT(omb_client_start(&client, &request), OMB_OK);
 	port.length = 0U;
 }
 
 /* Reads one register. The device replies 5 ms after the last bit. */
-static enum omnimodbus_result read_one(void)
+static enum omb_result read_one(void)
 {
 	static const uint8_t reply[] = {0x03, 0x02, 0x12, 0x34};
-	enum omnimodbus_result result;
+	enum omb_result result;
 	bool asked = false;
 
 	start_read();
-	while ((result = omnimodbus_client_step(&client)) == OMNIMODBUS_PENDING) {
+	while ((result = omb_client_step(&client)) == OMB_PENDING) {
 		if (port.length == 8U && !asked) {
 			asked = true;
 			line_carries(reply, sizeof(reply), port.line_end_us - port.now_us + 5U * MS);
 		}
-		wait_for_step(omnimodbus_client_deadline(&client));
+		wait_for_step(omb_client_deadline(&client));
 	}
 	return result;
 }
@@ -379,13 +379,13 @@ static void check_time(unsigned int event, uint64_t time_us)
 
 static void rts_is_high_from_before_the_first_bit_to_after_the_last(void)
 {
-	begin_master((struct omnimodbus_serial_settings){
-		.mode = OMNIMODBUS_SERIAL_RTS, .rts_before_ms = 3U, .rts_after_ms = 2U});
+	begin_master((struct omb_serial_settings){
+		.mode = OMB_SERIAL_RTS, .rts_before_ms = 3U, .rts_after_ms = 2U});
 	/* The port listens from the start. */
 	CHECK_EVENTS(0U, RTS_LOW);
 	for (unsigned int i = 1U; i <= 4U; i += 3U) {
 		port.waits = 0U;
-		CHECK_INT(read_one(), OMNIMODBUS_OK);
+		CHECK_INT(read_one(), OMB_OK);
 		CHECK_INT(value, 0x1234);
 		CHECK_EVENTS(i, RTS_HIGH, WRITTEN, RTS_LOW);
 		check_time(i + 1U, port.times[i] + 3U * MS);
@@ -396,127 +396,127 @@ static void rts_is_high_from_before_the_first_bit_to_after_the_last(void)
 		CHECK(serial_sent(&serial, 0U));
 		CHECK_INT(port.count, i + 3U);
 	}
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 	CHECK_EVENTS(7U, CLOSED);
 }
 
 static void without_delays_only_the_transmitter_counts(void)
 {
-	begin_master((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS,
-							 .rts_on_send = OMNIMODBUS_RTS_HIGH});
-	CHECK_INT(read_one(), OMNIMODBUS_OK);
+	begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS,
+						  .rts_on_send = OMB_RTS_HIGH});
+	CHECK_INT(read_one(), OMB_OK);
 	CHECK_EVENTS(0U, RTS_LOW, RTS_HIGH, WRITTEN, RTS_LOW);
 	CHECK_INT(port.times[2], port.times[1]);
 	check_time(3U, port.line_end_us);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 }
 
 /* If the program is killed while it sends, the system makes RTS low and so frees the line. */
 static void rts_goes_low_with_the_program_if_this_frees_the_line(void)
 {
-	prepare((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS});
+	prepare((struct omb_serial_settings){.mode = OMB_SERIAL_RTS});
 	port.settings.c_cflag = 0U; /* as a program before may have left it */
-	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+	CHECK_INT(omb_client_open(&client, &serial.transport, NULL), OMB_OK);
 	CHECK((port.settings.c_cflag & HUPCL) != 0U);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 
 	/* The other modes do not change it. */
-	prepare((struct omnimodbus_serial_settings){0});
+	prepare((struct omb_serial_settings){0});
 	port.settings.c_cflag = 0U;
-	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
+	CHECK_INT(omb_client_open(&client, &serial.transport, NULL), OMB_OK);
 	CHECK((port.settings.c_cflag & HUPCL) == 0U);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 
 	/* Here RTS would go low and hold the line, but the driver does not take the flag away. */
-	prepare((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS,
-						    .rts_on_send = OMNIMODBUS_RTS_LOW});
+	prepare((struct omb_serial_settings){.mode = OMB_SERIAL_RTS,
+					     .rts_on_send = OMB_RTS_LOW});
 	port.keeps_hang_up = true;
-	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
-		  OMNIMODBUS_ERROR_NOT_SUPPORTED);
-	omnimodbus_client_close(&client);
+	CHECK_INT(omb_client_open(&client, &serial.transport, NULL),
+		  OMB_ERROR_NOT_SUPPORTED);
+	omb_client_close(&client);
 }
 
 /* The program only knows when it gave the bytes to the driver, not when the first bit leaves. */
 static void rts_waits_for_a_driver_that_starts_late(void)
 {
 #ifdef TIOCSERGETLSR
-	begin_master((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS});
+	begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS});
 	port.starts_late_us = 9U * MS;
-	CHECK_INT(read_one(), OMNIMODBUS_OK);
+	CHECK_INT(read_one(), OMB_OK);
 	CHECK_EVENTS(0U, RTS_LOW, RTS_HIGH, WRITTEN, RTS_LOW);
 	check_time(3U, port.line_end_us);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 #endif
 	/* A driver that cannot tell: the time of the bytes and the delay count. */
-	begin_master((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS,
-							 .rts_after_ms = 4U});
+	begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS,
+						  .rts_after_ms = 4U});
 	port.hides_transmitter = true;
 	port.starts_late_us = 3U * MS;
-	CHECK_INT(read_one(), OMNIMODBUS_OK);
+	CHECK_INT(read_one(), OMB_OK);
 	check_time(3U, port.line_end_us + 1U * MS);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 }
 
 static void rts_can_be_low_while_the_port_sends(void)
 {
-	begin_master((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS,
-							 .rts_on_send = OMNIMODBUS_RTS_LOW});
-	CHECK_INT(read_one(), OMNIMODBUS_OK);
+	begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS,
+						  .rts_on_send = OMB_RTS_LOW});
+	CHECK_INT(read_one(), OMB_OK);
 	CHECK_EVENTS(0U, RTS_HIGH, RTS_LOW, WRITTEN, RTS_HIGH);
 	/* With this flag, closing the port would make RTS low, and the port would hold the line. */
 	CHECK((port.settings.c_cflag & HUPCL) == 0U);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 
 	/* The other modes leave both alone. */
-	begin_master((struct omnimodbus_serial_settings){0});
-	CHECK_INT(read_one(), OMNIMODBUS_OK);
+	begin_master((struct omb_serial_settings){0});
+	CHECK_INT(read_one(), OMB_OK);
 	CHECK_EVENTS(0U, WRITTEN);
 	CHECK((port.settings.c_cflag & HUPCL) != 0U);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 }
 
 static void a_function_of_the_caller_takes_the_place_of_rts(void)
 {
-	begin_master((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS,
-							 .rts_before_ms = 1U,
-							 .rts_after_ms = 1U,
-							 .set_direction = switch_direction,
-							 .direction_context = &port});
-	CHECK_INT(read_one(), OMNIMODBUS_OK);
+	begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS,
+						  .rts_before_ms = 1U,
+						  .rts_after_ms = 1U,
+						  .set_direction = switch_direction,
+						  .direction_context = &port});
+	CHECK_INT(read_one(), OMB_OK);
 	CHECK_EVENTS(0U, RECEIVING, SENDING, WRITTEN, RECEIVING);
 	check_time(2U, port.times[1] + 1U * MS);
 	check_time(3U, port.line_end_us + 1U * MS);
 	/* The library does not touch RTS, so closing may do so as before. */
 	CHECK((port.settings.c_cflag & HUPCL) != 0U);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 }
 
 /* As when the last characters go from one buffer to the next at the moment of the question. */
 static void a_driver_may_say_too_early_that_all_has_left(void)
 {
-	begin_master((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS,
-							 .rts_after_ms = 2U});
+	begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS,
+						  .rts_after_ms = 2U});
 	port.hides_transmitter = true;
 	port.counts_all = true;
 	port.starts_late_us = 9U * MS;
 	port.early = 1U;
-	CHECK_INT(read_one(), OMNIMODBUS_OK);
+	CHECK_INT(read_one(), OMB_OK);
 	CHECK_EVENTS(0U, RTS_LOW, RTS_HIGH, WRITTEN, RTS_LOW);
 	/* The delay counts from the real end. */
 	check_time(3U, port.line_end_us + 2U * MS);
 	CHECK(port.waits <= 30U);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 }
 
 /* The line carries the echo of the request, and right behind it a reply. */
-static enum omnimodbus_result read_with_echo(const uint8_t *echo, size_t length)
+static enum omb_result read_with_echo(const uint8_t *echo, size_t length)
 {
 	static const uint8_t reply[] = {0x03, 0x02, 0x12, 0x34};
-	enum omnimodbus_result result;
+	enum omb_result result;
 	bool asked = false;
 
 	start_read();
-	while ((result = omnimodbus_client_step(&client)) == OMNIMODBUS_PENDING) {
+	while ((result = omb_client_step(&client)) == OMB_PENDING) {
 		if (port.length == 8U && !asked) {
 			asked = true;
 			line_carries(reply, sizeof(reply), port.line_end_us - port.now_us);
@@ -524,30 +524,30 @@ static enum omnimodbus_result read_with_echo(const uint8_t *echo, size_t length)
 			memcpy(port.input, echo, length);
 			port.input_length += length;
 		}
-		wait_for_step(omnimodbus_client_deadline(&client));
+		wait_for_step(omb_client_deadline(&client));
 	}
 	return result;
 }
 
 static void the_line_may_return_the_sent_bytes(void)
 {
-	const struct omnimodbus_serial_settings settings = {.mode = OMNIMODBUS_SERIAL_RTS,
-							    .rts_before_ms = 1U,
-							    .rts_after_ms = 1U,
-							    .set_direction = switch_direction,
-							    .direction_context = &port,
-							    .local_echo = true};
+	const struct omb_serial_settings settings = {.mode = OMB_SERIAL_RTS,
+						     .rts_before_ms = 1U,
+						     .rts_after_ms = 1U,
+						     .set_direction = switch_direction,
+						     .direction_context = &port,
+						     .local_echo = true};
 	static const uint8_t pdu[] = {0x03, 0x00, 0x00, 0x00, 0x01};
 	uint8_t echo[8];
 
 	memcpy(&echo[1], pdu, sizeof(pdu));
-	CHECK_INT(omnimodbus_rtu_frame_finish(echo, sizeof(echo), UNIT, 247U, sizeof(pdu)),
+	CHECK_INT(omb_rtu_frame_finish(echo, sizeof(echo), UNIT, 247U, sizeof(pdu)),
 		  sizeof(echo));
 	begin_master(settings);
-	CHECK_INT(read_with_echo(echo, sizeof(echo)), OMNIMODBUS_OK);
+	CHECK_INT(read_with_echo(echo, sizeof(echo)), OMB_OK);
 	CHECK_INT(value, 0x1234);
 	CHECK_EVENTS(0U, RECEIVING, SENDING, WRITTEN, RECEIVING);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 
 	/* After a wrong echo, the client does not look at the line again. The port must be free all
 	 * the same when the request ends, also if the first try to free it fails. */
@@ -555,26 +555,26 @@ static void the_line_may_return_the_sent_bytes(void)
 	begin_master(settings);
 	port.receiving_error = EPERM;
 	port.receiving_errors = 1U;
-	CHECK_INT(read_with_echo(echo, sizeof(echo)), OMNIMODBUS_ERROR_LINE);
+	CHECK_INT(read_with_echo(echo, sizeof(echo)), OMB_ERROR_LINE);
 	CHECK_EVENTS(0U, RECEIVING, SENDING, WRITTEN, RECEIVING, RECEIVING);
 	/* The next request reports the failure, and the one after it opens the port again. */
-	CHECK_INT(read_with_echo(echo, sizeof(echo)), OMNIMODBUS_ERROR_SYSTEM);
+	CHECK_INT(read_with_echo(echo, sizeof(echo)), OMB_ERROR_SYSTEM);
 	CHECK_INT(serial.transport.system_error, EPERM);
 	CHECK_EVENTS(5U, CLOSED);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 }
 
 static void a_driver_may_take_the_frame_in_parts(void)
 {
-	begin_master((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS});
+	begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS});
 	port.write_max = 3U;
 	port.refused = 2U;
-	CHECK_INT(read_one(), OMNIMODBUS_OK);
+	CHECK_INT(read_one(), OMB_OK);
 	CHECK_EVENTS(0U, RTS_LOW, RTS_HIGH, WRITTEN, WRITTEN, WRITTEN, RTS_LOW);
 	/* No gap: each part comes before the one before it has left. */
 	CHECK(port.line_end_us == port.times[2] + 8U * CHARACTER);
 	check_time(5U, port.line_end_us);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 }
 
 /* Steps the slave until its reply has left and it listens again, but for at most 100 ms. */
@@ -584,9 +584,9 @@ static void serve(void)
 
 	port.length = 0U;
 	while (port.now_us < end_us) {
-		CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_OK);
-		wait_for_step(omnimodbus_server_deadline(&server) < end_us
-				      ? omnimodbus_server_deadline(&server)
+		CHECK_INT(omb_server_step(&server), OMB_OK);
+		wait_for_step(omb_server_deadline(&server) < end_us
+				      ? omb_server_deadline(&server)
 				      : end_us);
 	}
 }
@@ -594,16 +594,16 @@ static void serve(void)
 static void a_slave_switches_for_its_reply_only(void)
 {
 	static const uint8_t request[] = {0x03, 0x00, 0x01, 0x00, 0x01};
-	const struct omnimodbus_server_settings settings = {.callbacks = &omnimodbus_table_callbacks,
-							    .context = &tables,
-							    .connections = &connection,
-							    .connection_count = 1U,
-							    .unit = UNIT};
+	const struct omb_server_settings settings = {.callbacks = &omb_table_callbacks,
+						     .context = &tables,
+						     .connections = &connection,
+						     .connection_count = 1U,
+						     .unit = UNIT};
 
-	prepare((struct omnimodbus_serial_settings){
-		.mode = OMNIMODBUS_SERIAL_RTS, .rts_before_ms = 3U, .rts_after_ms = 2U});
+	prepare((struct omb_serial_settings){
+		.mode = OMB_SERIAL_RTS, .rts_before_ms = 3U, .rts_after_ms = 2U});
 	registers[1] = 0x4321U;
-	CHECK_INT(omnimodbus_server_open(&server, &serial.transport, &settings), OMNIMODBUS_OK);
+	CHECK_INT(omb_server_open(&server, &serial.transport, &settings), OMB_OK);
 	serve();
 	CHECK_EVENTS(0U, RTS_LOW);
 	for (unsigned int i = 1U; i <= 4U; i += 3U) {
@@ -617,65 +617,65 @@ static void a_slave_switches_for_its_reply_only(void)
 		CHECK_BYTES(&port.frame[1], ((const uint8_t[]){0x03, 0x02, 0x43, 0x21}), 4U);
 		CHECK(port.waits <= 25U);
 	}
-	omnimodbus_server_close(&server);
+	omb_server_close(&server);
 }
 
 /* Failures */
 
 static void a_port_without_rts_is_not_supported(void)
 {
-	prepare((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS});
+	prepare((struct omb_serial_settings){.mode = OMB_SERIAL_RTS});
 	port.modem_error = ENOTTY;
-	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
-		  OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	CHECK_INT(omb_client_open(&client, &serial.transport, NULL),
+		  OMB_ERROR_NOT_SUPPORTED);
 	CHECK_EVENTS(0U, CLOSED);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 
-	prepare((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS});
+	prepare((struct omb_serial_settings){.mode = OMB_SERIAL_RTS});
 	port.modem_error = EIO;
-	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
-		  OMNIMODBUS_ERROR_SYSTEM);
+	CHECK_INT(omb_client_open(&client, &serial.transport, NULL),
+		  OMB_ERROR_SYSTEM);
 	CHECK_INT(serial.transport.system_error, EIO);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 }
 
 /* Whatever fails, the port must not hold the line. */
 static void a_failure_releases_the_line_and_is_reported(void)
 {
-	const struct omnimodbus_serial_settings settings = {.mode = OMNIMODBUS_SERIAL_RTS,
-							    .rts_before_ms = 1U,
-							    .set_direction = switch_direction,
-							    .direction_context = &port};
+	const struct omb_serial_settings settings = {.mode = OMB_SERIAL_RTS,
+						     .rts_before_ms = 1U,
+						     .set_direction = switch_direction,
+						     .direction_context = &port};
 
 	begin_master(settings);
 	port.sending_error = EPERM;
-	CHECK_INT(read_one(), OMNIMODBUS_ERROR_SYSTEM);
+	CHECK_INT(read_one(), OMB_ERROR_SYSTEM);
 	CHECK_INT(serial.transport.system_error, EPERM);
 	CHECK_EVENTS(0U, RECEIVING, SENDING, RECEIVING, CLOSED);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 
 	begin_master(settings);
 	port.write_error = ENXIO;
-	CHECK_INT(read_one(), OMNIMODBUS_ERROR_SYSTEM);
+	CHECK_INT(read_one(), OMB_ERROR_SYSTEM);
 	CHECK_INT(serial.transport.system_error, ENXIO);
 	CHECK_EVENTS(0U, RECEIVING, SENDING, RECEIVING, CLOSED);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 
 	begin_master(settings);
 	port.receiving_error = EPERM;
-	CHECK_INT(read_one(), OMNIMODBUS_ERROR_SYSTEM);
+	CHECK_INT(read_one(), OMB_ERROR_SYSTEM);
 	CHECK_INT(serial.transport.system_error, EPERM);
 	/* It tries again at once, and before it closes. */
 	CHECK_EVENTS(0U, RECEIVING, SENDING, WRITTEN, RECEIVING, RECEIVING, RECEIVING, CLOSED);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 
 	/* The object is as new after that. */
 	port.receiving_error = 0;
 	port.count = 0U;
-	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL), OMNIMODBUS_OK);
-	CHECK_INT(read_one(), OMNIMODBUS_OK);
+	CHECK_INT(omb_client_open(&client, &serial.transport, NULL), OMB_OK);
+	CHECK_INT(read_one(), OMB_OK);
 	CHECK_EVENTS(0U, RECEIVING, SENDING, WRITTEN, RECEIVING);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 }
 
 /* An error does not mean that all has left. */
@@ -689,18 +689,18 @@ static void an_error_of_the_question_is_reported(void)
 			break;
 		}
 #endif
-		begin_master((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS});
+		begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS});
 		*error = EIO;
-		CHECK_INT(read_one(), OMNIMODBUS_ERROR_SYSTEM);
+		CHECK_INT(read_one(), OMB_ERROR_SYSTEM);
 		CHECK_INT(serial.transport.system_error, EIO);
 		CHECK_EVENTS(0U, RTS_LOW, RTS_HIGH, WRITTEN, RTS_LOW, CLOSED);
-		omnimodbus_client_close(&client);
+		omb_client_close(&client);
 
 		/* A driver that does not have the question */
-		begin_master((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS});
+		begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS});
 		*error = EINVAL;
-		CHECK_INT(read_one(), OMNIMODBUS_OK);
-		omnimodbus_client_close(&client);
+		CHECK_INT(read_one(), OMB_OK);
+		omb_client_close(&client);
 	}
 }
 
@@ -708,12 +708,12 @@ static void an_error_of_the_question_is_reported(void)
 static void a_driver_that_switches_itself_is_refused(void)
 {
 #ifdef __linux__
-	prepare((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS});
+	prepare((struct omb_serial_settings){.mode = OMB_SERIAL_RTS});
 	port.switches_itself = true;
-	CHECK_INT(omnimodbus_client_open(&client, &serial.transport, NULL),
-		  OMNIMODBUS_ERROR_NOT_SUPPORTED);
+	CHECK_INT(omb_client_open(&client, &serial.transport, NULL),
+		  OMB_ERROR_NOT_SUPPORTED);
 	CHECK_EVENTS(0U, CLOSED);
-	omnimodbus_client_close(&client);
+	omb_client_close(&client);
 #endif
 }
 
@@ -723,18 +723,18 @@ static void close_while_the_port_sends_releases_the_line(void)
 	for (unsigned int written = 0U; written <= 1U; written++) {
 		uint64_t now_us;
 
-		begin_master((struct omnimodbus_serial_settings){.mode = OMNIMODBUS_SERIAL_RTS,
-								 .rts_before_ms = 5U,
-								 .rts_after_ms = 5U});
+		begin_master((struct omb_serial_settings){.mode = OMB_SERIAL_RTS,
+							  .rts_before_ms = 5U,
+							  .rts_after_ms = 5U});
 		start_read();
 		while (port.count < 2U + written) {
-			CHECK_INT(omnimodbus_client_step(&client), OMNIMODBUS_PENDING);
+			CHECK_INT(omb_client_step(&client), OMB_PENDING);
 			if (port.count < 2U + written) {
-				wait_for_step(omnimodbus_client_deadline(&client));
+				wait_for_step(omb_client_deadline(&client));
 			}
 		}
 		now_us = port.now_us;
-		omnimodbus_client_close(&client);
+		omb_client_close(&client);
 		CHECK_INT(port.now_us, now_us);
 		CHECK_INT(serial.transport.step_us, 0);
 		if (written == 0U) {

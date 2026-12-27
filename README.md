@@ -1,6 +1,6 @@
 # OmniModbus
 
-OmniModbus is a C99 library for Modbus on Linux and Zephyr. It is for developers whose program reads or writes the data of a Modbus device, or acts as one.
+OmniModbus is a C99 library for Modbus on Linux and Zephyr. It is for developers whose program reads or writes the data of a Modbus device, or acts as one. Its functions, types and constants start with `omb_` or `OMB_`, which is short for OmniModbus.
 
 **Version 0.2.0-beta.** The features planned for 1.0 are there, the calls can still change, and the tests on real hardware are open; see [Versions](#versions).
 
@@ -77,24 +77,24 @@ This program reads two holding registers, 100 and 101, from a device:
 
 int main(void)
 {
-	struct omnimodbus_tcp tcp;
-	struct omnimodbus_client client = {0};
+	struct omb_tcp tcp;
+	struct omb_client client = {0};
 	uint16_t values[2];
-	enum omnimodbus_result result = omnimodbus_tcp_client(&tcp, "192.0.2.10", OMNIMODBUS_TCP_PORT);
+	enum omb_result result = omb_tcp_client(&tcp, "192.0.2.10", OMB_TCP_PORT);
 
-	if (result == OMNIMODBUS_OK) {
-		result = omnimodbus_client_open(&client, &tcp.transport, NULL);
+	if (result == OMB_OK) {
+		result = omb_client_open(&client, &tcp.transport, NULL);
 	}
-	if (result == OMNIMODBUS_OK) {
-		result = omnimodbus_read_holding_registers(&client, OMNIMODBUS_UNIT_TCP, 100, 2, values);
+	if (result == OMB_OK) {
+		result = omb_read_holding_registers(&client, OMB_UNIT_TCP, 100, 2, values);
 	}
-	if (result == OMNIMODBUS_OK) {
+	if (result == OMB_OK) {
 		printf("%u %u\n", values[0], values[1]);
 	} else {
-		fprintf(stderr, "%s\n", omnimodbus_result_text(result));
+		fprintf(stderr, "%s\n", omb_result_text(result));
 	}
-	omnimodbus_client_close(&client);
-	return result == OMNIMODBUS_OK ? 0 : 1;
+	omb_client_close(&client);
+	return result == OMB_OK ? 0 : 1;
 }
 ```
 

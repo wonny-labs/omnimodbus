@@ -11,20 +11,20 @@
 
 int main(void)
 {
-	static struct omnimodbus_serial serial;
-	static struct omnimodbus_server server;
-	enum omnimodbus_result result = prepare_line(&serial);
+	static struct omb_serial serial;
+	static struct omb_server server;
+	enum omb_result result = prepare_line(&serial);
 
-	if (result == OMNIMODBUS_OK) {
+	if (result == OMB_OK) {
 		result = open_server(&server, &serial.transport, CONFIG_EXAMPLE_UNIT);
 	}
-	if (result == OMNIMODBUS_OK) {
+	if (result == OMB_OK) {
 		printk("unit %d at %d baud\n", CONFIG_EXAMPLE_UNIT, CONFIG_EXAMPLE_BAUD);
 	}
-	while (result == OMNIMODBUS_OK) {
-		result = omnimodbus_server_run(&server, 1000U);
+	while (result == OMB_OK) {
+		result = omb_server_run(&server, 1000U);
 	}
-	printk("%s (errno %d)\n", omnimodbus_result_text(result), serial.transport.system_error);
-	omnimodbus_server_close(&server);
+	printk("%s (errno %d)\n", omb_result_text(result), serial.transport.system_error);
+	omb_server_close(&server);
 	return 0;
 }

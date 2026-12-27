@@ -12,21 +12,21 @@
 
 #define LINE_NODE DT_PATH(zephyr_user)
 
-static inline enum omnimodbus_result prepare_line(struct omnimodbus_serial *serial)
+static inline enum omb_result prepare_line(struct omb_serial *serial)
 {
-	const struct omnimodbus_serial_settings settings = {
+	const struct omb_serial_settings settings = {
 		.baud = CONFIG_EXAMPLE_BAUD,
-		.parity = IS_ENABLED(CONFIG_EXAMPLE_PARITY_EVEN)  ? OMNIMODBUS_PARITY_EVEN
-			  : IS_ENABLED(CONFIG_EXAMPLE_PARITY_ODD) ? OMNIMODBUS_PARITY_ODD
-								  : OMNIMODBUS_PARITY_NONE,
+		.parity = IS_ENABLED(CONFIG_EXAMPLE_PARITY_EVEN)  ? OMB_PARITY_EVEN
+			  : IS_ENABLED(CONFIG_EXAMPLE_PARITY_ODD) ? OMB_PARITY_ODD
+								  : OMB_PARITY_NONE,
 		.stop_bits = CONFIG_EXAMPLE_STOP_BITS,
 		.driver_enable = GPIO_DT_SPEC_GET_OR(LINE_NODE, driver_enable_gpios, {0}),
 		.receiver_enable = GPIO_DT_SPEC_GET_OR(LINE_NODE, receiver_enable_gpios, {0}),
 		.piece_gap_ms = CONFIG_EXAMPLE_PIECE_GAP_MS,
 	};
 
-	return omnimodbus_serial_zephyr(serial, DEVICE_DT_GET(DT_PHANDLE(LINE_NODE, serial)),
-					&settings);
+	return omb_serial_zephyr(serial, DEVICE_DT_GET(DT_PHANDLE(LINE_NODE, serial)),
+				 &settings);
 }
 
 #endif /* LINE_H_ */
