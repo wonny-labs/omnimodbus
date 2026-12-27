@@ -42,17 +42,14 @@ jobs:
         run: docker build -t omnimodbus-dev -f .devcontainer/Dockerfile .
 
       - name: Size of the image
-        run: |
-          echo "unpacked: $(docker image inspect --format '{{.Size}}' omnimodbus-dev) bytes"
-          echo "compressed: $(docker save omnimodbus-dev | gzip | wc -c) bytes"
-          docker history --format '{{.Size}} {{.CreatedBy}}' omnimodbus-dev
+        run: docker image inspect --format '{{.Size}} bytes' omnimodbus-dev
 
       # The command of doc/build.md, without a terminal
       - name: A command that runs in the container
         run: |
           cat > "$RUNNER_TEMP/in-container" <<'EOF'
           #!/bin/sh
-          exec docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+          exec docker run --rm --user "$(id -u):$(id -g)" \
             -v "$PWD:/omnimodbus" -w /omnimodbus omnimodbus-dev "$@"
           EOF
           chmod +x "$RUNNER_TEMP/in-container"

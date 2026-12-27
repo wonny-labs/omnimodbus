@@ -47,6 +47,11 @@ RUN version=$(cat zephyr/SDK_VERSION) \
 	&& "$ZEPHYR_SDK_INSTALL_DIR/setup.sh" -h -t arm-zephyr-eabi \
 	&& rm -f "$bundle" sha256.sum "$ZEPHYR_SDK_INSTALL_DIR"/hosttools/*.sh
 
+# Zephyr and ccache keep files here between builds. Any user can write, because on Linux the container
+# runs with the user number of the person who starts it. Zephyr needs the folder to exist.
+ENV XDG_CACHE_HOME=/var/cache/dev
+RUN mkdir -m 1777 "$XDG_CACHE_HOME"
+
 RUN useradd --create-home --shell /bin/bash dev
 USER dev
 WORKDIR /home/dev
