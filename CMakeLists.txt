@@ -38,6 +38,7 @@ foreach(name IN ITEMS OMNIMODBUS_BUILD_TESTS OMNIMODBUS_BUILD_EXAMPLES)
     message(FATAL_ERROR "${name} needs all parts of the library. Set it to OFF to leave one out.")
   endif()
 endforeach()
+option(OMNIMODBUS_INSTALL "Install the library and its CMake package" ${omnimodbus_is_top_level})
 # "address,undefined" for both. A value and not a switch, because a host may lack a working one.
 set(OMNIMODBUS_SANITIZERS "" CACHE STRING "Sanitizers for library and tests, as for -fsanitize=")
 
@@ -63,8 +64,29 @@ if(OMNIMODBUS_SERIAL)
   target_sources(omnimodbus PRIVATE src/serial_linux.c src/serial_linux_baud.c)
 endif()
 add_library(omnimodbus::omnimodbus ALIAS omnimodbus)
-target_include_directories(omnimodbus PUBLIC include)
+target_include_directories(omnimodbus PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_compile_features(omnimodbus PUBLIC c_std_99)
+
+if(OMNIMODBUS_INSTALL)
+  include(GNUInstallDirs)
+  include(CMakePackageConfigHelpers)
+  set(omnimodbus_package_dir ${CMAKE_INSTALL_LIBDIR}/cmake/omnimodbus)
+  install(TARGETS omnimodbus EXPORT omnimodbus-targets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    PATTERN serial_zephyr.h EXCLUDE)
+  install(EXPORT omnimodbus-targets NAMESPACE omnimodbus::
+    DESTINATION ${omnimodbus_package_dir})
+  configure_package_config_file(cmake/omnimodbus-config.cmake.in omnimodbus-config.cmake
+    INSTALL_DESTINATION ${omnimodbus_package_dir})
+  # Until 1.0, a new minor version can change the calls. From then on: SameMajorVersion.
+  write_basic_package_version_file(omnimodbus-config-version.cmake
+    COMPATIBILITY SameMinorVersion)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/omnimodbus-config.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/omnimodbus-config-version.cmake
+    DESTINATION ${omnimodbus_package_dir})
+endif()
 
 if(OMNIMODBUS_BUILD_EXAMPLES)
   add_subdirectory(examples)
