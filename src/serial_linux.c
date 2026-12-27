@@ -540,10 +540,11 @@ size_t omb_serial_poll_entries(const struct omb_serial *serial,
 /* A signal or a time beyond the range of poll() ends the wait early, which is allowed. */
 static void serial_wait(void *context, uint64_t until_us)
 {
+	const struct omb_serial *serial = context;
 	struct pollfd entry;
-	nfds_t count = (nfds_t)omb_serial_poll_entries(context, &entry, 1U);
+	nfds_t count = (nfds_t)omb_serial_poll_entries(serial, &entry, 1U);
 
-	(void)poll(&entry, count, system_poll_timeout(until_us));
+	(void)poll(&entry, count, omb_poll_timeout(&serial->transport, until_us));
 }
 
 static void serial_close(void *context, size_t channel)

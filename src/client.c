@@ -951,6 +951,11 @@ uint64_t omb_client_deadline(const struct omb_client *client)
 	return step_us != 0U && step_us < client->deadline_us ? step_us : client->deadline_us;
 }
 
+bool omb_client_is_connected(const struct omb_client *client)
+{
+	return client->connection == OPEN;
+}
+
 /* The blocking form. */
 static enum omb_result run(struct omb_client *client,
 			   const struct omb_request *request)

@@ -15,6 +15,7 @@
 #include <omnimodbus/client.h>
 #include <omnimodbus/server.h>
 #include <omnimodbus/tcp.h>
+#include <signal.h>
 #include <sys/resource.h>
 #include <time.h>
 
@@ -741,6 +742,35 @@ static void one_thread_runs_four_clients_and_four_servers(void)
 	}
 }
 
+static volatile sig_atomic_t stop;
+
+static void stop_server(int number)
+{
+	(void)number;
+	stop = 1;
+}
+
+/* A program stops with a flag and does not wait for the end of a long wait. SA_RESTART, because
+ * signal() may set it, too. */
+static void a_signal_ends_the_wait_of_the_server(void)
+{
+	struct sigaction action = {.sa_handler = stop_server, .sa_flags = SA_RESTART};
+	struct sigaction before;
+	uint64_t start;
+
+	open_default("127.0.0.1");
+	stop = 0;
+	loopback_require(sigaction(SIGALRM, &action, &before) == 0, "sigaction");
+	start = now_us();
+	(void)alarm(1U);
+	while (stop == 0) {
+		CHECK_INT(omb_server_run(&station.server, 30000), OMB_OK);
+	}
+	CHECK(now_us() - start < 15000U * MS);
+	(void)sigaction(SIGALRM, &before, NULL);
+	omb_server_close(&station.server);
+}
+
 int main(void)
 {
 	RUN(wrong_arguments_are_refused);
@@ -757,5 +787,6 @@ int main(void)
 	RUN(no_socket_is_left_open);
 	RUN(a_second_open_is_refused_and_the_server_goes_on);
 	RUN(one_thread_runs_four_clients_and_four_servers);
+	RUN(a_signal_ends_the_wait_of_the_server);
 	return check_result();
 }

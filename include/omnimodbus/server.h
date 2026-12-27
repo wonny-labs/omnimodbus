@@ -72,7 +72,7 @@ struct omb_server_settings {
 	/* Needed: the data, and the memory for the clients. As many clients as there are connections
 	 * can be connected at the same time. A serial line uses only the first one. */
 	const struct omb_server_callbacks *callbacks;
-	/* For the callbacks and for the three functions below. omb_table_callbacks need
+	/* For the callbacks and for the four functions below. omb_table_callbacks need
 	 * their struct omb_tables here; your own functions may do with NULL. */
 	void *context;
 	struct omb_server_connection *connections;
@@ -106,6 +106,21 @@ struct omb_server_settings {
 	/* TCP: whether a new client may connect. Refuse it by its address, before anything is read from
 	 * it: return false. Without this function, every client may. */
 	bool (*accept)(void *context, const struct omb_address *peer);
+	/* TCP: a client that had a place has lost its connection, for example to put outputs in a safe
+	 * state. Called once for each such client, after its connection is closed, and not for one that
+	 * was refused. The address is valid only during the call. The reason:
+	 *
+	 * OMB_ERROR_CLOSED: the client closed the connection, or omb_server_close() did.
+	 * OMB_ERROR_TIMEOUT: a time limit below has passed, or a new client got the place.
+	 * OMB_ERROR_PROTOCOL_ID, OMB_ERROR_LENGTH_FIELD: the client sent a broken header.
+	 * OMB_ERROR_SYSTEM: a system call failed; see omb_transport.system_error.
+	 *
+	 * A client that goes without a word, for example with its cable cut, is noticed only by idle_ms
+	 * or by the keep-alive of the system.
+	 *
+	 * The function must not call this server, also not omb_server_close(). It is called outside
+	 * begin and end below: if other threads use the data that it changes, it takes their lock. */
+	void (*closed)(void *context, const struct omb_address *peer, enum omb_result reason);
 	/* Called before and after the callbacks of one request, always in pairs. The place for a lock,
 	 * if other threads use the same data: no other thread then sees half of a write. */
 	void (*begin)(void *context);
@@ -167,13 +182,18 @@ enum omb_result omb_server_open(struct omb_server *server,
 				const struct omb_server_settings *settings);
 
 /* Closes all connections and stops listening, or closes the serial port. A reply that is not sent
- * yet is lost, and one that a serial line still sends is cut off. Allowed at any time, also on a
- * server that is zero-initialised or closed. The server can then be opened again, on the same
- * transport too. */
+ * yet is lost, and one that a serial line still sends is cut off. closed() is called for each
+ * connected client. Allowed at any time, also on a server that is zero-initialised or closed. The
+ * server can then be opened again, on the same transport too. */
 void omb_server_close(struct omb_server *server);
 
 /* Waits until there is something to do, but at most wait_ms, and then does one step. Call it in a
- * loop. The results are those of omb_server_step(). */
+ * loop. The results are those of omb_server_step().
+ *
+ * To stop the loop, set a flag of your own in a signal handler or another thread, and look at it
+ * before each call: the loop then ends after at most wait_ms. On Linux, a signal handler that runs in
+ * this thread during the wait also ends the wait. Do not call omb_server_close() there: a server
+ * belongs to one thread. */
 enum omb_result omb_server_run(struct omb_server *server, uint32_t wait_ms);
 
 /* Serves what has arrived, without waiting: at most one request of each client, and one new client.
@@ -194,6 +214,12 @@ enum omb_result omb_server_step(struct omb_server *server);
  * OMB_NEVER if only a client can give the server something to do. A slave on Linux asks for
  * a step at least every half of request_age_ms, also on a quiet line. */
 uint64_t omb_server_deadline(const struct omb_server *server);
+
+/* TCP: the address of the client on a channel, or NULL when the channel has no client. The channels
+ * are 0 to connection_count - 1, as in a trace; any other gives NULL, and so do a serial line and a
+ * server that is not open. This is what the server knew at its last step. The address is valid until
+ * the next step, run or close. */
+const struct omb_address *omb_server_peer(const struct omb_server *server, size_t channel);
 
 /* Data in arrays. The first member of the array has the address start; a request for an address
  * outside gets exception 2 (illegal data address). A table with a count of 0 does not exist: a

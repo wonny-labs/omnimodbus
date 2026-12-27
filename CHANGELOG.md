@@ -25,6 +25,14 @@ Check these first, because no compiler finds them all.
 - **A result can be any exception code from 1 to 0xFF.** Before, a code above 0x0B gave `OMB_ERROR_MALFORMED`. Do not store a result in 8 bits. After such a code, only the manual of the device tells [whether a write was carried out](doc/errors.md#was-the-write-carried-out).
 - **Data callbacks return `enum omb_result`,** not `uint8_t`. Some compilers only warn about a callback with the old type. Change it: the server can read a wrong result from it, and then answers a good request with exception 4.
 
+### New calls that can replace your own code
+
+You need not change anything for these.
+
+- **`omb_poll_timeout()`** gives the time-out for your own `poll()`. If you calculate it yourself, check that a deadline far ahead does not become negative when you convert it to `int`: `poll()` can then wait without a limit. [Your own event loop](doc/event-loop.md#your-own-event-loop) shows the call.
+- **`closed`** in the settings of a TCP server is called for each client that has lost its connection, and **`omb_server_peer()`** tells [who is connected](doc/server.md#clients).
+- **`omb_client_is_connected()`** tells whether the next request needs [a new connection](doc/errors.md#connect-again).
+
 ### Your program does not compile any more
 
 | Before | Now |

@@ -16,7 +16,8 @@ target_compile_options(omnimodbus PRIVATE -Wconversion -Wshadow)
 
 # Target names are global in CMake, so these must not clash with the targets of a parent project.
 set(tests client convert random result rtu_client rtu_frame rtu_random rtu_server
-  server tables tcp_client tcp_client_calls tcp_frame tcp_server umbrella version)
+  server tables tcp_client tcp_client_calls tcp_frame tcp_server transport
+  umbrella version)
 if(UNIX)
   # The three with sockets use the loopback interface only. server_lock has a second thread, and
   # threads has eight. serial_port, serial_server and threads have pseudo terminals.

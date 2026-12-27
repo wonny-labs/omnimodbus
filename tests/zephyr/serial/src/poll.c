@@ -21,18 +21,15 @@ static unsigned int serve_with_poll(uint32_t ms)
 	while (now_us() < end_us) {
 		struct zsock_pollfd entry;
 		size_t count;
-		uint64_t until_us;
-		uint64_t time_us;
 
 		zassert_equal(omb_server_step(&server), OMB_OK);
 		steps++;
 		zassert_true(steps < 1000U, "the slave always has something to do");
 		count = omb_serial_poll_entries(&serial, &entry, 1U);
-		until_us = MIN(omb_server_deadline(&server), end_us);
-		time_us = now_us();
 		zassert_true(zsock_poll(&entry, (int)count,
-					until_us > time_us ? (int)((until_us - time_us) / MS + 1U)
-							   : 0) >= 0,
+					omb_poll_timeout(&serial.transport,
+							 MIN(omb_server_deadline(&server), end_us))) >=
+				     0,
 			     "errno %d", errno);
 	}
 	return steps;

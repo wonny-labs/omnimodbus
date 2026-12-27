@@ -1211,6 +1211,24 @@ static void the_trace_gets_each_frame_and_each_dropped_part(void)
 	check_event(7U, false, OMB_ERROR_CLOSED, &sim.bytes[48], 2U);
 }
 
+static void note_closed(void *context, const struct omb_address *peer, enum omb_result reason)
+{
+	(void)context;
+	(void)peer;
+	(void)reason;
+	CHECK(false);
+}
+
+/* A serial line has no clients with an address. */
+static void nobody_is_connected_on_a_line(void)
+{
+	sim_init_line(&sim);
+	start(&(const struct omb_server_settings){.closed = note_closed});
+	run_until(sim.now_us + 100U * MS);
+	CHECK(omb_server_peer(&server, 0) == NULL);
+	omb_server_close(&server);
+}
+
 int main(void)
 {
 	RUN(a_request_gets_its_reply_after_a_silence);
@@ -1250,6 +1268,7 @@ int main(void)
 	RUN(wrong_arguments_are_refused);
 	RUN(the_reserved_units_need_a_setting);
 	RUN(close_is_allowed_at_any_time);
+	RUN(nobody_is_connected_on_a_line);
 	RUN(one_lock_holds_for_the_whole_request);
 	RUN(the_trace_gets_each_frame_and_each_dropped_part);
 	return check_result();

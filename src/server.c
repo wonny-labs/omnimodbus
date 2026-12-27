@@ -116,6 +116,9 @@ static void end_connection(const struct omb_server *server, size_t channel,
 	transport->ops->close(transport->context, channel);
 	connection->phase = FREE;
 	connection->in_message = false;
+	if (server->settings.closed != NULL) {
+		server->settings.closed(server->settings.context, &connection->peer, reason);
+	}
 }
 
 /* Receives up to the end of one frame. frame->pdu is NULL when the frame needs more bytes. */
@@ -914,6 +917,15 @@ uint64_t omb_server_deadline(const struct omb_server *server)
 		deadline_us = earlier(deadline_us, server->transport->step_us);
 	}
 	return deadline_us;
+}
+
+const struct omb_address *omb_server_peer(const struct omb_server *server, size_t channel)
+{
+	if (channel >= server->settings.connection_count || is_serial(server->transport) ||
+	    server->settings.connections[channel].phase == FREE) {
+		return NULL;
+	}
+	return &server->settings.connections[channel].peer;
 }
 
 enum omb_result omb_server_run(struct omb_server *server, uint32_t wait_ms)

@@ -13,6 +13,7 @@
 #include <omnimodbus/rtu_frame.h>
 #include <omnimodbus/serial_linux.h>
 #include <omnimodbus/server.h>
+#include <signal.h>
 
 #define UNIT    9U
 #define MS      1000U
@@ -63,7 +64,7 @@ static bool run_for(uint64_t us)
 		until_us = omb_server_deadline(&server);
 		until_us = until_us < end_us ? until_us : end_us;
 		pty_require(poll(entries, (nfds_t)(1U + count),
-				 until_us > time_us ? (int)((until_us - time_us) / MS + 1U) : 0) >= 0,
+				 omb_poll_timeout(&serial.transport, until_us)) >= 0,
 			    "poll");
 		if ((entries[0].revents & POLLIN) != 0) {
 			return true;
@@ -228,6 +229,39 @@ static void open_reports_why_the_port_does_not_open(void)
 	pty_close(&pty);
 }
 
+static volatile sig_atomic_t stop;
+
+static void stop_slave(int number)
+{
+	(void)number;
+	stop = 1;
+}
+
+/* With a request age of a minute, the slave itself asks for a step only after half of it. */
+static void a_signal_ends_the_wait_of_the_slave(void)
+{
+	struct sigaction action = {.sa_handler = stop_slave, .sa_flags = SA_RESTART};
+	struct omb_server_settings patient = settings;
+	struct sigaction before;
+	uint64_t start;
+
+	patient.request_age_ms = 60000U;
+	pty_open(&pty);
+	CHECK_INT(omb_serial_linux(&serial, pty.name, &fast), OMB_OK);
+	CHECK_INT(omb_server_open(&server, &serial.transport, &patient), OMB_OK);
+	stop = 0;
+	pty_require(sigaction(SIGALRM, &action, &before) == 0, "sigaction");
+	start = now_us();
+	(void)alarm(1U);
+	while (stop == 0) {
+		CHECK_INT(omb_server_run(&server, 30000), OMB_OK);
+	}
+	CHECK(now_us() - start < 15000U * MS);
+	(void)sigaction(SIGALRM, &before, NULL);
+	omb_server_close(&server);
+	pty_close(&pty);
+}
+
 /* QUA-6 */
 static void a_serial_line_fits_into_two_kibibytes(void)
 {
@@ -244,6 +278,7 @@ int main(void)
 	RUN(a_quiet_line_costs_few_steps);
 	RUN(a_port_that_is_gone_ends_the_server);
 	RUN(open_reports_why_the_port_does_not_open);
+	RUN(a_signal_ends_the_wait_of_the_slave);
 	RUN(a_serial_line_fits_into_two_kibibytes);
 	return check_result();
 }

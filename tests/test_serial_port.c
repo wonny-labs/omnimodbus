@@ -83,10 +83,8 @@ static enum omb_result run_until(bool line)
 
 	while ((result = omb_client_step(&client)) == OMB_PENDING) {
 		struct pollfd entries[2] = {{.fd = line ? pty.line : -1, .events = POLLIN}};
-		uint64_t deadline = omb_client_deadline(&client);
-		uint64_t now = now_us();
 		size_t count = omb_serial_poll_entries(&serial, &entries[1], 1U);
-		int timeout = deadline > now ? (int)((deadline - now) / 1000U + 1U) : 0;
+		int timeout = omb_poll_timeout(&serial.transport, omb_client_deadline(&client));
 
 		CHECK(count <= 1U);
 		pty_require(poll(entries, (nfds_t)(1U + count), timeout) >= 0, "poll");
@@ -532,10 +530,12 @@ static void a_port_that_is_gone_is_opened_again(void)
 	check_that_others_are_refused();
 	listener = start_listener();
 	CHECK_INT(read_one(1), OMB_ERROR_TIMEOUT);
+	CHECK(omb_client_is_connected(&client));
 	stop_listener(listener);
 	pty_close(&pty);
 	(void)unlink(link);
 	CHECK_INT(read_one(1), OMB_ERROR_SYSTEM);
+	CHECK(!omb_client_is_connected(&client));
 	CHECK_INT(serial.transport.system_error, ENOENT);
 	pty_open(&pty);
 	pty_require(symlink(pty.name, link) == 0, "symlink");

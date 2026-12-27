@@ -8,6 +8,7 @@ if(CONFIG_OMNIMODBUS)
     ../src/result.c
     ../src/rtu_frame.c
     ../src/tcp_frame.c
+    ../src/transport.c
   )
   zephyr_library_sources_ifdef(CONFIG_OMNIMODBUS_CLIENT ../src/client.c)
   zephyr_library_sources_ifdef(CONFIG_OMNIMODBUS_SERVER ../src/server.c ../src/tables.c)

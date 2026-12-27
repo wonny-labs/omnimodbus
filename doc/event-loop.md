@@ -60,14 +60,9 @@ enum omb_result run(struct omb_client *client, struct omb_tcp *tcp,
 	while ((result = omb_client_step(client)) == OMB_PENDING) {
 		omb_pollfd entries[1];
 		size_t count = omb_tcp_poll_entries(tcp, entries, 1);
-		uint64_t now = tcp->transport.ops->now_us(tcp->transport.context);
-		uint64_t deadline = omb_client_deadline(client);
-		int timeout = -1; /* no limit */
 
-		if (deadline != OMB_NEVER) {
-			timeout = deadline > now ? (int)((deadline - now) / 1000 + 1) : 0;
-		}
-		poll(entries, count, timeout);
+		poll(entries, count,
+		     omb_poll_timeout(&tcp->transport, omb_client_deadline(client)));
 	}
 	return result;
 }
@@ -79,6 +74,46 @@ enum omb_result run(struct omb_client *client, struct omb_tcp *tcp,
 - **Serial line:** use `omb_serial_poll_entries()` with a `struct pollfd` in place of `omb_tcp_poll_entries()`. Always step at the deadline: for a slave on Linux, it is never `OMB_NEVER`, and with `OMB_SERIAL_RTS` the port holds the line until you do.
 - **Serial line on Zephyr:** the call needs `CONFIG_OMNIMODBUS_SERIAL_POLL` and takes a `struct zsock_pollfd`. [Zephyr](zephyr.md#serial-line) has the options that go with it.
 - Get the entries again after each step, because they change.
+- **Several clients, servers and times of your own:** give the earliest of all to `omb_poll_timeout()`. The times are on the clock `now_us()` of the transport, which is the same for all transports of the library on one system.
+
+## Stop a server
+
+`omb_server_run()` returns after `wait_ms` at the latest. So set a flag, and look at it before each call:
+
+```c
+#include <omnimodbus/server.h>
+#include <signal.h>
+
+static volatile sig_atomic_t stop;
+
+static void on_signal(int number)
+{
+	(void)number;
+	stop = 1;
+}
+
+/* Serves until SIGINT or SIGTERM comes, or until the server fails. */
+enum omb_result serve(struct omb_server *server)
+{
+	const struct sigaction action = {.sa_handler = on_signal};
+	enum omb_result result = OMB_OK;
+
+	sigaction(SIGINT, &action, NULL);
+	sigaction(SIGTERM, &action, NULL);
+	while (result == OMB_OK && stop == 0) {
+		result = omb_server_run(server, 200);
+	}
+	omb_server_close(server);
+	return result;
+}
+```
+
+- **From a signal handler on Linux:** a handler that runs during the wait also ends the wait, so the loop nearly always stops at once. If the signal comes just before the wait, or another thread of the program handles it, it takes up to `wait_ms`.
+- **From another thread, also on Zephyr:** use an atomic flag, such as `atomic_t` on Zephyr. The loop stops after at most `wait_ms`. A shorter time stops sooner and wakes the thread more often.
+- **Always at once:** use your own event loop, and add a descriptor of your own to the entries: a pipe or `eventfd()` on Linux, `zvfs_eventfd()` on Zephyr. The other thread writes to it; on Linux, a signal handler may do that, too.
+- **Close the server in its own thread,** after the loop. Another thread or a signal handler must not call `omb_server_close()`.
+
+A blocking request of a client does not end with a signal. It ends within the [time limits](errors.md#time-limits) of the client.
 
 ## Threads
 

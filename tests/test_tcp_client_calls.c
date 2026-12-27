@@ -404,6 +404,54 @@ static void an_open_client_refuses_a_second_open_and_goes_on(void)
 	CHECK_INT(sim.closes, 1);
 }
 
+static void the_client_tells_whether_it_is_connected(void)
+{
+	uint16_t value = 0;
+
+	client = (struct omb_client){0};
+	CHECK(!omb_client_is_connected(&client));
+	OPEN_WITH_REPLY(0x03, 0x02, 0x00, 0x01);
+	CHECK(omb_client_is_connected(&client));
+	/* Without a reply, the connection stays. */
+	sim.on_request = NULL;
+	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 1, &value), OMB_ERROR_TIMEOUT);
+	CHECK(omb_client_is_connected(&client));
+	/* The client notices the end only with a request. */
+	sim.closed_us = sim.now_us;
+	CHECK(omb_client_is_connected(&client));
+	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 1, &value), OMB_ERROR_CLOSED);
+	CHECK(!omb_client_is_connected(&client));
+	omb_client_close(&client);
+
+	OPEN_WITH_REPLY(0x03, 0x02, 0x00, 0x01);
+	CHECK(omb_client_is_connected(&client));
+	omb_client_close(&client);
+	CHECK(!omb_client_is_connected(&client));
+}
+
+static void a_client_that_still_connects_is_not_connected(void)
+{
+	const struct omb_client_settings settings = {.reconnect = true};
+	uint16_t value = 0;
+
+	sim_init(&sim);
+	sim.script[0].delay_us = 1000U;
+	sim.script[1] = (struct sim_open){OMB_ERROR_SYSTEM, 0U};
+	client = (struct omb_client){0};
+	CHECK_INT(omb_client_open(&client, &sim.transport, &settings), OMB_OK);
+	sim.now_us += 5000U;
+	CHECK(!omb_client_is_connected(&client));
+	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 1, &value), OMB_ERROR_TIMEOUT);
+	CHECK(omb_client_is_connected(&client));
+	/* A new attempt that fails, then one that succeeds. */
+	sim.closed_us = sim.now_us;
+	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 1, &value), OMB_ERROR_SYSTEM);
+	CHECK(!omb_client_is_connected(&client));
+	CHECK_INT(omb_read_holding_registers(&client, UNIT, 0, 1, &value), OMB_ERROR_TIMEOUT);
+	CHECK(omb_client_is_connected(&client));
+	omb_client_close(&client);
+}
+
 /* Neither the attempt nor the close of another client may touch the transport. */
 static void check_that_others_are_refused(void)
 {
@@ -505,6 +553,8 @@ int main(void)
 	RUN(a_client_that_is_not_open_refuses_calls);
 	RUN(a_closed_client_can_be_opened_again);
 	RUN(an_open_client_refuses_a_second_open_and_goes_on);
+	RUN(the_client_tells_whether_it_is_connected);
+	RUN(a_client_that_still_connects_is_not_connected);
 	RUN(a_transport_belongs_to_one_client_until_that_closes);
 	RUN(a_client_that_does_not_open_leaves_the_transport_to_others);
 	return check_result();

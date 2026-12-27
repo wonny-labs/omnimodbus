@@ -86,6 +86,7 @@ The ready-made tables serve all codes with a name in this table, except 17. With
 | `omb_client_start()` | Accepts a request for the step form |
 | `omb_client_step()` | Goes on with the open request, without waiting |
 | `omb_client_deadline()` | When to step at the latest |
+| `omb_client_is_connected()` | Whether the client has a connection, as far as it knows |
 | `struct omb_client` | One client; set it to zero before the first open |
 | `struct omb_client_settings` | Settings, see below |
 | `struct omb_request` | A request for `omb_client_start()` |
@@ -115,6 +116,7 @@ In the settings, 0 means the default. Pass `NULL` for all defaults.
 | `omb_server_run()` | Waits until there is something to do, then does one step |
 | `omb_server_step()` | Serves what has arrived, without waiting |
 | `omb_server_deadline()` | When to step at the latest |
+| `omb_server_peer()` | TCP: the address of the client on a connection, or `NULL` |
 | `omb_table_callbacks` | Ready-made callbacks for data in arrays |
 | `struct omb_tables` | The four arrays, each with its start address and length: `struct omb_bit_table`, `struct omb_register_table` |
 | `struct omb_server` | One server; set it to zero before the first open |
@@ -125,12 +127,13 @@ In the settings, 0 means the default. `callbacks`, `connections` and `connection
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `callbacks`, `context` | – | The data, and a pointer for the callbacks and for `accept`, `begin` and `end` |
+| `callbacks`, `context` | – | The data, and a pointer for the callbacks and for `accept`, `closed`, `begin` and `end` |
 | `connections`, `connection_count` | – | Memory for the clients, and how many can be connected at the same time |
 | `unit` | – | Serial line: the unit of this slave, 1 to `unit_max` |
 | `unit_max` | 247 | Serial line: the highest unit that this slave may have, up to 255 |
 | `request_age_ms` | 500 | Serial line: how old a request may be when its reply begins |
 | `accept` | every client | TCP: whether a new client may connect |
+| `closed` | none | TCP: a client has lost its connection, and why |
 | `begin`, `end` | none | Called around each request, for a lock |
 | `message_gap_ms` | no limit | TCP: from one byte of a request to the next |
 | `whole_message_ms` | 5000 | TCP: from the first to the last byte of a request |
@@ -279,6 +282,7 @@ The settings `baud`, `parity`, `stop_bits`, `silence_us` and `local_echo` are th
 
 | Name | Purpose |
 |---|---|
+| `omb_poll_timeout()` | The time until a deadline, as the time-out of your own `poll()` |
 | `struct omb_transport` | A connection or line. `system_error` has the `errno` value behind the last `OMB_ERROR_SYSTEM`; `step_us` says when the transport itself needs a step |
 | `struct omb_transport_ops` | The functions of a transport |
 | `struct omb_received` | What a transport received |

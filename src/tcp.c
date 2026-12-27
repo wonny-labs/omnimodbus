@@ -239,10 +239,11 @@ size_t omb_tcp_poll_entries(const struct omb_tcp *tcp, omb_pollfd *entries,
  * allowed. */
 static void client_wait(void *context, uint64_t until_us)
 {
+	const struct omb_tcp *tcp = context;
 	omb_pollfd entry;
-	os_nfds_t count = (os_nfds_t)omb_tcp_poll_entries(context, &entry, 1U);
+	os_nfds_t count = (os_nfds_t)omb_tcp_poll_entries(tcp, &entry, 1U);
 
-	(void)os_poll(&entry, count, system_poll_timeout(until_us));
+	(void)os_poll(&entry, count, omb_poll_timeout(&tcp->transport, until_us));
 }
 
 static void tcp_close(void *context, size_t channel)
@@ -420,9 +421,11 @@ static void hide_or_show_unwanted(struct omb_tcp *tcp)
 
 static void server_wait(void *context, uint64_t until_us)
 {
-	hide_or_show_unwanted(context);
-	(void)poll_entries(context, system_poll_timeout(until_us));
-	hide_or_show_unwanted(context);
+	struct omb_tcp *tcp = context;
+
+	hide_or_show_unwanted(tcp);
+	(void)poll_entries(tcp, omb_poll_timeout(&tcp->transport, until_us));
+	hide_or_show_unwanted(tcp);
 }
 
 static const struct omb_transport_ops server_ops = {

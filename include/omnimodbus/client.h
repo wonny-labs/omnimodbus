@@ -273,6 +273,15 @@ enum omb_result omb_client_step(struct omb_client *client);
  * OMB_NEVER without an open request. */
 uint64_t omb_client_deadline(const struct omb_client *client);
 
+/* Whether the client has a connection, or its serial port open. This is what the client knows, not a
+ * look at the network: it changes only in a call of the client. So a connection that omb_client_open()
+ * began counts only when a request has waited for it, and one that the server closed still counts until
+ * a request notices it. False for a client that is zero-initialised or closed.
+ *
+ * After a failed request, it tells whether the next one needs a new connection; see
+ * omb_client_settings.reconnect. */
+bool omb_client_is_connected(const struct omb_client *client);
+
 #ifdef __cplusplus
 }
 #endif
