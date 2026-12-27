@@ -258,6 +258,8 @@ static enum omb_result begin_to_listen(struct omb_serial *serial)
 static void close_port(struct omb_serial *serial)
 {
 	if (serial->entry.fd != NO_PORT) {
+		/* A pseudo terminal keeps this mode for as long as its other end is open. */
+		(void)ioctl(serial->entry.fd, TIOCNXCL);
 		(void)close(serial->entry.fd);
 	}
 	serial->entry = (struct pollfd){.fd = NO_PORT};
@@ -285,6 +287,9 @@ static enum omb_result serial_open(void *context)
 		serial->entry.fd = NO_PORT;
 		return system_error(serial, errno);
 	}
+	/* From now on, the system refuses other programs with EBUSY. A driver without this can do
+	 * all the rest, so a failure is no error. */
+	(void)ioctl(serial->entry.fd, TIOCEXCL);
 	result = set_line(serial);
 	if (result == OMB_OK && serial->settings.direction == OMB_DIRECTION_DRIVER) {
 		result = set_rs485(serial);

@@ -433,6 +433,33 @@ static void a_second_open_is_refused_and_close_still_closes_the_port(void)
 	end();
 }
 
+#ifdef __linux__ /* the pseudo terminals of macOS let every user open them again */
+/* Whether the system refuses the port as busy. It never does so for the administrator. */
+static bool is_refused_as_busy(enum omb_result result, const struct omb_serial *other)
+{
+	return (result == OMB_ERROR_SYSTEM && other->transport.system_error == EBUSY) ||
+	       (result == OMB_OK && geteuid() == 0);
+}
+
+/* Two masters on one line would disturb each other. */
+static void a_second_program_cannot_open_the_port(void)
+{
+	static struct omb_serial other;
+
+	begin(NULL);
+	CHECK_INT(omb_serial_linux_init(&other, pty.name, &fast), OMB_OK);
+	CHECK(is_refused_as_busy(other.transport.ops->open(&other), &other));
+	other.transport.ops->close(&other, 0U);
+	/* The attempt has not changed that. */
+	CHECK(is_refused_as_busy(other.transport.ops->open(&other), &other));
+	other.transport.ops->close(&other, 0U);
+	omb_client_close(&client);
+	CHECK_INT(other.transport.ops->open(&other), OMB_OK);
+	other.transport.ops->close(&other, 0U);
+	pty_close(&pty);
+}
+#endif
+
 static void what_the_driver_cannot_do_is_not_supported(void)
 {
 	static const struct omb_serial_settings switching[] = {
@@ -667,6 +694,9 @@ int main(void)
 	RUN(sent_is_true_after_the_time_of_the_bytes);
 	RUN(open_reports_why_the_port_does_not_open);
 	RUN(a_second_open_is_refused_and_close_still_closes_the_port);
+#ifdef __linux__
+	RUN(a_second_program_cannot_open_the_port);
+#endif
 	RUN(what_the_driver_cannot_do_is_not_supported);
 	RUN(a_line_that_ignores_the_baud_rate_needs_the_setting);
 	RUN(a_port_that_is_gone_is_opened_again);

@@ -207,6 +207,10 @@ static int fake_ioctl(int descriptor, unsigned long request, ...)
 	int *argument;
 
 	(void)descriptor;
+	/* These two have no argument. */
+	if (request == (unsigned long)TIOCEXCL || request == (unsigned long)TIOCNXCL) {
+		return 0;
+	}
 	va_start(arguments, request);
 	argument = va_arg(arguments, int *);
 	va_end(arguments);

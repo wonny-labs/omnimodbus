@@ -25,6 +25,7 @@
 #include "run_command.h"
 #include <errno.h>
 #include <signal.h>
+#include <sys/ioctl.h>
 
 /* If nobody receives at this end, the bytes are lost at some time, as on a real line. */
 static void deliver(const struct pty *to, const uint8_t *data, size_t count)
@@ -83,6 +84,10 @@ int main(int argc, char **argv)
 		struct pollfd entries[] = {{.fd = a.line, .events = POLLIN},
 					   {.fd = b.line, .events = POLLIN}};
 
+		/* A real port forgets that it was in exclusive use when a program is killed. This one
+		 * would not, because it stays open here, and nobody could start the program again. */
+		(void)ioctl(a.device, TIOCNXCL);
+		(void)ioctl(b.device, TIOCNXCL);
 		if (poll(entries, 2, 20) <= 0) {
 			continue;
 		}

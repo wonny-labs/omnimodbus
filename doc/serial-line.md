@@ -50,7 +50,8 @@ int main(void)
 - **Echo:** some RS-485 circuits return the sent bytes. Set `local_echo` for them. Without it, the echo of code 5 or 6 can pass for the reply, although no device may have carried out the write.
 - **USB adapters** can hold bytes back for up to 16 ms, so a pause of up to 20 ms inside a reply is accepted. `piece_gap_ms` changes this.
 - **Lines that ignore the baud rate:** set `ignores_baud` for a simulator, for two pseudo terminals that `socat` joins, and for a device with a USB port of its own (CDC ACM). Such a slave can answer before the request could have left a real port. Without the setting, the master drops this reply, and the request ends with `OMB_ERROR_TIMEOUT`. Do not set it for a real line: an echo that you do not expect can then pass for the reply to code 5 or 6.
-- **One master:** the library does not notice another program on the same port.
+- **One program for each port:** two would take bytes from each other. While the library has the port open, another program that opens it gets the `errno` value `EBUSY`, and so does the library if the other one has reserved the port in the same way (`TIOCEXCL`). Two cases are not noticed: a program that runs as root, and one that had the port open before without reserving it.
+- **After a killed program,** a pseudo terminal, for example of `socat`, can stay reserved until its other end is closed. `omb_client_close()` and `omb_server_close()` release the port. A real port is free when the program has ended.
 
 ## Slave
 

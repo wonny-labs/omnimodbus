@@ -132,7 +132,8 @@ struct omb_serial {
  * omb_server_open() for a slave, opens it and reports a failure:
  *
  * OMB_ERROR_SYSTEM: see serial->transport.system_error, for example ENOENT when there is no
- *     such device, EACCES when the user may not use it, or ENOTTY when it is no serial port.
+ *     such device, EACCES when the user may not use it, EBUSY when another program has it in
+ *     exclusive use, or ENOTTY when it is no serial port.
  * OMB_ERROR_NOT_SUPPORTED: the driver does not accept the baud rate, the parity or the stop
  *     bits, or cannot switch RS-485 or RTS. For an adapter that switches by itself, use
  *     OMB_DIRECTION_AUTOMATIC. The pseudo terminals of Linux have no parity: use
@@ -141,8 +142,11 @@ struct omb_serial {
  * No slave can answer before the whole request has left at the baud rate, so a master drops earlier
  * bytes. A line without real timing needs omb_serial_settings.ignores_baud.
  *
- * device and settings are copied; settings may be NULL for the defaults. The library does not notice
- * another program on the same port, which would take bytes away.
+ * device and settings are copied; settings may be NULL for the defaults.
+ *
+ * An open port is in exclusive use (TIOCEXCL): the system then refuses every other program, except
+ * one with the rights of the administrator, because two would take bytes from each other. A program
+ * that had the port open before is not noticed.
  *
  * Returns OMB_OK or OMB_ERROR_ARGUMENT, also for a name that is longer than
  * OMB_SERIAL_DEVICE_SIZE allows; after that, omb_client_open() and
