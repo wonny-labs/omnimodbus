@@ -147,7 +147,7 @@ struct omb_transport {
 
 A *channel* is one connection. A client and a serial line use channel 0. A TCP server uses the channels from 0 to `channel_count - 1`, and `OMB_LISTENER` for `want` and `close` of the listening socket. A server without interest in a connection, for example while a gateway waits for the serial line, sets `want` to 0. Otherwise bytes that nobody takes would end every wait at once. A client without a request does the same, also while its connection is still opening: nobody would act on the end of that wait, so the program's loop would spin.
 
-A transport serves one client or server from its `open` to its `close`; another one gets `OMB_ERROR_ARGUMENT` (*project-specific*). `in_use` says so, because the transport's own `open` cannot: while it connects, a further call goes on with the attempt, and after a lost connection it starts again. The member has no pointer to the client or server, because only the one that has the transport open ever closes it.
+A transport serves one client or server from its `open` to its `close`; another one gets `OMB_ERROR_ALREADY_OPEN` (*project-specific*). `in_use` says so, because the transport's own `open` cannot: while it connects, a further call goes on with the attempt, and after a lost connection it starts again. The member has no pointer to the client or server, because only the one that has the transport open ever closes it.
 
 A transport that has work at a time of its own, such as switching the direction of a line, sets `step_us`. The deadline of the client or server is then not later, so an own event loop needs nothing new (*project-specific*). After the calculated end of sending, the state machine still asks `sent()` every millisecond, also during a delay. The rejected alternative, to rely on these questions alone: the first one comes only after that calculated end, which is too late to begin the frame.
 
@@ -369,7 +369,11 @@ One type for all calls, `enum omb_result`. 0 is success, 1 to 0xFF is the except
 | 0x10C | `OMB_ERROR_NOT_SUPPORTED` | The driver cannot do this, for example RS-485 |
 | 0x10D | `OMB_ERROR_HOST` | The host name was not found |
 | 0x10E | `OMB_ERROR_LINE` | Serial line: parity, framing, overrun or a wrong echo |
+| 0x10F | `OMB_ERROR_NOT_OPEN` | The client or server is not open; nothing was sent. A lost connection is `OMB_ERROR_CLOSED` |
+| 0x110 | `OMB_ERROR_ALREADY_OPEN` | The client, server or transport is open already, or a client or server was not initialised with zeros |
 | 0x200 | `OMB_PENDING` | Not finished; not an error |
+
+The library has two results of its own for "not open" and "already open" (*project-specific*). A new user makes these mistakes easily, and with `OMB_ERROR_ARGUMENT` would look for a wrong address or quantity instead. A step without an open request stays `OMB_ERROR_ARGUMENT`: only a program with its own loop can meet it. Rejected: a result for each wrong argument, because all have the same remedy.
 
 The library does not report errors through `errno`, because an exception from a device is not a system error.
 

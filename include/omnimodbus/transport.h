@@ -62,7 +62,7 @@ struct omb_received {
 struct omb_transport_ops {
 	uint64_t (*now_us)(void *context);
 	/* Starts to open, or continues: OMB_PENDING while it goes on. For a TCP server, this
-	 * starts to listen. OMB_ERROR_ARGUMENT, for every transport: it is open already, and
+	 * starts to listen. OMB_ERROR_ALREADY_OPEN, for every transport: it is open already, and
 	 * nothing changes. After any other error, and after close(), the next call starts again. */
 	enum omb_result (*open)(void *context);
 

@@ -338,7 +338,7 @@ static void old_bytes_are_gone_after_opening(void)
 		  OMB_OK);
 	CHECK_INT(received.count, 0);
 	/* It is open already, and this changes nothing. */
-	CHECK_INT(serial.transport.ops->open(&serial), OMB_ERROR_ARGUMENT);
+	CHECK_INT(serial.transport.ops->open(&serial), OMB_ERROR_ALREADY_OPEN);
 	pty_send(&pty, (const uint8_t[]){4U}, 1U);
 	serial.transport.ops->want(&serial, 0U, OMB_WANT_RECEIVE);
 	serial.transport.ops->wait(&serial, now_us() + 5000000U);
@@ -425,7 +425,7 @@ static void a_second_open_is_refused_and_close_still_closes_the_port(void)
 	begin(NULL);
 	CHECK(serial.entry.fd >= 0);
 	CHECK_INT(omb_client_open(&client, &serial.transport, NULL),
-		  OMB_ERROR_ARGUMENT);
+		  OMB_ERROR_ALREADY_OPEN);
 	omb_client_close(&client);
 	CHECK_INT(serial.entry.fd, -1);
 	CHECK_INT(omb_client_open(&client, &serial.transport, NULL), OMB_OK);
@@ -506,7 +506,7 @@ static void check_that_others_are_refused(void)
 		struct omb_client other = {0};
 
 		CHECK_INT(omb_client_open(&other, &serial.transport, &settings[i]),
-			  OMB_ERROR_ARGUMENT);
+			  OMB_ERROR_ALREADY_OPEN);
 		omb_client_close(&other);
 	}
 }

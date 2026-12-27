@@ -95,6 +95,12 @@ enum omb_result {
 	OMB_ERROR_HOST = 0x10D,
 	/* Serial line: parity, framing, overrun or a wrong echo. */
 	OMB_ERROR_LINE = 0x10E,
+	/* The client or server is not open: never opened, open failed, or closed by the program.
+	 * Nothing was sent. A lost connection is OMB_ERROR_CLOSED. */
+	OMB_ERROR_NOT_OPEN = 0x10F,
+	/* The client, server or transport is open already, or a client or server was not
+	 * initialised with zeros before its first open. */
+	OMB_ERROR_ALREADY_OPEN = 0x110,
 	/* Not finished yet, and not an error. */
 	OMB_PENDING = 0x200,
 };

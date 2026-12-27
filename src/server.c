@@ -823,11 +823,11 @@ enum omb_result omb_server_open(struct omb_server *server,
 	}
 	/* An open server would lose its sockets or its port. */
 	if (server->transport != NULL) {
-		return OMB_ERROR_ARGUMENT;
+		return OMB_ERROR_ALREADY_OPEN;
 	}
 	/* The port of another one can be closed after a failure, so that open() would not refuse. */
 	if (transport->in_use) {
-		return OMB_ERROR_ARGUMENT;
+		return OMB_ERROR_ALREADY_OPEN;
 	}
 	if (is_serial(transport) ? !unit_is_valid(settings)
 				 : transport->ops->accept == NULL ||
@@ -884,7 +884,7 @@ enum omb_result omb_server_step(struct omb_server *server)
 	size_t count = server->settings.connection_count;
 
 	if (server->transport == NULL) {
-		return OMB_ERROR_ARGUMENT;
+		return OMB_ERROR_NOT_OPEN;
 	}
 	if (!server->listening) {
 		return step_opening(server);
@@ -935,7 +935,7 @@ enum omb_result omb_server_run(struct omb_server *server, uint32_t wait_ms)
 	uint64_t until_us;
 
 	if (transport == NULL) {
-		return OMB_ERROR_ARGUMENT;
+		return OMB_ERROR_NOT_OPEN;
 	}
 	deadline_us = omb_server_deadline(server);
 	until_us = after(now_us(server), wait_ms, 0U);

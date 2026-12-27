@@ -118,7 +118,7 @@ static enum omb_result tcp_open(void *context)
 	if (tcp->connecting) {
 		error = continue_connect(tcp);
 	} else if (tcp->client_entry.fd != NO_SOCKET) {
-		return OMB_ERROR_ARGUMENT;
+		return OMB_ERROR_ALREADY_OPEN;
 	} else {
 		tcp->untried = tcp->address_count;
 		error = begin_connect(tcp);
@@ -326,7 +326,7 @@ static enum omb_result server_open(void *context)
 	int error;
 
 	if (entry_of(context, OMB_LISTENER)->fd != NO_SOCKET) {
-		return OMB_ERROR_ARGUMENT;
+		return OMB_ERROR_ALREADY_OPEN;
 	}
 	error = begin_listen(context);
 	return error == 0 ? OMB_OK : system_error(context, error);

@@ -402,9 +402,9 @@ static void a_second_open_is_refused_and_the_client_goes_on(void)
 
 	open_client("127.0.0.1", port, NULL);
 	CHECK(tcp.connecting);
-	CHECK_INT(omb_client_open(&client, &tcp.transport, NULL), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_client_open(&client, &tcp.transport, NULL), OMB_ERROR_ALREADY_OPEN);
 	exchange(listener, &peer, 1);
-	CHECK_INT(omb_client_open(&client, &tcp.transport, NULL), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_client_open(&client, &tcp.transport, NULL), OMB_ERROR_ALREADY_OPEN);
 	exchange(listener, &peer, 2);
 	omb_client_close(&client);
 	(void)close(peer);
@@ -422,7 +422,7 @@ static void check_that_others_are_refused(void)
 		struct omb_client other = {0};
 
 		CHECK_INT(omb_client_open(&other, &tcp.transport, &settings[i]),
-			  OMB_ERROR_ARGUMENT);
+			  OMB_ERROR_ALREADY_OPEN);
 		omb_client_close(&other);
 	}
 }

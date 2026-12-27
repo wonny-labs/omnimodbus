@@ -114,8 +114,9 @@ struct omb_client {
  * waits for it and reports that. After such an error, too, the client is open until
  * omb_client_close(). Otherwise:
  *
- * OMB_ERROR_ARGUMENT: the transport is not prepared, is that of a TCP server or serves another
- *     client or a slave; or this client is open already. The open one goes on unchanged.
+ * OMB_ERROR_ARGUMENT: the transport is not prepared, or is that of a TCP server.
+ * OMB_ERROR_ALREADY_OPEN: this client is open already or was not zero-initialised, or the
+ *     transport serves another client or a slave. The open one goes on unchanged.
  * Any other: the port or the connection failed at once, for example OMB_ERROR_SYSTEM, see
  *     omb_transport.system_error, or OMB_ERROR_NOT_SUPPORTED for settings that the
  *     serial driver does not accept. The client is closed. With the setting reconnect, the result is
@@ -146,9 +147,9 @@ void omb_client_close(struct omb_client *client);
  *     OMB_ACKNOWLEDGE, it is still working on it; with OMB_GATEWAY_TARGET_FAILED, only
  *     the reply of the device may be missing. For any other code, only the manual of the device tells;
  *     read the value back before you write it again.
- * OMB_ERROR_ARGUMENT, OMB_ERROR_BUSY: nothing was sent. The quantity, the address
- *     range or the unit is not valid, a pointer is NULL, or the client is not open; or a request
- *     started with omb_client_start() is still open.
+ * OMB_ERROR_ARGUMENT, OMB_ERROR_NOT_OPEN, OMB_ERROR_BUSY: nothing was sent. The quantity,
+ *     the address range or the unit is not valid, or a pointer is NULL; the client is not open; or
+ *     a request started with omb_client_start() is still open.
  * OMB_ERROR_TIMEOUT: a time limit has passed. If only the reply is missing, the connection
  *     or port stays open. On TCP, its late reply is dropped; on a serial line, it can pass for the
  *     next one, see reply_ms. The port also stays open when the line was not silent in time; then
@@ -168,8 +169,8 @@ void omb_client_close(struct omb_client *client);
  * reply can still come, and it would pass for the next one. Keep the client open for this:
  * omb_client_close() forgets the wait.
  *
- * After every other error than OMB_ERROR_ARGUMENT and OMB_ERROR_BUSY, the server may
- * have carried out the request.
+ * After every other error than OMB_ERROR_ARGUMENT, OMB_ERROR_NOT_OPEN and OMB_ERROR_BUSY,
+ * the server may have carried out the request.
  *
  * Bits are packed with the lowest address in bit 0 of the first byte; see omb_get_bit() and
  * omb_set_bit() in convert.h. */
@@ -251,13 +252,14 @@ struct omb_request {
 };
 
 /* Accepts a request, but sends nothing yet. The request itself is copied; its arrays belong to the
- * client until the result is there. Returns OMB_OK, OMB_ERROR_ARGUMENT, or
- * OMB_ERROR_BUSY while the request before it is open. */
+ * client until the result is there. Returns OMB_OK, OMB_ERROR_ARGUMENT, OMB_ERROR_NOT_OPEN,
+ * or OMB_ERROR_BUSY while the request before it is open. */
 enum omb_result omb_client_start(struct omb_client *client,
 				 const struct omb_request *request);
 
 /* Goes on with the open request, without waiting: OMB_PENDING, or its result, as for the
- * blocking calls. Without an open request, OMB_ERROR_ARGUMENT.
+ * blocking calls. OMB_ERROR_NOT_OPEN when the client is not open, and OMB_ERROR_ARGUMENT
+ * when it has no open request.
  *
  * Step again when the transport has something to receive or send, for which tcp.h and the serial
  * headers fill the entries of poll(), and at the latest at the deadline. This loop is the blocking

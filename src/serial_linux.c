@@ -277,7 +277,7 @@ static enum omb_result serial_open(void *context)
 	enum omb_result result;
 
 	if (serial->entry.fd != NO_PORT) {
-		return OMB_ERROR_ARGUMENT;
+		return OMB_ERROR_ALREADY_OPEN;
 	}
 	/* Without O_NONBLOCK, this could wait for a modem. */
 	serial->entry.fd = open(serial->device, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);

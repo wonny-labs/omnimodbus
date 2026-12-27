@@ -465,7 +465,7 @@ static enum omb_result serial_open(void *context)
 	enum omb_result result;
 
 	if (serial->open) {
-		return OMB_ERROR_ARGUMENT;
+		return OMB_ERROR_ALREADY_OPEN;
 	}
 	result = set_up(serial);
 	if (result != OMB_OK) {

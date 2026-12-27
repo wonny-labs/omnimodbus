@@ -1030,7 +1030,7 @@ static void wrong_arguments_are_refused(void)
 	CHECK_INT(omb_server_open(&server, &sim.transport, &good),
 		  OMB_ERROR_ARGUMENT);
 	CHECK(!sim.listening);
-	CHECK_INT(omb_server_step(&server), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_server_step(&server), OMB_ERROR_NOT_OPEN);
 }
 
 static void a_server_that_is_not_open_does_nothing(void)
@@ -1042,8 +1042,8 @@ static void a_server_that_is_not_open_does_nothing(void)
 						     .connection_count = 2};
 
 	server = (struct omb_server){0};
-	CHECK_INT(omb_server_step(&server), OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_server_run(&server, 1000), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_server_step(&server), OMB_ERROR_NOT_OPEN);
+	CHECK_INT(omb_server_run(&server, 1000), OMB_ERROR_NOT_OPEN);
 	CHECK(omb_server_deadline(&server) == OMB_NEVER);
 	omb_server_close(&server);
 
@@ -1052,7 +1052,7 @@ static void a_server_that_is_not_open_does_nothing(void)
 	sim.open_result = OMB_ERROR_SYSTEM;
 	CHECK_INT(omb_server_open(&server, &sim.transport, &settings),
 		  OMB_ERROR_SYSTEM);
-	CHECK_INT(omb_server_step(&server), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_server_step(&server), OMB_ERROR_NOT_OPEN);
 	omb_server_close(&server);
 	/* The same server and transport, later. */
 	sim.open_result = OMB_OK;
@@ -1094,7 +1094,7 @@ static void check_that_others_are_refused(void)
 	struct omb_server other = {0};
 
 	CHECK_INT(omb_server_open(&other, &sim.transport, &settings),
-		  OMB_ERROR_ARGUMENT);
+		  OMB_ERROR_ALREADY_OPEN);
 	omb_server_close(&other);
 }
 

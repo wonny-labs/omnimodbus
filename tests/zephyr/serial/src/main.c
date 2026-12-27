@@ -301,7 +301,7 @@ ZTEST(serial, test_open_twice)
 {
 	open_slave(&line_settings);
 	zassert_equal(serial.transport.ops->open(serial.transport.context),
-		      OMB_ERROR_ARGUMENT);
+		      OMB_ERROR_ALREADY_OPEN);
 	check_answers();
 }
 
@@ -1141,7 +1141,7 @@ ZTEST(serial, test_master_opens_a_port_that_is_not_there)
 		      OMB_ERROR_SYSTEM);
 	line_driver.configure_result = 0;
 	zassert_equal(omb_client_open(&other, &serial.transport, &reconnect),
-		      OMB_ERROR_ARGUMENT);
+		      OMB_ERROR_ALREADY_OPEN);
 	omb_client_close(&other);
 	zassert_equal(ask(frame, length, PAUSE_US, 0, &value), OMB_OK);
 	zassert_equal(value, 4711U);

@@ -225,7 +225,7 @@ static void open_reports_why_the_port_does_not_open(void)
 	CHECK_INT(omb_serial_linux_init(&serial, pty.name, &rs485), OMB_OK);
 	CHECK_INT(omb_server_open(&server, &serial.transport, &settings),
 		  OMB_ERROR_NOT_SUPPORTED);
-	CHECK_INT(omb_server_step(&server), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_server_step(&server), OMB_ERROR_NOT_OPEN);
 	pty_close(&pty);
 }
 

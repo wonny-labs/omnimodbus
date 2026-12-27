@@ -416,7 +416,7 @@ static void open_reports_why_there_is_no_connection(void)
 	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_ERROR_SYSTEM);
 	CHECK_INT(sim.events, 0);
 	/* The client is as before, so that it can be opened once more without a close. */
-	CHECK_INT(read_one(1), OMB_ERROR_ARGUMENT);
+	CHECK_INT(read_one(1), OMB_ERROR_NOT_OPEN);
 	CHECK(omb_client_deadline(&client) == OMB_NEVER);
 	sim.on_request = answer;
 	CHECK_INT(omb_client_open(&client, &sim.transport, NULL), OMB_OK);

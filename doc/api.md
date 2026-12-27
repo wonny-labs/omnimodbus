@@ -51,6 +51,8 @@ Most calls that can fail return `enum omb_result`. **The calls that build a mess
 | 0x10C | `OMB_ERROR_NOT_SUPPORTED` | The driver cannot do this |
 | 0x10D | `OMB_ERROR_HOST` | The host name was not found |
 | 0x10E | `OMB_ERROR_LINE` | Serial line: parity, framing, overrun or a wrong echo |
+| 0x10F | `OMB_ERROR_NOT_OPEN` | The client or server is not open; nothing was sent. A lost connection is `OMB_ERROR_CLOSED` |
+| 0x110 | `OMB_ERROR_ALREADY_OPEN` | The client, server or transport is open already, or a client or server was not initialised with zeros |
 | 0x200 | `OMB_PENDING` | Not finished yet, and not an error |
 
 Any other value from 1 to 0xFF is an exception code that the specification does not define. Some devices send such codes; look in the manual of the device.

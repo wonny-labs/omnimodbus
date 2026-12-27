@@ -175,8 +175,8 @@ struct omb_server {
  * is no such serial port, or when there are more entries than the system lets one call of poll()
  * take; see omb_transport.system_error. OMB_ERROR_NOT_SUPPORTED: the driver of the
  * serial port cannot do what its settings ask for. After an error the server is closed, with one
- * exception: if it is open already, or the transport serves another server or a master, the result is
- * OMB_ERROR_ARGUMENT and the open one goes on. */
+ * exception: OMB_ERROR_ALREADY_OPEN says that it is open already or was not zero-initialised, or
+ * that the transport serves another server or a master. The open one goes on. */
 enum omb_result omb_server_open(struct omb_server *server,
 				struct omb_transport *transport,
 				const struct omb_server_settings *settings);
@@ -202,8 +202,8 @@ enum omb_result omb_server_run(struct omb_server *server, uint32_t wait_ms);
  * serial line are only dropped. Any other result means that the server cannot get new clients or
  * requests any more: OMB_ERROR_SYSTEM, see omb_transport.system_error; on a serial
  * line also OMB_ERROR_TIMEOUT, when a reply did not leave within send_ms, and
- * OMB_ERROR_CLOSED in each step after such a fault; or OMB_ERROR_ARGUMENT, because
- * the server is not open. Then close it. It can be opened again.
+ * OMB_ERROR_CLOSED in each step after such a fault; or OMB_ERROR_NOT_OPEN, because the
+ * server is not open. Then close it. It can be opened again.
  *
  * Step again when the transport has something to receive or send, for which tcp.h and the serial
  * headers fill the entries of poll(), and at the latest at the deadline. On a serial line, a step

@@ -18,6 +18,8 @@ Every request returns an `enum omb_result`, and so do `omb_tcp_client_init()` an
 | 6: `OMB_SERVER_DEVICE_BUSY`, 8: `OMB_MEMORY_PARITY_ERROR`, 0x0A: `OMB_GATEWAY_PATH_UNAVAILABLE` | The device or a gateway cannot carry out the request now | Try again later |
 | Any other from 7 to 0xFF | The specification does not define this code. Only the manual of the device says what it means | Look there, and read the value back before you send a write again |
 | `OMB_ERROR_ARGUMENT`, `OMB_ERROR_BUSY` | The call is wrong, and nothing was sent | Correct the program |
+| `OMB_ERROR_NOT_OPEN` | The client is not open, and nothing was sent: it was never opened, `omb_client_open()` failed, or the program closed it | Open it, and check the result of `omb_client_open()` |
+| `OMB_ERROR_ALREADY_OPEN` | From `omb_client_open()`: this client is open already, or the transport serves another one. Also when the client was not set to zero before its first open | Close the client first, or start with `struct omb_client client = {0}` |
 | `OMB_ERROR_TIMEOUT` | No reply in time, or no connection | Go on with the next call. If the connection was closed, that call says so. On a serial line, a late reply can pass for the reply to the next request, so [`reply_ms`](#time-limits) must be long enough |
 | `OMB_ERROR_CLOSED` | There is no connection any more | [Connect again](#connect-again) |
 | `OMB_ERROR_SYSTEM` | A call of the system failed, for example because nobody listens | Read the `errno` value in `tcp.transport.system_error`, or `serial.transport.system_error`; then connect again |
@@ -32,7 +34,7 @@ The [API reference](api.md#results) lists all results.
 
 **An error does not tell,** because the reply may have been lost.
 
-- **Not carried out:** after `OMB_ERROR_ARGUMENT`, `OMB_ERROR_BUSY`, and the exceptions 1, 2, 3, 6, 8 and 0x0A.
+- **Not carried out:** after `OMB_ERROR_ARGUMENT`, `OMB_ERROR_NOT_OPEN`, `OMB_ERROR_BUSY`, and the exceptions 1, 2, 3, 6, 8 and 0x0A.
 - **Still being carried out:** after exception 5. Read the value back later.
 - **In all other cases,** also after any other exception, read the value back before you decide.
 

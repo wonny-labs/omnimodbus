@@ -38,6 +38,8 @@ static const struct {
 	{OMB_ERROR_NOT_SUPPORTED, 0x10C},
 	{OMB_ERROR_HOST, 0x10D},
 	{OMB_ERROR_LINE, 0x10E},
+	{OMB_ERROR_NOT_OPEN, 0x10F},
+	{OMB_ERROR_ALREADY_OPEN, 0x110},
 	{OMB_PENDING, 0x200},
 };
 #define RESULTS (sizeof(results) / sizeof(results[0]))

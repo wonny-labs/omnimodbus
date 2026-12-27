@@ -168,7 +168,7 @@ static void wrong_arguments_are_refused(void)
 		  OMB_OK);
 	CHECK_INT(omb_server_open(&station.server, &station.tcp.transport, &settings),
 		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_server_step(&station.server), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_server_step(&station.server), OMB_ERROR_NOT_OPEN);
 }
 
 static struct omb_peer_address seen;
@@ -243,7 +243,7 @@ static void a_port_that_is_in_use_is_an_error(void)
 		  OMB_ERROR_SYSTEM);
 	CHECK_INT(station.tcp.transport.system_error, EADDRINUSE);
 	CHECK_INT(omb_tcp_port(&station.tcp), 0);
-	CHECK_INT(omb_server_run(&station.server, 0), OMB_ERROR_ARGUMENT);
+	CHECK_INT(omb_server_run(&station.server, 0), OMB_ERROR_NOT_OPEN);
 	(void)close(other);
 }
 
@@ -629,14 +629,14 @@ static void a_second_open_is_refused_and_the_server_goes_on(void)
 	settings = station.server.settings;
 
 	CHECK_INT(omb_server_open(&station.server, &station.tcp.transport, &settings),
-		  OMB_ERROR_ARGUMENT);
+		  OMB_ERROR_ALREADY_OPEN);
 	CHECK_INT(omb_server_open(&other, &station.tcp.transport, &settings),
-		  OMB_ERROR_ARGUMENT);
+		  OMB_ERROR_ALREADY_OPEN);
 	settings.connections = others;
 	settings.connection_count = 1U;
 	CHECK_INT(omb_server_open(&other, &station.tcp.transport, &settings),
-		  OMB_ERROR_ARGUMENT);
-	CHECK_INT(omb_server_step(&other), OMB_ERROR_ARGUMENT);
+		  OMB_ERROR_ALREADY_OPEN);
+	CHECK_INT(omb_server_step(&other), OMB_ERROR_NOT_OPEN);
 	omb_server_close(&other);
 
 	CHECK_INT(open_descriptors(), while_open);

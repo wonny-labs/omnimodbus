@@ -148,12 +148,15 @@ enum omb_result omb_client_open(struct omb_client *client,
 	}
 	/* An open client would lose its connection or its port. */
 	if (client->transport != NULL) {
+		return OMB_ERROR_ALREADY_OPEN;
+	}
+	/* A server's transport listens; it does not connect. */
+	if (transport->ops->accept != NULL) {
 		return OMB_ERROR_ARGUMENT;
 	}
-	/* A server's transport listens; it does not connect. One in use can be without a connection
-	 * at the moment, so that its open() would not refuse. */
-	if (transport->ops->accept != NULL || transport->in_use) {
-		return OMB_ERROR_ARGUMENT;
+	/* It can be without a connection at the moment, so that its open() would not refuse. */
+	if (transport->in_use) {
+		return OMB_ERROR_ALREADY_OPEN;
 	}
 	*client = (struct omb_client){.transport = transport};
 	if (settings != NULL) {
@@ -163,7 +166,7 @@ enum omb_result omb_client_open(struct omb_client *client,
 	/* With reconnect, the first request tries again, so nothing has failed for good yet. But
 	 * a transport that the program itself has opened is a mistake. */
 	if (result == OMB_OK || result == OMB_PENDING ||
-	    (client->settings.reconnect && result != OMB_ERROR_ARGUMENT)) {
+	    (client->settings.reconnect && result != OMB_ERROR_ALREADY_OPEN)) {
 		transport->in_use = true;
 		return OMB_OK;
 	}
@@ -279,8 +282,11 @@ static void begin_exchange(struct omb_client *client)
 enum omb_result omb_client_start(struct omb_client *client,
 				 const struct omb_request *request)
 {
-	if (client == NULL || client->transport == NULL || request == NULL) {
+	if (client == NULL || request == NULL) {
 		return OMB_ERROR_ARGUMENT;
+	}
+	if (client->transport == NULL) {
+		return OMB_ERROR_NOT_OPEN;
 	}
 	if (client->phase != IDLE) {
 		return OMB_ERROR_BUSY;
@@ -914,6 +920,9 @@ enum omb_result omb_client_step(struct omb_client *client)
 	bool serial;
 	int phase;
 
+	if (transport == NULL) {
+		return OMB_ERROR_NOT_OPEN;
+	}
 	if (client->phase == IDLE) {
 		return OMB_ERROR_ARGUMENT;
 	}

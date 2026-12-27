@@ -103,7 +103,7 @@ static enum omb_result sim_open(void *context)
 	unsigned int number = sim->opening ? sim->opens - 1U : sim->opens;
 
 	if (sim->connected) {
-		return OMB_ERROR_ARGUMENT;
+		return OMB_ERROR_ALREADY_OPEN;
 	}
 	if (number < SIM_SCRIPT) {
 		attempt = sim->script[number];

@@ -60,6 +60,10 @@ const char *omb_result_text(enum omb_result result)
 		return "host name not found";
 	case OMB_ERROR_LINE:
 		return "error on the serial line";
+	case OMB_ERROR_NOT_OPEN:
+		return "not open";
+	case OMB_ERROR_ALREADY_OPEN:
+		return "already open, or not initialised with zeros";
 	case OMB_PENDING:
 		return "not finished yet";
 	}
