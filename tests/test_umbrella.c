@@ -9,6 +9,10 @@
 
 #include "check.h"
 
+#if !defined(__cplusplus) && __STDC_VERSION__ != 199901L
+#error "not compiled as C99"
+#endif
+
 static void one_include_is_enough(void)
 {
 	static uint8_t frame[OMB_TCP_FRAME_MAX];

@@ -745,6 +745,49 @@ static void a_request_without_a_reply_is_repeated_as_often_as_set(void)
 	omb_client_close(&client);
 }
 
+static void send_the_reply_to_the_first_try(struct sim *peer, const uint8_t *frame, size_t length)
+{
+	/* Both tries are the same frame. The slave read 0x1037 for the first one. */
+	reply_delay_us = 50U * MS;
+	answer(peer, frame, length);
+	server.registers[0][55] = 0x2222;
+}
+
+static void need_longer_than_the_master_waits(struct sim *peer, const uint8_t *frame, size_t length)
+{
+	(void)frame;
+	(void)length;
+	peer->on_request = send_the_reply_to_the_first_try;
+}
+
+/* A line that returns the requests although local_echo is not set. The driver reports the end of
+ * sending 1 ms late, so the whole echo has come before it. */
+static void begin_with_unexpected_echo(unsigned int reply_ms)
+{
+	begin(&(const struct omb_client_settings){.retries = 1, .reply_ms = reply_ms});
+	sim.echoes = true;
+	sim.sent_late_us = MS;
+}
+
+/* A known limit, which a fuzz target met on such a line: RTU has no transaction identifier, so the
+ * reply to an earlier try can pass for the reply to this one, with old data. The echo does not change
+ * that. Only a reply_ms longer than the slave needs prevents it. */
+static void a_late_reply_to_an_earlier_try_passes_for_the_right_one(void)
+{
+	begin_with_unexpected_echo(100U);
+	sim.on_request = need_longer_than_the_master_waits;
+	CHECK_INT(read_one(55), OMB_OK);
+	CHECK_INT(sim.frames, 2);
+	CHECK_INT(value, 0x1037);
+	omb_client_close(&client);
+
+	begin_with_unexpected_echo(200U);
+	reply_delay_us = 160U * MS;
+	a_good_request_follows();
+	CHECK_INT(sim.frames, 1);
+	omb_client_close(&client);
+}
+
 /* Frames of other units (MSL 2.4.1: the wait goes on) */
 
 static void send_from_another_unit_first(struct sim *peer, const uint8_t *frame, size_t length)
@@ -1249,6 +1292,7 @@ int main(void)
 	RUN(bytes_at_the_end_of_the_quiet_time_are_no_error);
 	RUN(a_retry_keeps_the_quiet_time_too);
 	RUN(a_request_without_a_reply_is_repeated_as_often_as_set);
+	RUN(a_late_reply_to_an_earlier_try_passes_for_the_right_one);
 	RUN(the_reply_of_another_unit_does_not_end_the_wait);
 	RUN(a_stream_of_other_frames_does_not_hold_the_request);
 	RUN(a_late_step_reads_past_frames_of_another_unit);

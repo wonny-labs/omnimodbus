@@ -32,7 +32,7 @@ Three workflows test the library on Linux; none tests Zephyr:
 
 | Workflow | Runs | What |
 |---|---|---|
-| `ci.yml` | For every push and pull request | `scripts/test-linux.sh` on Ubuntu 24.04 with GCC and with Clang, each without and with `-s`, with libmodbus and pymodbus installed; the tests with threads under ThreadSanitizer |
+| `ci.yml` | For every push and pull request | `scripts/test-linux.sh` on Ubuntu 24.04 with GCC and with Clang, each without and with `-s`, with libmodbus and pymodbus installed; all tests as strict C99 and as C17, with GCC; the tests with threads under ThreadSanitizer |
 | `platforms.yml` | For every push to `main`, and by hand | The same script on x86-64 with musl; a debug build and its tests on 32-bit Arm with musl and with glibc, in an emulator, without `omnimodbus.build_options` because of its time |
 | `fuzz.yml` | By hand, before a release | Each fuzz target for one hour. If one finds something, the job keeps the input as an artifact |
 

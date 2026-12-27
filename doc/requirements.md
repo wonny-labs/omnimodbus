@@ -138,7 +138,7 @@ What a user of the library can do, and where it is required. The README [says wh
 | QUA-4 | No heap use by the library; all memory comes from the caller. On Linux, the host name lookup of the C library may use the heap | 1.0 | Build: no reference to `malloc`, `calloc`, `realloc`, `free` or `k_malloc` |
 | QUA-5 | No variable that changes and is shared between instances. Different instances can run in different threads without a lock; one instance belongs to one thread at a time | 1.0 | Build: no writable data in the library; ThreadSanitizer test with 8 threads |
 | QUA-6 | At most 1 KiB of memory for each TCP connection, at most 2 KiB for each serial line, and at most 1.5 KiB of stack in the library's own functions. Proposed limits; the [design](design.md#8-threads-and-memory) has the measured values | 1.0 | Build: a size check on a 32-bit target; a stack report |
-| QUA-7 | C99 without warnings; headers usable from C++ | 1.0 | Build with GCC and Clang, warnings as errors, and one C++ file that includes every header |
+| QUA-7 | C99 without warnings; headers usable from C++ | 1.0 | Build with GCC and Clang, warnings as errors, also with `-std=c99`, and one C++ file that includes every header |
 | QUA-8 | Every function that reads received bytes is fuzzed | 1.0 | One hour for each fuzz target before a release, with AddressSanitizer and UndefinedBehaviorSanitizer, without a finding |
 | QUA-9 | Interoperability with libmodbus in all four roles, and with a second implementation (pymodbus, BSD licence) for what libmodbus does not offer | 1.0 | Interop tests run before each release; a bench run with one real RS-485 line on Linux and on one Zephyr board |
 

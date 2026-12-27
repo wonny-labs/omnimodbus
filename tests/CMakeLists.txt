@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 set(CMAKE_C_EXTENSIONS OFF)
 
-# PUBLIC, so that the test programs get the same options as the library.
-target_compile_options(omnimodbus PUBLIC -Wall -Wextra -Wpedantic -Werror)
+# PUBLIC, so that the test programs get the same options as the library. An installed package does not
+# hand them on to its users.
+target_compile_options(omnimodbus PUBLIC "$<BUILD_INTERFACE:-Wall;-Wextra;-Wpedantic;-Werror>")
 if(OMNIMODBUS_SANITIZERS)
   # No recovery: a finding ends the test with an error instead of a message only.
   target_compile_options(omnimodbus PUBLIC -g -fno-omit-frame-pointer
@@ -30,6 +31,8 @@ foreach(name IN LISTS tests)
   target_link_libraries(omnimodbus_test_${name} PRIVATE omnimodbus)
   add_test(NAME omnimodbus.${name} COMMAND omnimodbus_test_${name})
 endforeach()
+# As C99, also when the rest is built as a later standard; it has an #error for that.
+set_target_properties(omnimodbus_test_umbrella PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
 target_compile_definitions(omnimodbus_test_version PRIVATE
   OMB_TEST_VERSION="${omnimodbus_version_text}")
 if(UNIX)
@@ -47,6 +50,15 @@ if(UNIX)
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_build_options.sh ${CMAKE_COMMAND}
       ${CMAKE_GENERATOR} ${CMAKE_C_COMPILER} ${CMAKE_NM} ${omnimodbus_SOURCE_DIR})
   set_tests_properties(omnimodbus.build_options PROPERTIES TIMEOUT 600)
+endif()
+
+# The installed package, in a program of its own.
+if(UNIX AND OMNIMODBUS_INSTALL)
+  add_test(NAME omnimodbus.package
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_package.sh ${CMAKE_COMMAND} ${CMAKE_GENERATOR}
+      ${CMAKE_C_COMPILER} $<CONFIG> ${omnimodbus_VERSION} ${omnimodbus_SOURCE_DIR}
+      ${omnimodbus_BINARY_DIR})
+  set_tests_properties(omnimodbus.package PROPERTIES TIMEOUT 300)
 endif()
 
 # Every header in C++. The library itself needs only a C compiler.

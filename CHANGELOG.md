@@ -34,3 +34,7 @@ Check these first, because no compiler finds them all.
 | `reply_ms` in the settings of a server | `send_ms`; the client keeps `reply_ms` |
 | `struct omb_tcp_slot` for `omb_tcp_server()` | `omb_pollfd` |
 | `set_transaction` and `transaction` in a request | Removed. To choose the identifier, build the frame yourself, see [Use your own connection](doc/own-connection.md) |
+
+### You can install the library
+
+`cmake --install` and `find_package(omnimodbus)` work now, see [Install it instead](doc/build.md#install-it-instead). A program that uses `add_subdirectory()` needs no change.
