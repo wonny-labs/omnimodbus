@@ -28,13 +28,14 @@ With `-DOMNIMODBUS_SANITIZERS=thread` for CMake, the test `omnimodbus.threads` f
 
 ## On GitHub
 
-Three workflows test the library on Linux; none tests Zephyr:
+Four workflows test the library. None uses a real device:
 
 | Workflow | Runs | What |
 |---|---|---|
-| `ci.yml` | For every push and pull request | `scripts/test-linux.sh` on Ubuntu 24.04 with GCC and with Clang, each without and with `-s`, with libmodbus and pymodbus installed; all tests as strict C99 and as C17, with GCC; the tests with threads under ThreadSanitizer |
+| `ci.yml` | For every push and pull request | `scripts/test-linux.sh` on Ubuntu 24.04 with GCC and with Clang, each without and with `-s`, with libmodbus and pymodbus installed; all tests as strict C99 and as C17, with GCC; the tests with a shared library; the tests with threads under ThreadSanitizer |
 | `platforms.yml` | For every push to `main`, and by hand | The same script on x86-64 with musl; a debug build and its tests on 32-bit Arm with musl and with glibc, in an emulator, without `omnimodbus.build_options` because of its time |
-| `fuzz.yml` | By hand, before a release | Each fuzz target for one hour. If one finds something, the job keeps the input as an artifact |
+| `zephyr.yml` | For every push and pull request | `scripts/test-zephyr.sh` with the Zephyr version in [`zephyr-west.yml`](../.github/zephyr-west.yml), see [On Zephyr](#on-zephyr) |
+| `fuzz.yml` | Every week, and by hand before a release | Each fuzz target for 10 minutes every week, or for one hour by hand. If one finds something, the job keeps the input as an artifact |
 
 ## Against libmodbus
 

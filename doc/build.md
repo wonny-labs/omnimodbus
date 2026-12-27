@@ -22,7 +22,7 @@ cmake --build build-install
 cmake --install build-install --prefix "$HOME/omnimodbus"
 ```
 
-This installs the static library, the headers and a CMake package. In your `CMakeLists.txt`, find the package in place of `add_subdirectory()`:
+This installs the static library, the headers, a CMake package, a file for pkg-config and the licence. In your `CMakeLists.txt`, find the package in place of `add_subdirectory()`:
 
 ```cmake
 find_package(omnimodbus 0.2 REQUIRED)
@@ -38,6 +38,23 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH="$HOME/omnimodbus"
 - **Version:** a package of 0.2 serves only programs that ask for 0.2, because another 0.x version can change the calls.
 - **Parts left out:** an installed library has only the parts that [its own build](#leave-parts-out) had.
 - **As a subdirectory,** the library adds nothing to what your project installs. To install it with your project, set `-DOMNIMODBUS_INSTALL=ON`.
+
+### Without CMake
+
+The installed library also has a file for `pkg-config`. Tell `pkg-config` where it is, unless the library is in a usual place. On some systems, the folder is `lib64` or `lib/<architecture>` in place of `lib`:
+
+```sh
+export PKG_CONFIG_PATH="$HOME/omnimodbus/lib/pkgconfig"
+cc -o my_program my_program.c $(pkg-config --cflags --libs omnimodbus)
+```
+
+`pkg-config` knows the version only as numbers, without `-beta`.
+
+### Shared library
+
+The library is static, unless you configure it with `-DBUILD_SHARED_LIBS=ON`. As a subdirectory, it follows this setting of your project.
+
+**A program runs only with the version that it was built with.** So the name of the shared library has the whole version, for example `libomnimodbus.so.0.2.0-beta`, and an update to another version needs a new build of the program. Two states of the same beta version have the same name, although they can differ: after an update to a newer state, build the program again. If the library is not in a usual place, the system must also find it when the program starts, for example through `LD_LIBRARY_PATH`.
 
 ## Zephyr
 

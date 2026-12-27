@@ -1,0 +1,22 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# The style of new C code: that of Zephyr, but comments and strings keep their line breaks. The existing
+# code differs from it in places. Format only the lines that you change, with git clang-format.
+BasedOnStyle: LLVM
+AlignConsecutiveMacros: AcrossComments
+AllowShortBlocksOnASingleLine: Never
+AllowShortEnumsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: None
+AttributeMacros:
+  - __aligned
+BitFieldColonSpacing: After
+BreakBeforeBraces: Linux
+ColumnLimit: 100
+ContinuationIndentWidth: 8
+IndentWidth: 8
+InsertBraces: true
+SortIncludes: Never
+UseTab: ForContinuationAndIndentation
+ReflowComments: false
+BreakStringLiterals: false

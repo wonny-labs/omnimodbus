@@ -45,4 +45,7 @@ You need not change anything for these.
 
 ### You can install the library
 
-`cmake --install` and `find_package(omnimodbus)` work now, see [Install it instead](doc/build.md#install-it-instead). A program that uses `add_subdirectory()` needs no change.
+`cmake --install` and `find_package(omnimodbus)` work now, see [Install it instead](doc/build.md#install-it-instead). A program that uses `add_subdirectory()` needs no change, unless its project sets `BUILD_SHARED_LIBS`.
+
+- A program that is not built with CMake can find the installed library with [`pkg-config`](doc/build.md#without-cmake).
+- **`-DBUILD_SHARED_LIBS=ON` gives a [shared library](doc/build.md#shared-library).** Before, the library was always static. If your project sets this option and adds the library with `add_subdirectory()`, the library is now shared too, and your program needs it when it starts.

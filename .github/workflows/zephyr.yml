@@ -1,0 +1,41 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# PLT-2: runs scripts/test-zephyr.sh with the version of Zephyr in zephyr-west.yml, in the simulator and
+# on an emulated Arm board.
+name: Zephyr
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zephyr:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      # In a folder of its own, because west puts Zephyr beside the repository.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: omnimodbus
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # It also keeps the SDK and the compiler cache for the next run.
+      - name: Install Zephyr and its SDK
+        uses: zephyrproject-rtos/action-zephyr-setup@0730177bc65c3964b56af3574230381f6a783a40 # v1.0.17
+        with:
+          app-path: omnimodbus
+          manifest-file-name: .github/zephyr-west.yml
+          toolchains: arm-zephyr-eabi
+
+      - name: Build and test
+        run: ZEPHYR_BASE="$PWD/zephyr" sh omnimodbus/scripts/test-zephyr.sh

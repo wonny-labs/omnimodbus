@@ -1,0 +1,58 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+name: Bug report
+description: Something in OmniModbus does not work as its documents say
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **A vulnerability does not belong here.** Report it in private, as [Security](https://github.com/wonny-labs/omnimodbus/blob/main/SECURITY.md) says.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The value of `OMB_VERSION_STRING`, or the commit
+      placeholder: 0.2.0-beta
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Linux distribution or Zephyr version, processor or board, and compiler
+    validations:
+      required: true
+  - type: dropdown
+    id: role
+    attributes:
+      label: Role of OmniModbus
+      options:
+        - TCP client
+        - TCP server
+        - Serial master
+        - Serial slave
+        - Other, or the build
+    validations:
+      required: true
+  - type: textarea
+    id: happens
+    attributes:
+      label: What happens, and what did you expect?
+      description: Name the call and its result.
+    validations:
+      required: true
+  - type: textarea
+    id: repeat
+    attributes:
+      label: How to repeat it
+      description: The shortest program or the commands, and the device at the other end
+    validations:
+      required: true
+  - type: textarea
+    id: frames
+    attributes:
+      label: Frames
+      description: |
+        From a [trace](https://github.com/wonny-labs/omnimodbus/blob/main/doc/errors.md#look-at-the-frames), if it is about messages. Remove what others must not see: this page is public.
+      render: text

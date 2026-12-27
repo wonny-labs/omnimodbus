@@ -1,0 +1,11 @@
+# Copyright 2026 The omnimodbus authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# The west manifest of zephyr.yml: Zephyr, and the only module that the tests need, for the Arm board.
+manifest:
+  projects:
+    - name: zephyr
+      url: https://github.com/zephyrproject-rtos/zephyr
+      revision: 4e66dbffab0d56bca34990519c5d1cdcc98dcf36 # v4.5.1
+      import:
+        name-allowlist: [cmsis_6]
