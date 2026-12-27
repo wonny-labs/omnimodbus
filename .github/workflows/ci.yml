@@ -4,8 +4,8 @@
 # Runs scripts/test-linux.sh with GCC and with Clang, each without and with sanitizers, and with
 # libmodbus and pymodbus for the interop tests; then the tests as strict C99, because the script takes
 # the standard that the compiler prefers, and as C17, because a program that uses the library may build
-# it so; and the tests with threads under ThreadSanitizer.
-# platforms.yml has 32-bit Arm and musl, and fuzz.yml the long fuzzing. Zephyr is not tested here.
+# it so; the tests with a shared library; and the tests with threads under ThreadSanitizer.
+# platforms.yml has 32-bit Arm and musl, zephyr.yml has Zephyr, and fuzz.yml the long fuzzing.
 name: CI
 
 on: [push, pull_request]
@@ -29,7 +29,7 @@ jobs:
       - name: Install the tools and libmodbus
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake libmodbus-dev
+          sudo apt-get install -y build-essential cmake libmodbus-dev pkg-config
 
       - name: Install pymodbus
         run: |
@@ -72,6 +72,14 @@ jobs:
             -DCMAKE_C_STANDARD=17 -DCMAKE_C_EXTENSIONS=OFF
           cmake --build build-c17 --parallel
           ctest --test-dir build-c17 --output-on-failure --no-tests=error
+
+      # The two left out build the library themselves, and the GCC step has run them.
+      - name: Shared library
+        run: |
+          cmake -S . -B build-shared -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
+          cmake --build build-shared --parallel
+          ctest --test-dir build-shared --output-on-failure --no-tests=error \
+            -E '^omnimodbus\.(build_options|package)$'
 
       - name: Threads with ThreadSanitizer
         run: |
