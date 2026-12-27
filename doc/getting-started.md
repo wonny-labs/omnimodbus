@@ -121,7 +121,7 @@ build-zephyr-client/zephyr/zephyr.exe
 
 In the simulator, the examples use the network of the computer, so `127.0.0.1` is this computer.
 
-**For a board with Ethernet** (not tried yet):
+**For a board with Ethernet** (not tried yet). For the NXP MIMXRT1060-EVKB, [Bench tests](bench.md#part-a-tcp-on-the-nxp-mimxrt1060-evkb) has all steps, with an address from DHCP. For another board:
 
 1. Give its name as `BOARD`, and leave out `CONFIG_EXAMPLE_PORT` for port 502.
 2. In `prj.conf` of the example, change the address of the board, `CONFIG_NET_CONFIG_MY_IPV4_ADDR`.

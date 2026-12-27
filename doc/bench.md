@@ -1,8 +1,214 @@
 # Bench tests of OmniModbus
 
-For the developer who runs the library on real serial ports and RS-485 and sends the results back. It says how to wire, build, run, check and record each test. These are the bench runs of step 13 of the [design](design.md#10-tests-and-steps), for SER-1, SER-6, API-7 and QUA-9 of the [requirements](requirements.md). Owner of this page: the maintainers.
+For the developer who runs the library on real hardware and sends the results back. It says how to wire, build, run, check and record each test. **Part A** is TCP on a Zephyr board and needs only the board, two cables and a Mac or Linux PC. **Part B**, sections 1 to 6, is the serial line and RS-485: the bench runs of step 13 of the [design](design.md#10-tests-and-steps), for SER-1, SER-6, API-7 and QUA-9 of the [requirements](requirements.md). Each part stands alone. Owner of this page: the maintainers.
 
-**Status: no test on this page has been run on hardware.** Run on macOS pseudo terminals, without parity: the T1 commands; the T9 commands; in T2, only 9600 and 115200 baud with 1 stop bit and 19200 with 2; the other unit of T3; 50 runs of the T4 loop at 115200. Nothing else was run; its expected output is from the source.
+**Status: no test on this page has been run on hardware.** Part A says for each test where its expected output comes from. For part B, these were run on macOS pseudo terminals, without parity: the T1 commands; the T9 commands; in T2, only 9600 and 115200 baud with 1 stop bit and 19200 with 2; the other unit of T3; 50 runs of the T4 loop at 115200. Nothing else of part B was run; its expected output is from the source.
+
+## Part A. TCP on the NXP MIMXRT1060-EVKB
+
+The commands are for this board, `mimxrt1060_evk@B/mimxrt1062/qspi` in Zephyr. The programs were built for it with Zephyr 4.5.0, but **never flashed or run on it**. What is said about the board comes from [its page in Zephyr 4.5.0](https://docs.zephyrproject.org/4.5.0/boards/nxp/mimxrt1060_evk/doc/index.html).
+
+You need the board, a USB cable, a network cable, a Mac or Linux PC, and a Zephyr 4.5 environment with the NXP HAL module and `ZEPHYR_BASE` set.
+
+**Everyone on the network can change the values of the example server. Use a network that you trust, and no real device.**
+
+### A1. Set up
+
+1. **Wire:** connect the USB cable from the PC to J41, for the console and for flashing. Connect the Ethernet socket of the board to the router or switch of the PC, which must give addresses by DHCP. For a cable straight to the PC, see [Fixed addresses](#fixed-addresses).
+2. **Build the programs of the PC,** in the folder of the library:
+
+   ```sh
+   cmake -S . -B build
+   cmake --build build
+   ```
+
+3. **Open the console** at 115200 baud, 8 data bits, no parity, 1 stop bit. `screen` writes what it shows to the file `screenlog.0`; Ctrl-A, then K ends it:
+
+   ```sh
+   ls /dev/cu.usbmodem*                      # Mac; on Linux /dev/ttyACM*
+   screen -L /dev/cu.usbmodem<number> 115200
+   ```
+
+   If nothing arrives later, check that jumpers J45 and J46 are on.
+4. **Build the server for the board and flash it:**
+
+   ```sh
+   cmake -G Ninja -S examples/tcp_server/zephyr -B build-board-server \
+         -DBOARD=mimxrt1060_evk@B/mimxrt1062/qspi -DZEPHYR_EXTRA_MODULES="$PWD"
+   cmake --build build-board-server
+   west flash -d build-board-server
+   ```
+
+   Then press SW9, the reset button.
+5. **Find the address** on the console. Within about 30 s, these two texts appear, among others:
+
+   ```text
+   net_config: IPv4 address: <address of the board>
+   listening on 0.0.0.0 port 502
+   ```
+
+   Without the first one, the board has no address: check the cable and DHCP. The board makes up a new MAC address at each reset, so **its IP address can change with each reset**.
+6. **Set the names** in each terminal of the PC:
+
+   ```sh
+   BOARD_IP=<address of the board>
+   C=build/examples/omnimodbus_tcp_client
+   ```
+
+   `ping $BOARD_IP` must get answers before you go on.
+
+**Flashing was not tried.** `west flash` uses NXP's [LinkServer](https://www.nxp.com/design/design-center/software/development-software/mcuxpresso-software-and-tools-/linkserver-for-microcontrollers:LINKERSERVER), which must be installed and in `PATH`. Zephyr also has runners for pyOCD and J-Link: add `--runner pyocd` or `--runner jlink`. J-Link needs other firmware in the debug probe of the board. Without `west`, this is the command of Zephyr's [LinkServer runner](https://github.com/zephyrproject-rtos/zephyr/blob/v4.5.0/scripts/west_commands/runners/linkserver.py):
+
+```sh
+LinkServer flash --probe '#1' MIMXRT1062xxxxB:MIMXRT1060-EVKB load build-board-server/zephyr/zephyr.elf
+```
+
+If the probe cannot connect, "Troubleshooting" on the page of the board says how to start without the program in flash.
+
+#### Fixed addresses
+
+Without DHCP, for example with a cable from the board straight to the PC, give the PC's Ethernet port the address 192.0.2.2 with the netmask 255.255.255.0. Add these options to each `cmake` command for the board:
+
+```sh
+-DCONFIG_NET_DHCPV4=n '-DCONFIG_NET_CONFIG_MY_IPV4_ADDR="192.0.2.1"'
+```
+
+The server then prints `listening on 192.0.2.1 port 502`. On an existing network, take a free address of that network instead.
+
+### A2. The board as server
+
+"Simulator" below means that the expected output is from a run of the same example in Zephyr's simulator, which uses the network of the PC and not Zephyr's own. The commands also ran on a Mac against the example server for Linux.
+
+#### E1 First exchange
+
+```sh
+$C -a 10 -n 4 $BOARD_IP 11 22 33
+$C -a 100 $BOARD_IP
+```
+
+- **Expected** (simulator): `10: 11`, `11: 22`, `12: 33`, `13: 130`, then `exception 2: illegal data address`.
+
+#### E2 One request of each kind
+
+```sh
+build/examples/omnimodbus_requests $BOARD_IP 502
+```
+
+- **Expected** (simulator), after a reset and E1:
+
+  ```text
+  coils 0 to 9: 0 0 0 1 0 1 0 1 0 0
+  discrete inputs 0 to 9: 0 0 0 0 0 0 0 0 0 0
+  holding registers 20 to 22: 1234 1 2
+  holding registers 20 to 20: 466
+  holding registers 29 to 32: 290 5 6 320
+  input registers 0 to 3: 0 10 20 30
+  server ID: exception 1: illegal function
+  function code 43: exception 1: illegal function
+  ```
+
+#### E3 Many requests
+
+Each run opens a connection, writes 100 registers and reads them back.
+
+```sh
+fail=0
+time (for i in $(seq 1000); do
+  $C -n 100 $BOARD_IP $(seq 1 100) >/dev/null || fail=$((fail+1))
+done; echo "$fail of 1000 failed")
+```
+
+- **Expected** (simulator): `0 of 1000 failed`. **Record:** the count, each different error text, and the time.
+
+#### E4 A second client
+
+Start this in one terminal. It keeps one connection and reads once a second, 60 times:
+
+```sh
+build/examples/omnimodbus_monitor $BOARD_IP 502 60
+```
+
+Meanwhile, run E3 again in another terminal.
+
+- **Expected:** 60 times `0.0 degrees, motor off`, and `0 of 1000 failed`. The monitor is made for another server, so its text has no meaning here; it shows that a request succeeded. The two were run together on a Mac only.
+
+#### E5 Silent clients
+
+The example server has four places. A new client gets the place of a silent one only after that one was silent for 60 s. Stop all other clients, then fill the places and try a fifth client:
+
+```sh
+for i in 1 2 3 4; do sleep 90 | nc $BOARD_IP 502 & done
+sleep 2;  $C $BOARD_IP
+sleep 61; $C $BOARD_IP
+wait
+```
+
+- **Expected** (simulator, with another program in place of `nc`): `connection closed` at first, and a line that starts with `0: ` after the 61 s.
+- **Not covered:** the setting `idle_ms`, which closes a silent connection without a new client. The example does not set it.
+
+#### E6 Cable out and in again
+
+```sh
+build/examples/omnimodbus_monitor $BOARD_IP 502 0
+```
+
+After some lines, pull the network cable from the board. Wait 20 s, and put it back. Ctrl-C ends the monitor.
+
+- **Expected:** errors while the cable is out, for example `time limit passed` or `system error: ...`. After that, `0.0 degrees, motor off` again, without a reset and without a new start of the monitor. In the simulator, a server that was stopped for 4 s gave `time limit passed` twice and then went on. With DHCP, the board gives up its address without the cable and asks for it again afterwards (Zephyr's source). If the console shows another address, start the monitor again with that one, and record it.
+- **Record:** the error texts, and the time from the cable to the first good line. Repeat with 3 minutes.
+
+### A3. The board as client
+
+#### E7 The board writes and reads
+
+1. Find the address of the PC: `ipconfig getifaddr en0` on a Mac (`en0` or the port that you use), `hostname -I` on Linux.
+2. Start the server on the PC. If the firewall asks, allow incoming connections:
+
+   ```sh
+   build/examples/omnimodbus_tcp_server -p 1502 0.0.0.0
+   ```
+
+3. Build the client with the address of the PC, and flash it:
+
+   ```sh
+   cmake -G Ninja -S examples/tcp_client/zephyr -B build-board-client \
+         -DBOARD=mimxrt1060_evk@B/mimxrt1062/qspi -DZEPHYR_EXTRA_MODULES="$PWD" \
+         '-DCONFIG_EXAMPLE_ADDRESS="<address of the PC>"' -DCONFIG_EXAMPLE_PORT=1502 \
+         -DCONFIG_EXAMPLE_REGISTER=5 -DCONFIG_EXAMPLE_VALUE=1234 -DCONFIG_EXAMPLE_QUANTITY=3
+   cmake --build build-board-client
+   west flash -d build-board-client
+   ```
+
+4. Press SW9. The program runs once after each reset. Do it five times.
+5. Look at the value on the PC: `$C -p 1502 -a 5 127.0.0.1`
+
+- **Expected** (simulator): on the console `5: 1234`, `6: 60`, `7: 70` after each reset; on the PC `5: 1234`.
+
+#### E8 No server
+
+End the server on the PC with Ctrl-C and press SW9.
+
+- **Expected** (simulator): `system error (errno 111)`, which is "connection refused". A PC whose firewall drops the request gives `time limit passed (errno N)` instead (from the source).
+
+### A4. Record
+
+Copy this table, fill it in, and send it back with `screenlog.0` and the output of the PC. For a failure, add the exact command and its whole output.
+
+Date: ____  Commit: ____  PC and system: ____  Board revision: ____  Zephyr: ____  
+Flash tool and version: ____  Network: router, switch or direct cable: ____  DHCP: yes / no
+
+| Test | Result: pass, fail, not run | Measured values, notes |
+|---|---|---|
+| E1 first exchange | | |
+| E2 each kind | | |
+| E3 many requests | | failed: __ of 1000, time: __ |
+| E4 second client | | failed: __ of 1000, monitor errors: __ |
+| E5 silent clients | | |
+| E6 cable | | back after __ s (20 s out), __ s (3 min out) |
+| E7 board as client | | good: __ of 5 |
+| E8 no server | | |
+
+## Part B. Serial line and RS-485
 
 ## 1. What you need
 

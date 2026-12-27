@@ -11,5 +11,6 @@ tests:
     platform_allow:
       - native_sim/native/64
       - frdm_k64f
+      - mimxrt1060_evk@B/mimxrt1062/qspi
     integration_platforms:
       - native_sim/native/64
