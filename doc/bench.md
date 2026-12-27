@@ -11,7 +11,7 @@ The commands are for this board, `mimxrt1060_evk@B/mimxrt1062/qspi` in Zephyr. T
 You need:
 
 - the board, a micro-USB cable and a network cable;
-- a SEGGER J-Link with a 20-pin cable, and [SEGGER's J-Link software](https://www.segger.com/downloads/jlink/) V7.82d or later, because some older versions [take the wrong flash type](https://kb.segger.com/NXP_i.MX_RT1060);
+- a SEGGER J-Link with a 20-pin cable, and [SEGGER's J-Link software](https://www.segger.com/downloads/jlink/) V9.32 or later, so that a failed flashing gives a failing exit code; some older versions also [take the wrong flash type](https://kb.segger.com/NXP_i.MX_RT1060);
 - a Mac or Linux PC;
 - a Zephyr 4.5 environment with the NXP HAL module and `ZEPHYR_BASE` set, or the [development container](build.md#development-container). With the container, run the `cmake` commands for the board in it, and all others outside.
 
@@ -31,10 +31,10 @@ You need:
    cmake --build build
    ```
 
-3. **Open the console** at 115200 baud, 8 data bits, no parity, 1 stop bit. `screen` writes what it shows to the file `screenlog.0`; Ctrl-A, then K ends it:
+3. **Open the console** at 115200 baud, 8 data bits, no parity, 1 stop bit. On Linux, the port is `/dev/ttyACM*`. `screen` writes what it shows to the file `screenlog.0`; Ctrl-A, then K ends it:
 
    ```sh
-   ls /dev/cu.usbmodem*                      # Mac; on Linux /dev/ttyACM*
+   ls /dev/cu.usbmodem*
    screen -L /dev/cu.usbmodem<number> 115200
    ```
 
@@ -115,17 +115,19 @@ To use the debug probe on the board again, put J9 and J10 back.
 This reads the whole flash, 8 MB, into a file. It was not tried either:
 
 ```sh
+test ! -e board-flash.bin || echo "STOP: board-flash.bin exists; do not overwrite it"
 cat > build/save.jlink <<'EOF'
-savebin build/board-flash.bin 0x60000000 0x800000
+savebin board-flash.bin 0x60000000 0x800000
 exit
 EOF
 JLinkExe -device MIMXRT1062xxx6A -if SWD -speed 4000 -autoconnect 1 \
          -NoGui 1 -ExitOnError 1 -CommandFile build/save.jlink
-ls -l build/board-flash.bin
-head -c 4 build/board-flash.bin; echo
+echo $?
+ls -l board-flash.bin
+head -c 4 board-flash.bin; echo
 ```
 
-The file must have 8388608 bytes. If the board started from this flash before, the last command prints `FCFB`, the mark at the start of a flash that the processor can start from. **If it prints something else, do not flash before you know why.** To write the file back, use `loadfile build/board-flash.bin 0x60000000` in place of the first line of `flash.jlink`.
+The exit code must be `0`, and the file must have 8388608 bytes. Keep a copy elsewhere, and do not save again after flashing: that would overwrite the only copy of the earlier content. If the board started from this flash before, the last command prints `FCFB`, the mark at the start of a flash that the processor can start from. **If it prints something else, do not flash before you know why.** To write the file back, use `loadfile board-flash.bin 0x60000000` in place of the first line of `flash.jlink`.
 
 #### Fixed addresses
 
