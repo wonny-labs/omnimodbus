@@ -34,6 +34,21 @@ A device has four tables. Its manual says which data are at which address.
 
 [`examples/requests`](../examples/requests/linux.c) uses each of these calls once, and those of the sections below.
 
+To write several holding registers in one request, give the first address, the quantity and the values. This function writes 11, 22 and 33 to the registers 10, 11 and 12, with a client that is open:
+
+```c
+#include <omnimodbus.h>
+
+enum omb_result write_three(struct omb_client *client)
+{
+	const uint16_t values[3] = {11, 22, 33};
+
+	return omb_write_registers(client, OMB_UNIT_TCP, 10, 3, values);
+}
+```
+
+The [API reference](api.md#clienth) has the signatures of all request calls.
+
 - **Addresses start at 0.** Many manuals number the registers from 1, or as 40001 and up for holding registers. The first one then has address 0.
 - **Limits:** one request reads up to 125 registers or 2000 bits, and writes up to 123 registers or 1968 bits. The [API reference](api.md#pduh) has the names of these limits.
 - **Bits are packed,** eight to a byte. Give an array of `OMB_BITS_TO_BYTES(count)` bytes, and use `omb_get_bit()` and `omb_set_bit()`.

@@ -93,6 +93,58 @@ The ready-made tables serve all codes with a name in this table, except 17. With
 | `struct omb_client_settings` | Settings, see below |
 | `struct omb_request` | A request for `omb_client_start()` |
 
+The signatures of the request calls, as the header has them:
+
+```c
+enum omb_result omb_read_coils(struct omb_client *client, uint8_t unit,
+			       uint16_t address, uint16_t quantity, uint8_t *bits);
+
+enum omb_result omb_read_discrete_inputs(struct omb_client *client,
+					 uint8_t unit, uint16_t address,
+					 uint16_t quantity, uint8_t *bits);
+
+enum omb_result omb_read_holding_registers(struct omb_client *client,
+					   uint8_t unit, uint16_t address,
+					   uint16_t quantity, uint16_t *registers);
+
+enum omb_result omb_read_input_registers(struct omb_client *client,
+					 uint8_t unit, uint16_t address,
+					 uint16_t quantity, uint16_t *registers);
+
+enum omb_result omb_write_coil(struct omb_client *client, uint8_t unit,
+			       uint16_t address, bool on);
+
+enum omb_result omb_write_register(struct omb_client *client, uint8_t unit,
+				   uint16_t address, uint16_t value);
+
+enum omb_result omb_write_coils(struct omb_client *client, uint8_t unit,
+				uint16_t address, uint16_t quantity,
+				const uint8_t *bits);
+
+enum omb_result omb_write_registers(struct omb_client *client, uint8_t unit,
+				    uint16_t address, uint16_t quantity,
+				    const uint16_t *registers);
+
+enum omb_result omb_report_server_id(struct omb_client *client, uint8_t unit,
+				     uint8_t *data, size_t size, size_t *length);
+
+enum omb_result omb_mask_write_register(struct omb_client *client,
+					uint8_t unit, uint16_t address,
+					uint16_t and_mask, uint16_t or_mask);
+
+enum omb_result omb_write_read_registers(struct omb_client *client,
+					 uint8_t unit, uint16_t write_address,
+					 uint16_t write_quantity,
+					 const uint16_t *write_registers,
+					 uint16_t read_address,
+					 uint16_t read_quantity, uint16_t *registers);
+
+enum omb_result omb_raw_request(struct omb_client *client, uint8_t unit,
+				const uint8_t *request, size_t request_length,
+				uint8_t *reply, size_t reply_size,
+				size_t *reply_length);
+```
+
 In the settings, 0 means the default. Pass `NULL` for all defaults.
 
 | Setting | Default | Meaning |

@@ -41,7 +41,7 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH="$HOME/omnimodbus"
 
 ### Without CMake
 
-The installed library also has a file for `pkg-config`. Tell `pkg-config` where it is, unless the library is in a usual place. On some systems, the folder is `lib64` or `lib/<architecture>` in place of `lib`:
+The installed library also has a file for `pkg-config`. The program `pkg-config` must be installed; on Ubuntu or Debian, `sudo apt install pkg-config`. Tell `pkg-config` where the file is, unless the library is in a usual place. On some systems, the folder is `lib64` or `lib/<architecture>` in place of `lib`:
 
 ```sh
 export PKG_CONFIG_PATH="$HOME/omnimodbus/lib/pkgconfig"
@@ -81,7 +81,7 @@ The tests and examples for Linux need all parts.
 
 ## Development container
 
-This is for changing or testing the library itself. The folder [`.devcontainer/`](../.devcontainer) describes a container that has all tools for the [tests](testing.md) on Linux and on Zephyr, with libmodbus, pymodbus, and the Arm toolchain and NXP module for real boards. It works on x86-64 and on 64-bit Arm. On your computer you need only Docker. The image takes about 4 GB of disk space.
+This is for changing or testing the library itself. The folder [`.devcontainer/`](../.devcontainer) describes a container that has all tools for the [tests](testing.md) on Linux and on Zephyr, with libmodbus, pymodbus, and the Arm toolchain and NXP module for real boards. It works on x86-64 and on 64-bit Arm. On your computer you need only Docker. The image takes about 4 GB of disk space. On x86-64, the image build adds [J-Link](#j-link) by default; the whole x86-64 image with it was not built yet.
 
 With Docker alone, in the folder of the library:
 

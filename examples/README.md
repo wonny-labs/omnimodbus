@@ -16,4 +16,18 @@ The client calls in `requests` and the data functions in `machine` are the same 
 
 In the first four, the Modbus part is the same source for both systems and for both kinds of connection: `tcp_client/client.c` and `tcp_server/server.c`. The programs for Linux are in `linux.c`, and those for Zephyr in the folder `zephyr`.
 
+## Copy an example into your project
+
+An example needs more files than its own folder has. Copy them together and keep the folders, because the sources include each other with paths such as `../arguments.h`.
+
+| Example | Files for Linux | Files for Zephyr |
+|---|---|---|
+| `tcp_client` | `tcp_client/linux.c`, `tcp_client/client.c`, `tcp_client/client.h` | `tcp_client/zephyr/`, `tcp_client/client.c`, `tcp_client/client.h` |
+| `tcp_server` | `tcp_server/linux.c`, `tcp_server/server.c`, `tcp_server/server.h` | `tcp_server/zephyr/`, `tcp_server/server.c`, `tcp_server/server.h` |
+| `rtu_master` | `rtu_master/linux.c`, `tcp_client/client.c`, `tcp_client/client.h` | `rtu_master/zephyr/`, `tcp_client/client.c`, `tcp_client/client.h`, `rtu_slave/zephyr/line.h` |
+| `rtu_slave` | `rtu_slave/linux.c`, `tcp_server/server.c`, `tcp_server/server.h` | `rtu_slave/zephyr/`, `tcp_server/server.c`, `tcp_server/server.h` |
+| `requests`, `monitor`, `machine` | `linux.c` of its folder, `arguments.h` | – |
+
+For Linux, list the `.c` files of the row in `add_executable()` of the [`CMakeLists.txt` of the first program](../README.md#your-first-program).
+
 **Modbus has no login and no encryption.** Run the servers only on a protected network. The clients, except `monitor`, can change the registers of a device.

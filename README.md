@@ -26,15 +26,30 @@ OmniModbus is a C99 library for Modbus on Linux and Zephyr. It is for developers
 You need GCC or Clang, make and CMake 3.20 or later. WSL 2 should work too, but is not tested yet. On Ubuntu or Debian, install the tools first:
 
 ```sh
-sudo apt install build-essential cmake
+sudo apt install build-essential cmake git
 ```
 
-Build the library, its examples and its tests, in the folder of the library:
+Get the source and go to its folder:
+
+```sh
+git clone https://github.com/wonny-labs/omnimodbus.git
+cd omnimodbus
+```
+
+Build the library, its examples and its tests:
 
 ```sh
 cmake -S . -B build
 cmake --build build
 ```
+
+Run the tests:
+
+```sh
+ctest --test-dir build
+```
+
+It shows the result of each test. At the end it says how many of them passed, and it names those that failed.
 
 Start the example server. Ctrl-C ends it:
 
@@ -105,12 +120,29 @@ int main(void)
 }
 ```
 
-Put the library in a folder of your project and add it to your `CMakeLists.txt`:
+To build it, save the program as `main.c` in a folder of your project, and put the library in the folder `omnimodbus` inside it. This is the whole `CMakeLists.txt` of the project:
 
 ```cmake
+cmake_minimum_required(VERSION 3.20)
+project(my_program C)
+
 add_subdirectory(omnimodbus)
+
+add_executable(my_program main.c)
 target_link_libraries(my_program PRIVATE omnimodbus::omnimodbus)
 ```
+
+```sh
+cmake -S . -B build
+cmake --build build
+build/my_program
+```
+
+`192.0.2.10` is a placeholder; give the address of your device. To use the [example server](#quick-start-on-linux) on the same computer instead, change three things in the program:
+
+- the address `192.0.2.10` to `127.0.0.1`;
+- the port `OMB_TCP_PORT` to `1502`;
+- the first register `100` to `10`, because the example server has only the addresses 0 to 99.
 
 ## Where to read next
 
