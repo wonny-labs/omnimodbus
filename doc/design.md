@@ -131,12 +131,15 @@ struct omnimodbus_transport {
 	uint32_t silence_us;        /* RTU: 3.5 characters */
 	uint32_t piece_gap_us;      /* RTU: the longest delay inside a frame, see section 6 */
 	bool local_echo;            /* RTU: the line returns the sent bytes, see section 6 */
+	bool in_use;                /* a client or server has it open and has not closed it yet */
 	int system_error;           /* errno value behind the last OMNIMODBUS_ERROR_SYSTEM */
 	uint64_t step_us;           /* when the transport itself needs a step; 0: never */
 };
 ```
 
 A *channel* is one connection. A client and a serial line use channel 0. A TCP server uses the channels from 0 to `channel_count - 1`, and `OMNIMODBUS_LISTENER` for `want` and `close` of the listening socket. A server without interest in a connection, for example while a gateway waits for the serial line, sets `want` to 0. Otherwise bytes that nobody takes would end every wait at once. A client without a request does the same, also while its connection is still opening: nobody would act on the end of that wait, so the program's loop would spin.
+
+A transport serves one client or server from its `open` to its `close`; another one gets `OMNIMODBUS_ERROR_ARGUMENT` (*project-specific*). `in_use` says so, because the transport's own `open` cannot: while it connects, a further call goes on with the attempt, and after a lost connection it starts again. The member has no pointer to the client or server, because only the one that has the transport open ever closes it.
 
 A transport that has work at a time of its own, such as switching the direction of a line, sets `step_us`. The deadline of the client or server is then not later, so an own event loop needs nothing new (*project-specific*). After the calculated end of sending, the state machine still asks `sent()` every millisecond, also during a delay. The rejected alternative, to rely on these questions alone: the first one comes only after that calculated end, which is too late to begin the frame.
 

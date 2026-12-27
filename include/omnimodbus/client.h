@@ -107,14 +107,15 @@ struct omnimodbus_client {
 
 /* Starts to connect, or opens the port, and never waits; settings may be NULL for the defaults. The
  * client must be zero-initialised or closed. The transport must stay in place until
- * omnimodbus_client_close(), and serves one client.
+ * omnimodbus_client_close(), and until then it serves only this client, also when the connection or
+ * port is lost.
  *
  * Returns OMNIMODBUS_OK when the client is open. A connection may still fail later; the first request
  * waits for it and reports that. After such an error, too, the client is open until
  * omnimodbus_client_close(). Otherwise:
  *
- * OMNIMODBUS_ERROR_ARGUMENT: the transport is not prepared, is that of a server or is open for
- *     another client; or this client is open already, and then the open client goes on unchanged.
+ * OMNIMODBUS_ERROR_ARGUMENT: the transport is not prepared, is that of a TCP server or serves another
+ *     client or a slave; or this client is open already. The open one goes on unchanged.
  * Any other: the port or the connection failed at once, for example OMNIMODBUS_ERROR_SYSTEM, see
  *     omnimodbus_transport.system_error, or OMNIMODBUS_ERROR_NOT_SUPPORTED for settings that the
  *     serial driver does not accept. The client is closed. With the setting reconnect, the result is

@@ -150,8 +150,9 @@ enum omnimodbus_result omnimodbus_client_open(struct omnimodbus_client *client,
 	if (client->transport != NULL) {
 		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
-	/* A server's transport listens; it does not connect. */
-	if (transport->ops->accept != NULL) {
+	/* A server's transport listens; it does not connect. One in use can be without a connection
+	 * at the moment, so that its open() would not refuse. */
+	if (transport->ops->accept != NULL || transport->in_use) {
 		return OMNIMODBUS_ERROR_ARGUMENT;
 	}
 	*client = (struct omnimodbus_client){.transport = transport};
@@ -159,10 +160,11 @@ enum omnimodbus_result omnimodbus_client_open(struct omnimodbus_client *client,
 		client->settings = *settings;
 	}
 	result = try_open(client);
-	/* With reconnect, the first request tries again, so nothing has failed for good yet. But a
-	 * transport that another client has open is a mistake of the program. */
+	/* With reconnect, the first request tries again, so nothing has failed for good yet. But
+	 * a transport that the program itself has opened is a mistake. */
 	if (result == OMNIMODBUS_OK || result == OMNIMODBUS_PENDING ||
 	    (client->settings.reconnect && result != OMNIMODBUS_ERROR_ARGUMENT)) {
+		transport->in_use = true;
 		return OMNIMODBUS_OK;
 	}
 	*client = (struct omnimodbus_client){0};
@@ -171,12 +173,13 @@ enum omnimodbus_result omnimodbus_client_open(struct omnimodbus_client *client,
 
 void omnimodbus_client_close(struct omnimodbus_client *client)
 {
-	const struct omnimodbus_transport *transport = client->transport;
+	struct omnimodbus_transport *transport = client->transport;
 
 	if (transport != NULL) {
 		close_connection(client);
 		/* A connection that had ended before keeps what the open request waited for. */
 		transport->ops->want(transport->context, CHANNEL, 0U);
+		transport->in_use = false;
 	}
 	*client = (struct omnimodbus_client){0};
 }

@@ -9,6 +9,7 @@
 #include "check.h"
 #include "fake_server.h"
 #include "sim_transport.h"
+#include <omnimodbus/client.h>
 #include <omnimodbus/rtu_frame.h>
 #include <omnimodbus/server.h>
 
@@ -935,6 +936,55 @@ static void a_port_that_fails_ends_the_server(void)
 	}
 }
 
+/* From its open to its close, also while the port is not open. Its connection is in use, too. */
+static void check_that_others_are_refused(void)
+{
+	const struct omnimodbus_server_settings settings = {.callbacks = &fake_callbacks,
+							    .connections = &connection,
+							    .connection_count = 1U,
+							    .unit = UNIT};
+	const struct omnimodbus_client_settings reconnect = {.reconnect = true};
+	const unsigned int opens = sim.opens;
+	const unsigned int closes = sim.closes;
+	struct omnimodbus_server other = {0};
+	struct omnimodbus_client master = {0};
+
+	CHECK_INT(omnimodbus_server_open(&other, &sim.transport, &settings),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	omnimodbus_server_close(&other);
+	CHECK_INT(omnimodbus_client_open(&master, &sim.transport, &reconnect),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	omnimodbus_client_close(&master);
+	CHECK_INT(sim.opens, opens);
+	CHECK_INT(sim.closes, closes);
+}
+
+static void a_transport_belongs_to_one_server_until_that_closes(void)
+{
+	struct omnimodbus_client master = {0};
+
+	sim_init_line(&sim);
+	sim.script[0].delay_us = 50U * MS;
+	start(NULL);
+	check_that_others_are_refused();
+	run_for(100U * MS);
+	CHECK(sim.connected);
+	check_that_others_are_refused();
+	a_good_request_follows();
+	sim.receive_error = OMNIMODBUS_ERROR_SYSTEM;
+	CHECK_INT(run_until_failure(), OMNIMODBUS_ERROR_SYSTEM);
+	check_that_others_are_refused();
+	CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_ERROR_CLOSED);
+	omnimodbus_server_close(&server);
+	/* A master may have it now, and then no slave. */
+	CHECK_INT(omnimodbus_client_open(&master, &sim.transport, NULL), OMNIMODBUS_OK);
+	check_that_others_are_refused();
+	omnimodbus_client_close(&master);
+	start(NULL);
+	a_good_request_follows();
+	omnimodbus_server_close(&server);
+}
+
 static void a_port_that_does_not_open_is_reported_at_once(void)
 {
 	const struct omnimodbus_server_settings settings = {.callbacks = &fake_callbacks,
@@ -1195,6 +1245,7 @@ int main(void)
 	RUN(a_reply_that_never_leaves_ends_the_server);
 	RUN(a_driver_that_goes_on_too_late_ends_the_server);
 	RUN(a_port_that_fails_ends_the_server);
+	RUN(a_transport_belongs_to_one_server_until_that_closes);
 	RUN(a_port_that_does_not_open_is_reported_at_once);
 	RUN(wrong_arguments_are_refused);
 	RUN(the_reserved_units_need_a_setting);

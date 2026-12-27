@@ -414,23 +414,43 @@ static void a_second_open_is_refused_and_the_client_goes_on(void)
 	(void)close(listener);
 }
 
-/* A transport serves one client. Another one must not take the connection away. */
+/* A transport serves one client. Another one must not take the connection away, and its close must
+ * not end it. */
+static void check_that_others_are_refused(void)
+{
+	const struct omnimodbus_client_settings settings[] = {{0}, {.reconnect = true}};
+
+	for (unsigned int i = 0U; i < 2U; i++) {
+		struct omnimodbus_client other = {0};
+
+		CHECK_INT(omnimodbus_client_open(&other, &tcp.transport, &settings[i]),
+			  OMNIMODBUS_ERROR_ARGUMENT);
+		omnimodbus_client_close(&other);
+	}
+}
+
 static void a_second_client_on_an_open_transport_gets_an_error(void)
 {
-	struct omnimodbus_client other = {0};
 	uint16_t port = 0U;
 	int listener = loopback_listen(AF_INET, &port, 4);
 	int before = lowest_free_descriptor();
 	int peer = -1;
 
-	open_client("127.0.0.1", port, NULL);
+	open_client("127.0.0.1", port,
+		    &(const struct omnimodbus_client_settings){.reconnect = true});
+	CHECK(tcp.connecting);
+	check_that_others_are_refused();
 	exchange(listener, &peer, 1);
-	CHECK_INT(omnimodbus_client_open(&other, &tcp.transport, NULL), OMNIMODBUS_ERROR_ARGUMENT);
-	CHECK_INT(omnimodbus_client_open(
-			  &other, &tcp.transport,
-			  &(const struct omnimodbus_client_settings){.reconnect = true}),
-		  OMNIMODBUS_ERROR_ARGUMENT);
+	check_that_others_are_refused();
 	exchange(listener, &peer, 2);
+	/* Lost, and not connected again yet. */
+	start_read(3);
+	CHECK_INT(run_until(peer), OMNIMODBUS_PENDING);
+	(void)close(peer);
+	peer = -1;
+	CHECK_INT(run_until(-1), OMNIMODBUS_ERROR_CLOSED);
+	check_that_others_are_refused();
+	exchange(listener, &peer, 4);
 	omnimodbus_client_close(&client);
 	(void)close(peer);
 	CHECK_INT(lowest_free_descriptor(), before);

@@ -151,7 +151,8 @@ struct omnimodbus_server {
 
 /* Starts to listen, or opens the serial port, and never waits. The server must be zero-initialised or
  * closed. The settings are copied; what they point to, and the transport, must stay in place until
- * omnimodbus_server_close(). A transport serves one server.
+ * omnimodbus_server_close(). Until then, the transport serves only this server, also when the port is
+ * lost.
  *
  * Returns OMNIMODBUS_OK; OMNIMODBUS_ERROR_ARGUMENT, also when the transport is that of a TCP client
  * or has fewer channels than the server has connections, or when the unit for a serial line is not
@@ -159,7 +160,7 @@ struct omnimodbus_server {
  * is no such serial port, or when there are more entries than the system lets one call of poll()
  * take; see omnimodbus_transport.system_error. OMNIMODBUS_ERROR_NOT_SUPPORTED: the driver of the
  * serial port cannot do what its settings ask for. After an error the server is closed, with one
- * exception: if it, or another server on this transport, is open already, the result is
+ * exception: if it is open already, or the transport serves another server or a master, the result is
  * OMNIMODBUS_ERROR_ARGUMENT and the open one goes on. */
 enum omnimodbus_result omnimodbus_server_open(struct omnimodbus_server *server,
 					      struct omnimodbus_transport *transport,

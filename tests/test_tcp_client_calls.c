@@ -404,6 +404,90 @@ static void an_open_client_refuses_a_second_open_and_goes_on(void)
 	CHECK_INT(sim.closes, 1);
 }
 
+/* Neither the attempt nor the close of another client may touch the transport. */
+static void check_that_others_are_refused(void)
+{
+	const struct omnimodbus_client_settings settings[] = {{0}, {.reconnect = true}};
+	const unsigned int opens = sim.opens;
+	const unsigned int closes = sim.closes;
+	const unsigned int events = sim.events;
+
+	for (unsigned int i = 0U; i < 2U; i++) {
+		struct omnimodbus_client other = {0};
+
+		CHECK_INT(omnimodbus_client_open(&other, &sim.transport, &settings[i]),
+			  OMNIMODBUS_ERROR_ARGUMENT);
+		omnimodbus_client_close(&other);
+	}
+	CHECK_INT(sim.opens, opens);
+	CHECK_INT(sim.closes, closes);
+	CHECK_INT(sim.events, events);
+}
+
+/* From its open to its close, whatever happens to the connection. */
+static void a_transport_belongs_to_one_client_until_that_closes(void)
+{
+	static const struct omnimodbus_client_settings reconnect = {.reconnect = true};
+	struct omnimodbus_client other = {0};
+	uint16_t value = 0;
+
+	for (unsigned int serial = 0U; serial < 2U; serial++) {
+		for (unsigned int again = 0U; again < 2U; again++) {
+			if (serial != 0U) {
+				sim_init_line(&sim);
+			} else {
+				sim_init(&sim);
+			}
+			client = (struct omnimodbus_client){0};
+			/* The connection is not there yet. */
+			sim.script[0].delay_us = 5000U;
+			CHECK_INT(omnimodbus_client_open(&client, &sim.transport,
+							 again != 0U ? &reconnect : NULL),
+				  OMNIMODBUS_OK);
+			CHECK(sim.opening);
+			check_that_others_are_refused();
+			/* It is there and then lost. */
+			sim.closed_us = sim.now_us + 6000U;
+			sim.script[1].result = OMNIMODBUS_ERROR_SYSTEM;
+			CHECK(omnimodbus_read_holding_registers(&client, UNIT, 0, 1, &value) !=
+			      OMNIMODBUS_OK);
+			CHECK_INT(sim.closes, 1);
+			check_that_others_are_refused();
+			(void)omnimodbus_read_holding_registers(&client, UNIT, 0, 1, &value);
+			CHECK(again != 0U ? sim.opens > 1U : sim.opens == 1U);
+			check_that_others_are_refused();
+			omnimodbus_client_close(&client);
+			sim.script[1].result = OMNIMODBUS_OK;
+			CHECK_INT(omnimodbus_client_open(&other, &sim.transport, NULL),
+				  OMNIMODBUS_OK);
+			omnimodbus_client_close(&other);
+		}
+	}
+}
+
+static void a_client_that_does_not_open_leaves_the_transport_to_others(void)
+{
+	struct omnimodbus_client other = {0};
+
+	sim_init(&sim);
+	client = (struct omnimodbus_client){0};
+	sim.script[0].result = OMNIMODBUS_ERROR_SYSTEM;
+	CHECK_INT(omnimodbus_client_open(&client, &sim.transport, NULL), OMNIMODBUS_ERROR_SYSTEM);
+	CHECK_INT(omnimodbus_client_open(&other, &sim.transport, NULL), OMNIMODBUS_OK);
+	check_that_others_are_refused();
+	omnimodbus_client_close(&other);
+
+	/* With reconnect, it is open and tries again. */
+	sim_init(&sim);
+	sim.script[0].result = OMNIMODBUS_ERROR_SYSTEM;
+	CHECK_INT(omnimodbus_client_open(&client, &sim.transport,
+					 &(const struct omnimodbus_client_settings){
+						 .reconnect = true}),
+		  OMNIMODBUS_OK);
+	check_that_others_are_refused();
+	omnimodbus_client_close(&client);
+}
+
 int main(void)
 {
 	RUN(reads_bits);
@@ -421,5 +505,7 @@ int main(void)
 	RUN(a_client_that_is_not_open_refuses_calls);
 	RUN(a_closed_client_can_be_opened_again);
 	RUN(an_open_client_refuses_a_second_open_and_goes_on);
+	RUN(a_transport_belongs_to_one_client_until_that_closes);
+	RUN(a_client_that_does_not_open_leaves_the_transport_to_others);
 	return check_result();
 }

@@ -499,6 +499,20 @@ static void a_line_that_ignores_the_baud_rate_needs_the_setting(void)
 	}
 }
 
+/* A transport serves one client, also while its port is gone. */
+static void check_that_others_are_refused(void)
+{
+	const struct omnimodbus_client_settings settings[] = {{0}, {.reconnect = true}};
+
+	for (unsigned int i = 0U; i < 2U; i++) {
+		struct omnimodbus_client other = {0};
+
+		CHECK_INT(omnimodbus_client_open(&other, &serial.transport, &settings[i]),
+			  OMNIMODBUS_ERROR_ARGUMENT);
+		omnimodbus_client_close(&other);
+	}
+}
+
 /* As when a USB adapter is pulled out, and put in again under the same name. */
 static void a_port_that_is_gone_is_opened_again(void)
 {
@@ -515,6 +529,7 @@ static void a_port_that_is_gone_is_opened_again(void)
 					 &(const struct omnimodbus_client_settings){
 						 .reconnect = true, .reply_ms = 50}),
 		  OMNIMODBUS_OK);
+	check_that_others_are_refused();
 	listener = start_listener();
 	CHECK_INT(read_one(1), OMNIMODBUS_ERROR_TIMEOUT);
 	stop_listener(listener);
@@ -524,6 +539,7 @@ static void a_port_that_is_gone_is_opened_again(void)
 	CHECK_INT(serial.transport.system_error, ENOENT);
 	pty_open(&pty);
 	pty_require(symlink(pty.name, link) == 0, "symlink");
+	check_that_others_are_refused();
 	listener = start_listener();
 	CHECK_INT(omnimodbus_write_register(&client, 0, 1, 1), OMNIMODBUS_OK);
 	stop_listener(listener);

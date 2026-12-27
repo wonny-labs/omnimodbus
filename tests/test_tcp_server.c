@@ -950,6 +950,40 @@ static void close_ends_all_connections_and_allows_a_new_start(void)
 	omnimodbus_server_close(&server);
 }
 
+static void check_that_others_are_refused(void)
+{
+	const struct omnimodbus_server_settings settings = {.callbacks =
+								    &omnimodbus_table_callbacks,
+							    .context = &tables,
+							    .connections = connections,
+							    .connection_count = 2};
+	struct omnimodbus_server other = {0};
+
+	CHECK_INT(omnimodbus_server_open(&other, &sim.transport, &settings),
+		  OMNIMODBUS_ERROR_ARGUMENT);
+	omnimodbus_server_close(&other);
+}
+
+/* Another server on the transport must not take the clients and connections of this one. */
+static void a_transport_belongs_to_one_server_until_that_closes(void)
+{
+	begin(2, NULL);
+	connect_peers(1);
+	check_that_others_are_refused();
+	ask(&sim.peers[0], 1, 1);
+	run_for(0);
+	CHECK(has_reply(&sim.peers[0], 1, 1));
+	CHECK(sim.listening);
+	/* Its listener has failed, but it is not closed. */
+	sim.accept_error = OMNIMODBUS_ERROR_SYSTEM;
+	sim.peers[1].arrives_us = sim.now_us;
+	CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_ERROR_SYSTEM);
+	check_that_others_are_refused();
+	omnimodbus_server_close(&server);
+	begin(1, NULL);
+	omnimodbus_server_close(&server);
+}
+
 /* A listener that needs time, as the interface allows. */
 static void a_listener_that_opens_slowly_is_waited_for(void)
 {
@@ -966,6 +1000,8 @@ static void a_listener_that_opens_slowly_is_waited_for(void)
 	CHECK_INT(omnimodbus_server_step(&server), OMNIMODBUS_OK);
 	CHECK(sim.listener_events != 0U);
 	CHECK_INT(sim.accepts, 0);
+	check_that_others_are_refused();
+	CHECK(sim.listener_events != 0U);
 	sim.open_result = OMNIMODBUS_OK;
 	CHECK_INT(connect_peer(0)->state, SIM_CONNECTED);
 	omnimodbus_server_close(&server);
@@ -1034,6 +1070,7 @@ int main(void)
 	RUN(wrong_arguments_are_refused);
 	RUN(a_server_that_is_not_open_does_nothing);
 	RUN(close_ends_all_connections_and_allows_a_new_start);
+	RUN(a_transport_belongs_to_one_server_until_that_closes);
 	RUN(a_listener_that_opens_slowly_is_waited_for);
 	RUN(run_waits_for_something_to_do_and_not_longer);
 	RUN(a_connection_fits_into_one_kibibyte);

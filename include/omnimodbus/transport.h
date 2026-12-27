@@ -120,6 +120,7 @@ struct omnimodbus_transport {
 	/* RTU: the longest delay that the system adds inside a frame, and at least silence_us. */
 	uint32_t piece_gap_us;
 	bool local_echo;  /* RTU: the line returns the sent bytes */
+	bool in_use;      /* private: a client or server has it open and has not closed it yet */
 	int system_error; /* errno value behind the last OMNIMODBUS_ERROR_SYSTEM */
 	/* When the transport itself needs the next step of the client or server at the latest, for
 	 * example to switch the direction of a line. 0: never. The transport may change it in every
