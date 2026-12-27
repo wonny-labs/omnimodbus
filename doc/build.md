@@ -1,6 +1,6 @@
 # Add OmniModbus to a build
 
-For a developer whose own program is to use the library, on Linux with CMake or on Zephyr. There is no package to install: the build of your program compiles the library.
+For a developer whose own program is to use the library, on Linux with CMake or on Zephyr. The usual way is to let the build of your program compile the library. On Linux, you can also install it once and use it in several programs.
 
 ## CMake
 
@@ -10,6 +10,34 @@ Put the library in a folder of your project. Add the folder and link the target.
 add_subdirectory(omnimodbus)
 target_link_libraries(my_program PRIVATE omnimodbus::omnimodbus)
 ```
+
+### Install it instead
+
+In the folder of the library, choose where to install it. This needs no root if the folder is yours:
+
+```sh
+cmake -S . -B build-install -DCMAKE_BUILD_TYPE=Release \
+      -DOMNIMODBUS_BUILD_TESTS=OFF -DOMNIMODBUS_BUILD_EXAMPLES=OFF
+cmake --build build-install
+cmake --install build-install --prefix "$HOME/omnimodbus"
+```
+
+This installs the static library, the headers and a CMake package. In your `CMakeLists.txt`, find the package in place of `add_subdirectory()`:
+
+```cmake
+find_package(omnimodbus 0.2 REQUIRED)
+target_link_libraries(my_program PRIVATE omnimodbus::omnimodbus)
+```
+
+Then tell CMake where the package is, unless it is in a usual place such as `/usr/local`:
+
+```sh
+cmake -S . -B build -DCMAKE_PREFIX_PATH="$HOME/omnimodbus"
+```
+
+- **Version:** a package of 0.2 serves only programs that ask for 0.2, because another 0.x version can change the calls.
+- **Parts left out:** an installed library has only the parts that [its own build](#leave-parts-out) had.
+- **As a subdirectory,** the library adds nothing to what your project installs. To install it with your project, set `-DOMNIMODBUS_INSTALL=ON`.
 
 ## Zephyr
 
