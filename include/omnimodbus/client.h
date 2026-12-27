@@ -119,7 +119,8 @@ struct omnimodbus_client {
  * Any other: the port or the connection failed at once, for example OMNIMODBUS_ERROR_SYSTEM, see
  *     omnimodbus_transport.system_error, or OMNIMODBUS_ERROR_NOT_SUPPORTED for settings that the
  *     serial driver does not accept. The client is closed. With the setting reconnect, the result is
- *     OMNIMODBUS_OK instead of these: the first request tries again and reports the failure. */
+ *     OMNIMODBUS_OK instead of these, also for an error that lasts, such as a setting that the driver
+ *     does not accept: each request then tries again and reports the failure. */
 enum omnimodbus_result omnimodbus_client_open(struct omnimodbus_client *client,
 					      struct omnimodbus_transport *transport,
 					      const struct omnimodbus_client_settings *settings);
@@ -139,9 +140,12 @@ void omnimodbus_client_close(struct omnimodbus_client *client);
  * Results:
  *
  * OMNIMODBUS_OK: done. A read has filled the whole array; otherwise the array is unchanged.
- * 1 to 0xFF: the exception of the server. A write was not carried out, with two exceptions (APS 7):
- *     after OMNIMODBUS_ACKNOWLEDGE the server is still working on it, and after
- *     OMNIMODBUS_GATEWAY_TARGET_FAILED only the reply of the device may be missing.
+ * 1 to 0xFF: the exception of the server. For the codes that APS 7 defines, those with a name in pdu.h,
+ *     a write was not carried out, except for three: with OMNIMODBUS_SERVER_DEVICE_FAILURE, the
+ *     server failed while it worked on the request and may have done a part of it; with
+ *     OMNIMODBUS_ACKNOWLEDGE, it is still working on it; with OMNIMODBUS_GATEWAY_TARGET_FAILED, only
+ *     the reply of the device may be missing. For any other code, only the manual of the device tells;
+ *     read the value back before you write it again.
  * OMNIMODBUS_ERROR_ARGUMENT, OMNIMODBUS_ERROR_BUSY: nothing was sent. The quantity, the address
  *     range or the unit is not valid, a pointer is NULL, or the client is not open; or a request
  *     started with omnimodbus_client_start() is still open.

@@ -689,7 +689,7 @@ static void a_retry_needs_a_connection_and_a_request_connects_once(void)
 
 /* Late steps (TCP-4) */
 
-/* How many messages that are no reply to the request one step reads past. */
+/* How many messages one step takes while it looks for the reply. */
 #define PASSED_MAX 16U
 
 /* Leaves the request for register 0x22 open, with so many late replies to an earlier one in the

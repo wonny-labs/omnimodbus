@@ -42,7 +42,7 @@ int main(void)
 
 [`examples/rtu_master`](../examples/rtu_master) is a whole program with a command line.
 
-- **Line settings:** all devices on a line need the same. The defaults are those of the specification: 19200 baud, even parity, 1 stop bit. If the driver cannot do what you set, `omnimodbus_client_open()` returns `OMNIMODBUS_ERROR_NOT_SUPPORTED`.
+- **Line settings:** all devices on a line need the same. The defaults are those of the specification: 19200 baud, even parity, 1 stop bit. If the driver cannot do what you set, `omnimodbus_client_open()` returns `OMNIMODBUS_ERROR_NOT_SUPPORTED`. With the setting [`reconnect`](errors.md#connect-again), it returns `OMNIMODBUS_OK` all the same, and each request returns the error.
 - **RS-485:** `mode` says who switches the transceiver between sending and receiving. See [Which mode for RS-485](#which-mode-for-rs-485).
 - **Unit:** 1 to 247. A write to unit 0, `OMNIMODBUS_RTU_BROADCAST`, goes to all slaves. None of them replies, so `OMNIMODBUS_OK` then says only that it was sent. The specification reserves the units 248 to 255; if a device uses one all the same, set `unit_max` to 255 in the settings of the client.
 - **Time for the reply:** set `reply_ms` longer than the slowest device needs. RTU has no transaction identifier, so a reply that comes later can pass for the reply to the next request. It must also be longer than both RTS delays together.
@@ -121,7 +121,7 @@ On Zephyr, the library switches with GPIOs in the default mode; see [Zephyr](zep
 A wrong mode shows like this:
 
 - **Every request ends with `OMNIMODBUS_ERROR_TIMEOUT`:** nobody switches the transceiver. A wrong unit or baud rate gives the same result.
-- **Opening the port returns `OMNIMODBUS_ERROR_NOT_SUPPORTED`:** the driver cannot switch. If the adapter switches by itself, use the default mode; otherwise use `OMNIMODBUS_SERIAL_RTS`.
+- **Opening the port, or with `reconnect` each request, returns `OMNIMODBUS_ERROR_NOT_SUPPORTED`:** the driver cannot switch. If the adapter switches by itself, use the default mode; otherwise use `OMNIMODBUS_SERIAL_RTS`.
 
 ## RS-485 without the help of the driver
 

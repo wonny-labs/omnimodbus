@@ -191,6 +191,10 @@ struct omnimodbus_access {
  *   any other        the client gets exception 4 (server device failure), also for an error of this
  *                    library, such as that of a client that the callback uses
  * A write callback that does not return OMNIMODBUS_OK must not have stored any part of this write.
+ * There is one exception: a callback that hands the write on to a device with a client of its own,
+ * and gets a result that leaves open whether the device carried it out, such as
+ * OMNIMODBUS_ERROR_TIMEOUT, returns OMNIMODBUS_GATEWAY_TARGET_FAILED. client.h says which results do
+ * so.
  * The data may still change for another reason, such as the first read of code 23.
  *
  * Code 22 reads, then writes. Code 23 reads, writes and reads again: the first read shows before

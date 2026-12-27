@@ -23,7 +23,7 @@
 #define SENT_AGAIN_US  1000U
 /* How often one step receives bytes that came too early; together more than the longest frame. */
 #define EARLY_ROUNDS   64U
-/* How many frames that are no reply to the open request one step reads past. */
+/* How many frames one step takes while it looks for the reply to the open request. */
 #define PASSED_MAX     16U
 
 #define FUNCTION_MAX           0x7FU
