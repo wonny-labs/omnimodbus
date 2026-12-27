@@ -65,11 +65,11 @@ struct omb_serial_settings {
 	enum omb_direction direction; /* OMB_DIRECTION_AUTOMATIC */
 
 	/* Only for OMB_DIRECTION_DRIVER and OMB_DIRECTION_LIBRARY. The delays are between the
-	 * switch of RTS and the first bit, and between the last bit and the switch back: 0 keeps those
-	 * that the driver has. A driver that shortens a delay is not supported, because the end of a
-	 * request could be cut off. With OMB_DIRECTION_LIBRARY, 0 is no delay, and a delay can take
-	 * some milliseconds more. If the driver cannot tell when the transmitter is empty, as with
-	 * some USB adapters, set rts_after_ms so that the last characters are not cut off. */
+	 * switch of RTS and the first bit, and between the last bit and the switch back: 0 keeps
+	 * those that the driver has. A driver that shortens a delay is not supported, because the
+	 * end of a request could be cut off. With OMB_DIRECTION_LIBRARY, 0 is no delay, and a delay
+	 * can take some milliseconds more. If the driver cannot tell when the transmitter is empty,
+	 * as with some USB adapters, set rts_after_ms so that the last characters are not cut off. */
 	enum omb_rts_level rts_on_send;
 	uint32_t rts_before_ms;
 	uint32_t rts_after_ms;

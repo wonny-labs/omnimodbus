@@ -23,6 +23,7 @@
 #include <stdint.h>
 
 #include <omnimodbus/pdu.h>
+#include <omnimodbus/rtu_frame.h>
 #include <omnimodbus/tcp_frame.h>
 #include <omnimodbus/transport.h>
 
@@ -68,6 +69,12 @@ struct omb_client_settings {
 	void *trace_context;
 };
 
+/* What the client has received of a message. The members are private. */
+union omb_client_input {
+	struct omb_tcp_decoder decoder;  /* TCP */
+	uint8_t line[OMB_RTU_FRAME_MAX]; /* serial line */
+};
+
 /* The members are private. */
 struct omb_client {
 	struct omb_transport *transport; /* NULL: not open */
@@ -75,8 +82,7 @@ struct omb_client {
 	int connection;
 	int phase;
 
-	uint8_t frame[OMB_TCP_FRAME_MAX]; /* the open request, for TCP or for a serial
-	                                          * line */
+	uint8_t frame[OMB_TCP_FRAME_MAX]; /* the open request, for TCP or for a serial line */
 	size_t frame_length;
 	size_t pdu_length;
 	size_t sent;
@@ -89,8 +95,9 @@ struct omb_client {
 	uint8_t *reply;
 	size_t *reply_length;
 
-	struct omb_tcp_decoder decoder; /* a serial line uses only its buffer and length */
-	bool in_message; /* the decoder holds the first part of a frame */
+	union omb_client_input input;
+	size_t line_length; /* bytes in input.line */
+	bool in_message; /* input holds the first part of a frame */
 	uint64_t message_start_us;
 	uint64_t last_byte_us; /* serial line: also an own one, or when the port opened */
 	uint64_t reply_deadline_us;

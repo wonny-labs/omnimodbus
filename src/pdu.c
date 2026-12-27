@@ -298,7 +298,7 @@ struct exchange {
 	size_t reply_length;
 };
 
-/* What the client gets for the result that a callback returned. An exception has one byte for it. */
+/* What the client gets for the result of a callback. An exception code has one byte. */
 static enum omb_result callback_result(enum omb_result result)
 {
 	return (unsigned int)result <= UINT8_MAX ? result : OMB_SERVER_DEVICE_FAILURE;

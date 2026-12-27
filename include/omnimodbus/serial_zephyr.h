@@ -51,8 +51,8 @@ struct omb_serial_settings {
 	/* The pins of an RS-485 transceiver, for example from GPIO_DT_SPEC_GET(); without a port, there
 	 * is no such pin. Only for OMB_DIRECTION_AUTOMATIC. The driver enable (DE) is active while
 	 * the port sends, and the receiver enable (RE) while it does not. RE of most transceivers
-	 * needs GPIO_ACTIVE_LOW in the devicetree. The pins are set in interrupts, so a GPIO expander on I2C
-	 * or SPI does not work.
+	 * needs GPIO_ACTIVE_LOW in the devicetree. The pins are set in interrupts, so a GPIO
+	 * expander on I2C or SPI does not work.
 	 *
 	 * The port stops sending when uart_irq_tx_complete() of the driver says that all has left. If
 	 * a driver says so too early, the last character is cut. For a driver without this function,

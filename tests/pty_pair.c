@@ -84,8 +84,8 @@ int main(int argc, char **argv)
 		struct pollfd entries[] = {{.fd = a.line, .events = POLLIN},
 					   {.fd = b.line, .events = POLLIN}};
 
-		/* A real port forgets that it was in exclusive use when a program is killed. This one
-		 * would not, because it stays open here, and nobody could start the program again. */
+		/* A real port is free again when a program was killed. This one would stay in
+		 * exclusive use, because it is open here too, and no program could use it again. */
 		(void)ioctl(a.device, TIOCNXCL);
 		(void)ioctl(b.device, TIOCNXCL);
 		if (poll(entries, 2, 20) <= 0) {

@@ -9,6 +9,7 @@
  * wait in the system. The index of a connection is its channel. A serial line is one connection, and
  * the functions with "line" in their name serve it.
  */
+#include "times.h"
 #include <omnimodbus/server.h>
 
 #include <string.h>
@@ -33,7 +34,7 @@ enum phase {
 	FREE, /* no client, or the serial port is closed */
 	RECEIVING,
 	REPLYING,
-	LEAVING, /* serial line: the driver has the whole reply and still sends it */
+	DRAINING, /* serial line: the driver has the whole reply and still sends it */
 	ECHOING, /* serial line: the line returns the reply */
 };
 
@@ -43,21 +44,6 @@ enum phase {
 static uint64_t now_us(const struct omb_server *server)
 {
 	return server->transport->ops->now_us(server->transport->context);
-}
-
-static uint64_t after(uint64_t start_us, uint32_t ms, uint32_t default_ms)
-{
-	return start_us + (uint64_t)(ms != 0U ? ms : default_ms) * 1000U;
-}
-
-static uint64_t earlier(uint64_t a_us, uint64_t b_us)
-{
-	return a_us < b_us ? a_us : b_us;
-}
-
-static uint64_t later(uint64_t a_us, uint64_t b_us)
-{
-	return a_us > b_us ? a_us : b_us;
 }
 
 static bool is_serial(const struct omb_transport *transport)
@@ -384,8 +370,8 @@ static enum omb_result end_line(const struct omb_server *server,
 
 /* Drops the received bytes, and everything up to the next pause, because nobody knows where the next
  * frame starts. */
-static void lose_step(const struct omb_server *server, enum omb_result reason,
-		      size_t length)
+static void drop_until_pause(const struct omb_server *server, enum omb_result reason,
+			     size_t length)
 {
 	struct omb_server_connection *connection = &server->settings.connections[LINE];
 
@@ -458,7 +444,7 @@ static void take_frames(const struct omb_server *server, enum omb_rtu_line line)
 		/* The next byte starts a new frame. */
 		trace_line(server, result, used);
 	} else {
-		lose_step(server, result, used);
+		drop_until_pause(server, result, used);
 		return;
 	}
 	connection->line_length -= used;
@@ -544,9 +530,9 @@ static enum omb_result step_receiving_line(const struct omb_server *server)
 		}
 		connection->line_length += received.count;
 		if (connection->out_of_step) {
-			lose_step(server, OMB_ERROR_CHECKSUM, connection->line_length);
+			drop_until_pause(server, OMB_ERROR_CHECKSUM, connection->line_length);
 		} else if (received.damaged) {
-			lose_step(server, OMB_ERROR_LINE, connection->line_length);
+			drop_until_pause(server, OMB_ERROR_LINE, connection->line_length);
 		} else {
 			take_frames(server, OMB_RTU_ACTIVE);
 		}
@@ -627,7 +613,7 @@ static enum omb_result step_replying_line(const struct omb_server *server)
 	if (connection->sent == connection->reply_length) {
 		trace(server, LINE, true, OMB_OK, connection->reply,
 		      connection->reply_length);
-		connection->phase = LEAVING;
+		connection->phase = DRAINING;
 		connection->line_length = 0U;
 	}
 	return OMB_OK;
@@ -665,14 +651,14 @@ static enum omb_result take_echo(const struct omb_server *server)
 		connection->line_length += received.count;
 		if (received.damaged ||
 		    memcmp(bytes, connection->reply, connection->line_length) != 0) {
-			lose_step(server, OMB_ERROR_LINE, connection->line_length);
+			drop_until_pause(server, OMB_ERROR_LINE, connection->line_length);
 		}
 	}
 	return OMB_OK;
 }
 
 /* The echo is taken while the reply still leaves, because the port may hold less than a frame. */
-static enum omb_result step_leaving_line(const struct omb_server *server)
+static enum omb_result step_draining_line(const struct omb_server *server)
 {
 	const struct omb_transport *transport = server->transport;
 	struct omb_server_connection *connection = &server->settings.connections[LINE];
@@ -738,8 +724,8 @@ static enum omb_result step_line(const struct omb_server *server)
 	if (connection->phase == REPLYING) {
 		result = step_replying_line(server);
 	}
-	if (connection->phase == LEAVING) {
-		result = step_leaving_line(server);
+	if (connection->phase == DRAINING) {
+		result = step_draining_line(server);
 	}
 	if (connection->phase == ECHOING) {
 		result = step_echoing_line(server);
@@ -749,7 +735,7 @@ static enum omb_result step_line(const struct omb_server *server)
 	} else if (connection->phase != FREE) {
 		/* While a reply leaves, all but its echo stays in the system. */
 		want(server, LINE,
-		     connection->phase == LEAVING && !echo_is_open(server) ? 0U
+		     connection->phase == DRAINING && !echo_is_open(server) ? 0U
 									   : OMB_WANT_RECEIVE);
 	}
 	return result;
