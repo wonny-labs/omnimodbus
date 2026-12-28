@@ -125,8 +125,10 @@ On x86-64, the image build downloads SEGGER's J-Link software and so **accepts S
 
 To reach a probe from the container on Linux or WSL 2 (Windows Subsystem for Linux):
 
-1. On Windows with WSL 2, attach the probe with [usbipd-win](https://learn.microsoft.com/en-us/windows/wsl/connect-usb): `usbipd bind --busid <busid>` once as administrator, then `usbipd attach --wsl --busid <busid>`.
-2. On the Linux host or in WSL 2: `sudo cp .devcontainer/jlink/99-omnimodbus-jlink.rules /etc/udev/rules.d/`, then `sudo udevadm control --reload-rules`, and attach or plug the probe again.
+1. On Windows with WSL 2, attach the probe with [usbipd-win](https://learn.microsoft.com/en-us/windows/wsl/connect-usb): `usbipd list` shows the bus ID (SEGGER's vendor ID is 1366), `usbipd bind --busid <busid>` once as administrator, then `usbipd attach --wsl --busid <busid>`. Run `attach` again after each replug, after a firmware update of the probe and after a restart of WSL.
+2. On the Linux host or in WSL 2: `sudo cp .devcontainer/jlink/99-omnimodbus-jlink.rules /etc/udev/rules.d/`, then `sudo udevadm control --reload-rules`, and plug the probe in again. In WSL 2, run `usbipd detach` and `attach` again instead.
 3. With Docker alone, add `--group-add plugdev --device-cgroup-rule='c 189:* rmw' -v /dev/bus/usb:/dev/bus/usb` to `docker run`. `devcontainer.json` has these settings already.
+
+In WSL 2, the second step needs `systemd`: put `systemd=true` under `[boot]` in `/etc/wsl.conf`, run `wsl --shutdown` in PowerShell, and attach the probe again. Use Docker Engine inside WSL 2; the way through Docker Desktop is not verified. SEGGER says that [WSL does not fully support USB devices](https://kb.segger.com/WSL). If the probe still does not work, run J-Link on Windows, as [Windows with WSL 2](bench.md#windows-with-wsl-2) says. In the container, `lsusb -d 1366:` shows the probe and `command -v JLinkExe` the software; if the latter shows nothing, read the output of the image build.
 
 `devcontainer.json` gives the container access to the USB devices of the host, with or without a probe. On macOS, run J-Link on the Mac itself. **None of these steps was tried, with or without a board.**

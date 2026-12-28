@@ -1,6 +1,6 @@
 # Bench tests of OmniModbus
 
-For the developer who runs the library on real hardware and sends the results back. It says how to wire, build, run, check and record each test. **Part A** is TCP on a Zephyr board and needs the board, a J-Link, cables and a Mac or Linux PC. **Part B**, sections 1 to 6, is the serial line and RS-485: the bench runs of step 13 of the [design](design.md#10-tests-and-steps), for SER-1, SER-6, API-7 and QUA-9 of the [requirements](requirements.md). Each part stands alone. Owner of this page: the maintainers.
+For the developer who runs the library on real hardware and sends the results back. It says how to wire, build, run, check and record each test. **Part A** is TCP on a Zephyr board and needs the board, a J-Link, cables and a PC with macOS, Linux, or Windows with WSL 2. **Part B**, sections 1 to 6, is the serial line and RS-485: the bench runs of step 13 of the [design](design.md#10-tests-and-steps), for SER-1, SER-6, API-7 and QUA-9 of the [requirements](requirements.md). Each part stands alone. Owner of this page: the maintainers.
 
 **Status: no test on this page has been run on hardware.** Part A says for each test where its expected output comes from. For part B, these were run on macOS pseudo terminals, without parity: the T1 commands; the T9 commands; in T2, only 9600 and 115200 baud with 1 stop bit and 19200 with 2; the other unit of T3; 50 runs of the T4 loop at 115200. Nothing else of part B was run; its expected output is from the source.
 
@@ -12,7 +12,8 @@ You need:
 
 - the board, a micro-USB cable and a network cable;
 - a SEGGER J-Link with a 20-pin cable, and [SEGGER's J-Link software](https://www.segger.com/downloads/jlink/) V9.32 or later, so that a failed flashing gives a failing exit code; some older versions also [take the wrong flash type](https://kb.segger.com/NXP_i.MX_RT1060);
-- a Mac or Linux PC;
+- a Mac or Linux PC, or Windows with [WSL 2](#windows-with-wsl-2);
+- on that PC, also in WSL 2, the build tools of the [quick start](../README.md#quick-start-on-linux), and `nc`; `screen` for the console on a Mac or Linux PC;
 - a Zephyr 4.5 environment with the NXP HAL module and `ZEPHYR_BASE` set, or the [development container](build.md#development-container). With the container, run the `cmake` commands for the board in it, and all others outside. On Linux or WSL 2 with x86-64, the `JLinkExe` commands can also run in the container, which has [J-Link](build.md#j-link); this was not tried.
 
 **Everyone on the network can change the values of the example server. Use a network that you trust, and no real device.**
@@ -31,7 +32,7 @@ You need:
    cmake --build build
    ```
 
-3. **Open the console** at 115200 baud, 8 data bits, no parity, 1 stop bit. On Linux, the port is `/dev/ttyACM*`. `screen` writes what it shows to the file `screenlog.0`; Ctrl-A, then K ends it:
+3. **Open the console** at 115200 baud, 8 data bits, no parity, 1 stop bit. On Linux, the port is `/dev/ttyACM*`; on Ubuntu, you may need `sudo usermod -aG dialout $USER` first and a new login. `screen` writes what it shows to the file `screenlog.0`; Ctrl-A, then K ends it:
 
    ```sh
    ls /dev/cu.usbmodem*
@@ -66,6 +67,33 @@ You need:
    ```
 
    `ping $BOARD_IP` must get answers before you go on.
+
+#### Windows with WSL 2
+
+WSL 2 is the Windows Subsystem for Linux. **Nothing in this section was tried with this library.** Build and run the programs of the PC in WSL 2. Build for the board and flash in the [development container](build.md#development-container), which has [J-Link](build.md#j-link), so WSL 2 itself needs no J-Link software. Install Docker Engine inside WSL 2 (the way through Docker Desktop is not verified), and keep the folder of the library in the file system of WSL, not under `/mnt/c`.
+
+Set up in this order:
+
+1. **Network,** before anything else. A program on the PC can reach the board with the default network of WSL 2, which is enough for E1 to E6. For [E7](#e7-the-board-writes-and-reads), the board must reach the PC: use [mirrored networking](https://learn.microsoft.com/en-us/windows/wsl/networking#mirrored-mode-networking) (Windows 11 22H2 or later). Put `networkingMode=mirrored` under `[wsl2]` in the file `.wslconfig` in your Windows user folder, and run `wsl --shutdown`, which ends all WSL terminals and containers. Then allow the port in PowerShell, as administrator, and ask your IT department first on a company PC:
+
+   ```powershell
+   New-NetFirewallHyperVRule -Name "omnimodbus" -DisplayName "omnimodbus" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 1502
+   ```
+
+   After the test, remove the rule with `Remove-NetFirewallHyperVRule -Name "omnimodbus"` (not verified). If you cannot do all this, mark E7 and E8 "not run".
+2. **USB:** WSL 2 sees a USB device only after [usbipd-win](https://learn.microsoft.com/en-us/windows/wsl/connect-usb) passes it on. Do it for the J-Link, as [J-Link](build.md#j-link) says.
+3. **Console:** open the COM port of the board on Windows with a terminal program, at 115200 baud, and save its output in place of `screenlog.0`.
+
+**The address of the PC** is that of the Windows network adapter in the network of the board (`ipconfig`), not of `vEthernet (WSL)`. For [fixed addresses](#fixed-addresses), set 192.0.2.2 there. **Run the server of E7 in WSL 2,** not in the container: the container passes no port on.
+
+**If the J-Link does not work from WSL 2** (SEGGER says that [WSL does not fully support USB devices](https://kb.segger.com/WSL)), install SEGGER's software on Windows and give the probe back with `usbipd detach --busid <busid>`. Copy `zephyr.hex` and `flash.jlink` into one Windows folder, and change the first line of `flash.jlink` to `loadfile zephyr.hex`. In PowerShell, in that folder, run this; the folder of J-Link may have another name:
+
+```powershell
+& "C:\Program Files\SEGGER\JLink\JLink.exe" -device MIMXRT1062xxx6A -if SWD -speed 4000 -autoconnect 1 -NoGui 1 -ExitOnError 1 -CommandFile flash.jlink
+$LASTEXITCODE   # must be 0
+```
+
+To [save the flash](#save-the-flash) in this way, use `save.jlink` as the command file, and first check yourself that the folder has no `board-flash.bin`. Then check the size and the first four bytes of the file as that section says, in WSL 2 under `/mnt/c`.
 
 #### Flash with J-Link
 
@@ -105,6 +133,7 @@ The first line must be `:0200000460009A`, which sets the upper half of the addre
 
 If J-Link cannot connect:
 
+- Try a lower speed: `-speed 400`, then `-speed 100`.
 - Check that J9 and J10 are open and that the board has power.
 - The program in the flash may be the cause. Set the switches SW4 to ON-OFF-ON-OFF, without an SD card in the board, press SW7, and flash again. Then set SW4 back to OFF-OFF-ON-OFF and press SW7. This is Zephyr's advice, with the names of the EVKB.
 
@@ -225,7 +254,7 @@ After some lines, pull the network cable from the board. Wait 20 s, and put it b
 
 #### E7 The board writes and reads
 
-1. Find the address of the PC: `ipconfig getifaddr en0` on a Mac (`en0` or the port that you use), `hostname -I` on Linux.
+1. Find the address of the PC: `ipconfig getifaddr en0` on a Mac (`en0` or the port that you use), `hostname -I` on Linux. With WSL 2, see [Windows with WSL 2](#windows-with-wsl-2).
 2. Start the server on the PC. If the firewall asks, allow incoming connections:
 
    ```sh
