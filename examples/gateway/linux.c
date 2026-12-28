@@ -11,9 +11,13 @@
  *     still go to the device.
  *   - Function codes 1 to 6, 15 and 16 are forwarded. The callbacks do not see the code, so a write
  *     of one value always reaches the device as code 5 or 6, also when the client sent 15 or 16.
- *   - Codes 22 and 23 reach the device as separate reads and writes (codes 3, 6 and 16).
+ *   - Codes 22 and 23 reach the device as separate reads and writes (codes 3, 6 and 16), so they
+ *     are not one step on the device. Code 23 reads twice: a register that a read clears loses its
+ *     value, and if the second read is refused, the write stays.
  *   - No other code is forwarded, such as 7, 8, 17 or 43: the client gets exception 1.
  *   - Broadcasts (unit 0) are not forwarded, because no device would confirm them.
+ *   - When the serial port is lost, for example an adapter is unplugged, the next request gets
+ *     exception 11 and the program ends with code 1. Something else has to start it again.
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -25,9 +29,9 @@
 #include <unistd.h>
 
 #define CLIENTS 4U /* how many can be connected at the same time */
-/* How long to wait for a device. Longer than the slowest one needs, because a late reply can pass
- * for the next one. Shorter than the time limit of the TCP clients, for example 1 s, or they give up
- * before they get the exception. */
+/* How long to wait for the reply of a device, after the request left. Longer than the slowest one needs, because a late reply can pass
+ * for the next one. The time limit of the TCP clients must be longer than this plus the
+ * time of both frames on the line, or they give up before they get the answer. */
 #define REPLY_MS 500U
 
 struct arguments {

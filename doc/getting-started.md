@@ -83,7 +83,7 @@ It prints the three registers, as the TCP client does. `-P none` switches the pa
 
 `omnimodbus_pty_pair` also delays the bytes as a real line does. Other programs that join two pseudo terminals, such as `socat`, do not. The slave then answers sooner than any real slave could, and the master drops the reply. In your own master, set [`ignores_baud`](serial-line.md#master) for such a line. For the example, `-b 115200` on both sides is enough for short requests.
 
-**The same slave over TCP.** End the master, and start the gateway in its place. It passes TCP requests on to the serial line:
+**The same slave over TCP.** End a TCP server that still runs from above, and start the gateway in the third terminal. It passes TCP requests on to the serial line:
 
 ```sh
 build/examples/omnimodbus_gateway -p 1502 -P none 127.0.0.1 /dev/pts/6

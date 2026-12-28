@@ -112,6 +112,8 @@ static void other_codes_are_refused(void)
 
 int main(int argc, char **argv)
 {
+	/* Long, so that a slow or emulated computer does not give up before the gateway answers. */
+	const struct omb_client_settings settings = {.reply_ms = 5000U};
 	struct omb_tcp tcp;
 
 	if (argc != 2) {
@@ -119,7 +121,7 @@ int main(int argc, char **argv)
 	}
 	CHECK_INT(omb_tcp_client_init(&tcp, "127.0.0.1", (uint16_t)strtoul(argv[1], NULL, 10)),
 		  OMB_OK);
-	CHECK_INT(omb_client_open(&client, &tcp.transport, NULL), OMB_OK);
+	CHECK_INT(omb_client_open(&client, &tcp.transport, &settings), OMB_OK);
 	RUN(coils_come_back_and_are_no_inputs);
 	RUN(single_values_are_written);
 	RUN(codes_22_and_23_become_reads_and_writes);
