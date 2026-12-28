@@ -1,8 +1,8 @@
 # Copyright 2026 The omnimodbus authors
 # SPDX-License-Identifier: Apache-2.0
 if(UNIX)
-  foreach(name IN ITEMS tcp_client tcp_server rtu_master rtu_slave requests monitor machine
-      event_loop)
+  foreach(name IN ITEMS tcp_client tcp_server rtu_master rtu_slave requests monitor
+      own_data_server event_loop gateway)
     add_executable(omnimodbus_${name} ${name}/linux.c)
     target_link_libraries(omnimodbus_${name} PRIVATE omnimodbus)
   endforeach()

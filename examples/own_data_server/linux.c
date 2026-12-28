@@ -2,8 +2,8 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * A TCP server whose data are the variables of a program, here a simulated motor, and not arrays. The
- * server and the program share one thread and one poll() call. ../monitor reads this machine.
+ * A TCP server that offers the variables of a program, here a simulated motor, with callbacks. The
+ * server and the other work of the program share one loop. ../monitor reads this server.
  *
  *   holding register 0       speed of the motor, 0 to 3000; 0 is off
  *   input registers 0 and 1  temperature as a float, high register first (ABCD)
@@ -18,21 +18,26 @@
 #define SPEED_MAX 3000U
 #define TICK_US   100000U
 
-struct machine {
-	uint16_t speed;
-	float temperature;
-};
+/* The variables of the program. If yours are in a structure, give its address to .context of the
+ * settings; the callbacks find it in access->context. */
+static uint16_t speed;
+static float temperature = 20.0f;
 
-static enum omb_result read_registers(const struct omb_access *access,
-				      enum omb_table table, uint16_t address,
-				      uint16_t quantity, uint16_t *registers)
+/* The work of the program, ten times a second: the temperature follows the speed. */
+static void tick(void)
 {
-	const struct machine *machine = access->context;
-	uint16_t values[2] = {machine->speed};
+	temperature += (20.0f + (float)speed / 50.0f - temperature) / 10.0f;
+}
+
+static enum omb_result read_registers(const struct omb_access *access, enum omb_table table,
+				      uint16_t address, uint16_t quantity, uint16_t *registers)
+{
+	uint16_t values[2] = {speed};
 	uint32_t count = 1U;
 
+	(void)access;
 	if (table == OMB_INPUT_REGISTERS) {
-		omb_set_float(values, machine->temperature, OMB_ORDER_ABCD);
+		omb_set_float(values, temperature, OMB_ORDER_ABCD);
 		count = 2U;
 	}
 	if ((uint32_t)address + quantity > count) {
@@ -43,54 +48,43 @@ static enum omb_result read_registers(const struct omb_access *access,
 }
 
 /* Checks everything before it stores anything, because a refused write must change nothing. */
-static enum omb_result write_registers(const struct omb_access *access,
-				       uint16_t address, uint16_t quantity,
-				       const uint16_t *registers)
+static enum omb_result write_registers(const struct omb_access *access, uint16_t address,
+				       uint16_t quantity, const uint16_t *registers)
 {
-	struct machine *machine = access->context;
-
+	(void)access;
 	if (address != 0U || quantity != 1U) {
 		return OMB_ILLEGAL_DATA_ADDRESS;
 	}
 	if (registers[0] > SPEED_MAX) {
 		return OMB_ILLEGAL_DATA_VALUE;
 	}
-	machine->speed = registers[0];
+	speed = registers[0];
 	return OMB_OK;
 }
 
-static enum omb_result read_bits(const struct omb_access *access,
-				 enum omb_table table, uint16_t address,
-				 uint16_t quantity, uint8_t *bits)
+static enum omb_result read_bits(const struct omb_access *access, enum omb_table table,
+				 uint16_t address, uint16_t quantity, uint8_t *bits)
 {
-	const struct machine *machine = access->context;
-
+	(void)access;
 	if (table != OMB_DISCRETE_INPUTS) {
 		return OMB_ILLEGAL_FUNCTION;
 	}
 	if (address != 0U || quantity != 1U) {
 		return OMB_ILLEGAL_DATA_ADDRESS;
 	}
-	bits[0] = machine->speed > 0U;
+	bits[0] = speed > 0U;
 	return OMB_OK;
 }
 
+/* There is no write_coils, so a client that writes a coil gets exception 1. */
 static const struct omb_server_callbacks callbacks = {
 	.read_bits = read_bits,
 	.read_registers = read_registers,
 	.write_registers = write_registers,
 };
 
-/* The work of the program: the temperature follows the speed. */
-static void tick(struct machine *machine)
-{
-	machine->temperature +=
-		(20.0f + (float)machine->speed / 50.0f - machine->temperature) / 10.0f;
-}
-
-/* Serves the clients and calls tick() ten times a second. Returns when the server fails. */
-static enum omb_result run(struct omb_server *server, struct omb_tcp *tcp,
-			   struct machine *machine)
+/* The loop of the program. Returns when the server fails. */
+static enum omb_result run(struct omb_server *server, struct omb_tcp *tcp)
 {
 	const struct omb_transport *transport = &tcp->transport;
 	uint64_t next_tick = transport->ops->now_us(transport->context) + TICK_US;
@@ -101,15 +95,12 @@ static enum omb_result run(struct omb_server *server, struct omb_tcp *tcp,
 		omb_pollfd entries[CLIENTS + 1U];
 		size_t count = omb_tcp_poll_entries(tcp, entries, CLIENTS + 1U);
 		uint64_t until = omb_server_deadline(server);
-		uint64_t now = transport->ops->now_us(transport->context);
 
-		if (now >= next_tick) {
-			tick(machine);
+		if (transport->ops->now_us(transport->context) >= next_tick) {
+			tick();
 			next_tick += TICK_US;
 		}
-		if (until > next_tick) {
-			until = next_tick;
-		}
+		until = until < next_tick ? until : next_tick;
 		(void)poll(entries, (nfds_t)count, omb_poll_timeout(transport, until));
 	}
 	return result;
@@ -119,10 +110,8 @@ int main(int argc, char **argv)
 {
 	static struct omb_server_connection connections[CLIENTS];
 	static omb_pollfd entries[CLIENTS + 1U]; /* and one for listening */
-	struct machine machine = {.temperature = 20.0f};
 	const struct omb_server_settings settings = {
 		.callbacks = &callbacks,
-		.context = &machine,
 		.connections = connections,
 		.connection_count = CLIENTS,
 	};
@@ -149,7 +138,7 @@ int main(int argc, char **argv)
 		printf("listening on %s port %u; Ctrl-C ends it\n", argv[1],
 		       (unsigned int)omb_tcp_port(&tcp));
 		(void)fflush(stdout);
-		result = run(&server, &tcp, &machine);
+		result = run(&server, &tcp);
 	}
 	fprintf(stderr, "%s: %s\n", omb_result_text(result),
 		result == OMB_ERROR_SYSTEM ? strerror(tcp.transport.system_error) : argv[1]);

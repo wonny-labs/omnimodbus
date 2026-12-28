@@ -156,7 +156,7 @@ static enum omb_result read_registers(const struct omb_access *access,
 const struct omb_server_callbacks machine_callbacks = {.read_registers = read_registers};
 ```
 
-[`examples/machine`](../examples/machine/linux.c) is a whole program with such functions, also for a write that can be refused.
+[`examples/own_data_server`](../examples/own_data_server/linux.c) is a whole program with such functions, also for a write that can be refused.
 
 The callbacks run in the thread that calls the server, and all clients wait while one runs. These rules hold here and for [`omb_pdu_answer()`](own-connection.md#tcp-server-with-your-own-connection):
 
@@ -164,7 +164,7 @@ The callbacks run in the thread that calls the server, and all clients wait whil
 - A function code whose callback is `NULL` is answered with exception 1. Codes 22 and 23 need both `read_registers` and `write_registers`. A server that sets a callback but does not offer all of its codes checks the function code before the call.
 - A callback gets only a valid quantity and an address range inside 0 to 65535. It refuses the addresses that its own tables do not have.
 - One request is one call for the whole block, also when it writes 123 registers. Codes 22 and 23 are the exception: code 22 makes a read and a write call, and code 23 a read, a write and a second read call.
-- **A write callback that refuses must not have stored any part of the write**, because the client reads most exceptions as "nothing changed". A callback that hands the write on to another device, and does not know whether that device carried it out, returns `OMB_GATEWAY_TARGET_FAILED`. The first read of code 23 only shows that the read is allowed, before anything is written. If the second one is refused all the same, the write stays.
+- **A write callback that refuses must not have stored any part of the write**, because the client reads most exceptions as "nothing changed". A callback that hands the write on to another device, and does not know whether that device carried it out, returns `OMB_GATEWAY_TARGET_FAILED`; [`examples/gateway`](../examples/gateway/linux.c) does so. The first read of code 23 only shows that the read is allowed, before anything is written. If the second one is refused all the same, the write stays.
 - **Other function codes:** the callback `other_function` gets every code from 1 to 127 except 1 to 6, 15, 16, 17, 22 and 23. Those never reach it, also when their own callback is `NULL`. Without `other_function`, the client gets exception 1.
 
 ## Clients

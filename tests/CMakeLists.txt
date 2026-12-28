@@ -139,16 +139,16 @@ if(UNIX)
     add_test(NAME omnimodbus.example_requests
       COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_example_requests.sh
         $<TARGET_FILE:omnimodbus_tcp_server> $<TARGET_FILE:omnimodbus_requests>)
-    add_test(NAME omnimodbus.example_machine
-      COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_example_machine.sh
-        $<TARGET_FILE:omnimodbus_machine> $<TARGET_FILE:omnimodbus_monitor>
+    add_test(NAME omnimodbus.example_own_data_server
+      COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_example_own_data_server.sh
+        $<TARGET_FILE:omnimodbus_own_data_server> $<TARGET_FILE:omnimodbus_monitor>
         $<TARGET_FILE:omnimodbus_tcp_client>)
     add_test(NAME omnimodbus.example_event_loop
       COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_example_event_loop.sh
         $<TARGET_FILE:omnimodbus_tcp_server> $<TARGET_FILE:omnimodbus_event_loop>)
     set_tests_properties(omnimodbus.example_tcp_client omnimodbus.example_tcp_server
-      omnimodbus.example_requests omnimodbus.example_machine omnimodbus.example_event_loop
-      PROPERTIES TIMEOUT 60)
+      omnimodbus.example_requests omnimodbus.example_own_data_server
+      omnimodbus.example_event_loop PROPERTIES TIMEOUT 60)
   endif()
   add_executable(omnimodbus_rtu_peer rtu_peer.c)
   target_link_libraries(omnimodbus_rtu_peer PRIVATE omnimodbus)
@@ -166,7 +166,15 @@ if(UNIX)
       COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_example_rtu_slave.sh
         $<TARGET_FILE:omnimodbus_pty_pair> $<TARGET_FILE:omnimodbus_rtu_slave>
         $<TARGET_FILE:omnimodbus_rtu_master>)
-    set_tests_properties(omnimodbus.example_rtu_slave PROPERTIES TIMEOUT 120)
+    add_executable(omnimodbus_gateway_client gateway_client.c)
+    target_link_libraries(omnimodbus_gateway_client PRIVATE omnimodbus)
+    add_test(NAME omnimodbus.example_gateway
+      COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_example_gateway.sh
+        $<TARGET_FILE:omnimodbus_pty_pair> $<TARGET_FILE:omnimodbus_rtu_slave>
+        $<TARGET_FILE:omnimodbus_gateway> $<TARGET_FILE:omnimodbus_tcp_client>
+        $<TARGET_FILE:omnimodbus_gateway_client>)
+    set_tests_properties(omnimodbus.example_rtu_slave omnimodbus.example_gateway
+      PROPERTIES TIMEOUT 120)
   endif()
 
   # Client and server of this library against each other, over TCP and over a serial line.

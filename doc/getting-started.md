@@ -31,10 +31,10 @@ server ID: exception 1: illegal function
 function code 43: exception 1: illegal function
 ```
 
-**A device that comes and goes.** End the server, and start a simulated machine in its place:
+**A device that comes and goes.** End the server, and start one with a simulated motor in its place:
 
 ```sh
-build/examples/omnimodbus_machine 127.0.0.1 1502
+build/examples/omnimodbus_own_data_server 127.0.0.1 1502
 ```
 
 Read it once a second in a second terminal:
@@ -49,9 +49,9 @@ It prints `20.0 degrees, motor off`. Set the speed of the motor in a third termi
 build/examples/omnimodbus_tcp_client -p 1502 127.0.0.1 1500
 ```
 
-Now end the machine and start it again. The monitor reports the lost connection and goes on by itself. With `-v` in front of the address, it shows each frame.
+Now end this server and start it again. The monitor reports the lost connection and goes on by itself. With `-v` in front of the address, it shows each frame.
 
-**A client that does other work while it waits.** With a server or the machine running, this client reads register 0 once a second. It also shows each line that you type, at once, even if the server does not answer:
+**A client that does other work while it waits.** With one of the two servers running, this client reads register 0 once a second. It also shows each line that you type, at once, even if the server does not answer:
 
 ```sh
 build/examples/omnimodbus_event_loop 127.0.0.1 1502 0
@@ -82,6 +82,20 @@ build/examples/omnimodbus_rtu_master -P none -a 10 /dev/pts/6 11 22 33
 It prints the three registers, as the TCP client does. `-P none` switches the parity off, because pseudo terminals of Linux have none.
 
 `omnimodbus_pty_pair` also delays the bytes as a real line does. Other programs that join two pseudo terminals, such as `socat`, do not. The slave then answers sooner than any real slave could, and the master drops the reply. In your own master, set [`ignores_baud`](serial-line.md#master) for such a line. For the example, `-b 115200` on both sides is enough for short requests.
+
+**The same slave over TCP.** End the master, and start the gateway in its place. It passes TCP requests on to the serial line:
+
+```sh
+build/examples/omnimodbus_gateway -p 1502 -P none 127.0.0.1 /dev/pts/6
+```
+
+In a fourth terminal, give the unit of the slave, because a gateway can have several devices behind it:
+
+```sh
+build/examples/omnimodbus_tcp_client -p 1502 -u 1 -a 10 127.0.0.1 11 22 33
+```
+
+The top of its [source](../examples/gateway/linux.c) says what it forwards. While one request waits for the serial line, all TCP clients wait.
 
 ## A real serial port
 

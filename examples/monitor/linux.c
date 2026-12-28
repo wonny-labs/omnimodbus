@@ -4,7 +4,7 @@
  *
  * A TCP client that reads a device once a second and goes on when the device is away for a while: time
  * limits, connecting again, what to do after an error, and a trace of the frames. The device is
- * ../machine.
+ * ../own_data_server.
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -104,8 +104,8 @@ int main(int argc, char **argv)
 	}
 	if (argc != 4 || !get_number(argv[2], 1, &port) || !get_number(argv[3], 0, &count)) {
 		fprintf(stderr,
-			"usage: omnimodbus_monitor [-v] host port count\nReads the machine example "
-			"once a second, count times; 0 means until it is\ninterrupted. -v shows each "
+			"usage: omnimodbus_monitor [-v] host port count\nReads the example own_data_server "
+			"once a second, count times; 0 means until\nit is interrupted. -v shows each "
 			"frame.\n");
 		return 2;
 	}
