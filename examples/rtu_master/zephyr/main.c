@@ -3,8 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * The master of a Modbus RTU line on Zephyr: writes one holding register, if a value is configured, and
- * reads some. The Modbus part is in ../../tcp_client/client.c, and the line in
- * ../../rtu_slave/zephyr/line.h.
+ * reads some. The requests are in ../client.c, and the line in ../../rtu_slave/zephyr/line.h.
  */
 #include "client.h"
 #include "line.h"

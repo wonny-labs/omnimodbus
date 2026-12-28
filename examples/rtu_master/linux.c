@@ -3,12 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * A Modbus RTU master for the command line: writes and reads holding registers over a serial port.
- * The Modbus part is that of the TCP client example, ../tcp_client/client.c; this file has the
- * command line and sets up the port.
+ * The requests are in client.c; this file has the command line and sets up the port.
  */
 #define _POSIX_C_SOURCE 200809L
 
-#include "../tcp_client/client.h"
+#include "client.h"
 #include <errno.h>
 #include <omnimodbus/rtu_frame.h>
 #include <omnimodbus/serial_linux.h>

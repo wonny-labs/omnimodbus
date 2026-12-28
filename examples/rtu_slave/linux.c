@@ -2,12 +2,12 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * A Modbus RTU slave for the command line. The Modbus part is that of the TCP server example,
- * ../tcp_server/server.c; this file has the command line and sets up the port.
+ * A Modbus RTU slave for the command line. The data and the server are in server.c; this file
+ * has the command line and sets up the port.
  */
 #define _POSIX_C_SOURCE 200809L
 
-#include "../tcp_server/server.h"
+#include "server.h"
 #include <errno.h>
 #include <omnimodbus/rtu_frame.h>
 #include <omnimodbus/serial_linux.h>

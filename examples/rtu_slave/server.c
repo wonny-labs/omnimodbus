@@ -2,7 +2,7 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * The Modbus part of the server examples, on TCP and as a slave on a serial line.
+ * The data and the server of the slave, for Linux and for Zephyr.
  */
 #include "server.h"
 
@@ -20,7 +20,7 @@ static struct omb_tables tables = {
 	.holding_registers = {holding_registers, 0, COUNT},
 	.input_registers = {input_registers, 0, COUNT},
 };
-static struct omb_server_connection connections[CLIENTS];
+static struct omb_server_connection connection; /* one, because there is one line */
 
 enum omb_result open_server(struct omb_server *server,
 			    struct omb_transport *transport, uint8_t unit)
@@ -28,8 +28,8 @@ enum omb_result open_server(struct omb_server *server,
 	const struct omb_server_settings settings = {
 		.callbacks = &omb_table_callbacks,
 		.context = &tables,
-		.connections = connections,
-		.connection_count = CLIENTS,
+		.connections = &connection,
+		.connection_count = 1,
 		.unit = unit,
 	};
 

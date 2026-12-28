@@ -51,6 +51,14 @@ build/examples/omnimodbus_tcp_client -p 1502 127.0.0.1 1500
 
 Now end the machine and start it again. The monitor reports the lost connection and goes on by itself. With `-v` in front of the address, it shows each frame.
 
+**A client that does other work while it waits.** With a server or the machine running, this client reads register 0 once a second. It also shows each line that you type, at once, even if the server does not answer:
+
+```sh
+build/examples/omnimodbus_event_loop 127.0.0.1 1502 0
+```
+
+[Your own event loop](event-loop.md#your-own-event-loop) explains how.
+
 ## A serial line without hardware
 
 Two pseudo terminals, which are serial ports inside the system, take the place of a cable. Use three terminals. The program in the first one is the line:

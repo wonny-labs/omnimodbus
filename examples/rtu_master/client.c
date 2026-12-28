@@ -2,7 +2,7 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * The Modbus part of the client example.
+ * The requests of the master, for Linux and for Zephyr.
  */
 #include "client.h"
 

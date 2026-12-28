@@ -2,8 +2,8 @@
  * Copyright 2026 The omnimodbus authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * A slave of a Modbus RTU line on Zephyr. The Modbus part is in ../../tcp_server/server.c, and the line
- * in line.h.
+ * A slave of a Modbus RTU line on Zephyr. The data and the server are in ../server.c, and the
+ * line in line.h.
  */
 #include "line.h"
 #include "server.h"
