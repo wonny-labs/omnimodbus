@@ -85,7 +85,7 @@ int main(int argc, char **argv)
 	return 1;
 }
 
-/* The rest has nothing to do with Modbus. */
+/* The rest is only the command line. */
 
 static int print_usage(const char *program)
 {

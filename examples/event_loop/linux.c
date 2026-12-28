@@ -31,6 +31,7 @@ static bool take_input(bool in_request)
 		line[length - 1] = '\0';
 	}
 	printf("input%s: %s\n", in_request ? " during a request" : "", line);
+	(void)fflush(stdout); /* before an error on stderr, also into a pipe */
 	return true;
 }
 

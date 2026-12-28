@@ -72,7 +72,7 @@ int main(int argc, char **argv)
 	return 0;
 }
 
-/* The rest has nothing to do with Modbus. */
+/* The rest is only the command line. */
 
 #define USAGE                                                                                      \
 	"usage: %s [-p port] [-u unit] [-a address] [-n quantity] host [value...]\n"               \
