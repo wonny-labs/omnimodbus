@@ -26,74 +26,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Temporary branch, not for main: one build with J-Link, which accepts SEGGER's terms of use
+  # (owner's approval, 2026-12-28). Nothing of the image is kept or uploaded.
   container:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Build the image
-        run: docker build --build-arg OMB_JLINK=0 -t omnimodbus-dev -f .devcontainer/Dockerfile .
+      - name: Build the image with J-Link
+        run: docker build --progress=plain --build-arg OMB_JLINK=1 -t omnimodbus-dev -f .devcontainer/Dockerfile .
 
       - name: Size of the image
         run: docker image inspect --format '{{.Size}} bytes' omnimodbus-dev
 
-      # The command of doc/build.md, without a terminal
-      - name: A command that runs in the container
+      - name: J-Link starts
         run: |
-          cat > "$RUNNER_TEMP/in-container" <<'EOF'
-          #!/bin/sh
-          exec docker run --rm --user "$(id -u):$(id -g)" \
-            -v "$PWD:/omnimodbus" -w /omnimodbus omnimodbus-dev "$@"
-          EOF
-          chmod +x "$RUNNER_TEMP/in-container"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          docker run --rm omnimodbus-dev sh -ec '
+            command -v JLinkExe JLinkGDBServer JLinkGDBServerCLExe
+            echo exit | JLinkExe -NoGui 1
+            python3 -c "import pylink; print(pylink.__version__)"
+            id'
 
-      - name: Linux tests
-        run: in-container sh scripts/test-linux.sh
-
-      # Without libmodbus or pymodbus, the script passes, but leaves their tests out.
-      - name: The interop tests were there
+      - name: Build a board image and see that west finds J-Link
         run: |
-          in-container ctest --test-dir build-linux/Release -N -R interop | tee interop.txt
-          grep -q interop_libmodbus interop.txt
-          grep -q interop_pymodbus interop.txt
+          docker run --rm -v "$PWD:/omnimodbus" -w /omnimodbus --user "$(id -u):$(id -g)" omnimodbus-dev sh -ec '
+            cmake -G Ninja -S examples/tcp_server/zephyr -B build-board \
+              -DBOARD=mimxrt1060_evk@B/mimxrt1062/qspi -DZEPHYR_EXTRA_MODULES="$PWD"
+            cmake --build build-board
+            grep -i jlink build-board/zephyr/runners.yaml'
 
-      - name: Linux tests with sanitizers
-        run: in-container sh scripts/test-linux.sh -s
-
-      # The serial examples have no overlay for this board. The one for the FRDM-K64F fits, because it
-      # names only the Arduino connector, which both boards have.
-      - name: Examples for the MIMXRT1060-EVKB
-        run: |
-          for example in tcp_client tcp_server rtu_master rtu_slave; do
-            overlay=
-            case $example in
-              rtu_*) overlay=-DEXTRA_DTC_OVERLAY_FILE=boards/frdm_k64f.overlay ;;
-            esac
-            in-container sh -ec "
-              cmake -G Ninja -S examples/$example/zephyr -B build-board/$example \
-                -DBOARD=mimxrt1060_evk@B/mimxrt1062/qspi -DZEPHYR_EXTRA_MODULES=\"\$PWD\" $overlay
-              cmake --build build-board/$example
-              ls -l build-board/$example/zephyr/zephyr.elf"
-          done
-
-      - name: Zephyr tests
-        run: in-container sh scripts/test-zephyr.sh
-
-      # In a folder of its own, because this tool mounts the repository at another path.
-      - name: The same with the tool for development containers
-        env:
-          OMB_JLINK: "0" # devcontainer.json takes it: no download from SEGGER here either
+      - name: Start with the tool for development containers
         run: |
           npx --yes @devcontainers/cli@0.93.0 up --workspace-folder .
-          npx --yes @devcontainers/cli@0.93.0 exec --workspace-folder . sh -ec '
-            sh scripts/test-linux.sh build-devcontainer
-            ctest --test-dir build-devcontainer/Release -N -R interop_pymodbus | grep interop_pymodbus
-            sh scripts/test-zephyr.sh --quick'
+          npx --yes @devcontainers/cli@0.93.0 exec --workspace-folder . sh -ec 'command -v JLinkExe; lsusb | head -3; id'
