@@ -81,7 +81,7 @@ The tests and examples for Linux need all parts.
 
 ## Development container
 
-This is for changing or testing the library itself. The folder [`.devcontainer/`](../.devcontainer) describes a container that has all tools for the [tests](testing.md) on Linux and on Zephyr, with libmodbus, pymodbus, and the Arm toolchain and NXP module for real boards. It works on x86-64 and on 64-bit Arm. On your computer you need only Docker. The image takes about 4 GB of disk space. On x86-64, the image build adds [J-Link](#j-link) by default; the whole x86-64 image with it was not built yet.
+This is for changing or testing the library itself. The folder [`.devcontainer/`](../.devcontainer) describes a container that has all tools for the [tests](testing.md) on Linux and on Zephyr, with libmodbus, pymodbus, and the Arm toolchain and NXP module for real boards. It works on x86-64 and on 64-bit Arm. On your computer you need only Docker. The image takes about 4 GB of disk space. On x86-64, the image build adds [J-Link](#j-link) by default.
 
 With Docker alone, in the folder of the library:
 
@@ -112,11 +112,11 @@ cmake --build build-board
 - **Flashing:** on x86-64 the container can flash through a J-Link probe, as [J-Link](#j-link) says. Otherwise, give `build-board/zephyr/zephyr.elf` to the program of your probe on your computer. `west flash` does not work outside the container with this build folder, because the folder holds paths of the container.
 - **Build folders:** CMake refuses a build folder that was made at another path. Use one name in the container and another outside, for example `build-container`.
 - **Clang** is not in the container, to keep it small; CI tests with it. To add it, put `clang` and `libclang-rt-dev` in the list of packages in the Dockerfile.
-- **Tested** on GitHub, on Linux with x86-64 and with 64-bit Arm, without J-Link. On a Mac with Apple silicon, only the build and `scripts/test-linux.sh` were tried.
+- **Tested** on GitHub, on Linux with x86-64 and with 64-bit Arm, without J-Link; the x86-64 image with J-Link was built there once, see [J-Link](#j-link). On a Mac with Apple silicon, only the build and `scripts/test-linux.sh` were tried.
 
 ### J-Link
 
-On x86-64, the image build downloads SEGGER's J-Link software and so **accepts SEGGER's terms of use**. If the download fails or its SHA-256 is wrong, the build prints a warning and leaves J-Link out. The 64-bit Arm image never has it. The install step was tried once with the real package, in the same Debian base image on x86-64 under emulation: J-Link started, with no probe attached. The whole x86-64 development image was not built with it. If the build fails, leave J-Link out:
+On x86-64, the image build downloads SEGGER's J-Link software and so **accepts SEGGER's terms of use**. If the download fails or its SHA-256 is wrong, the build prints a warning and leaves J-Link out. The 64-bit Arm image never has it. The x86-64 image with J-Link was built once on GitHub: `JLinkExe` V9.96a started in it, and the command-line tool `@devcontainers/cli` started the container. No probe was attached, and it was not tried in WSL 2. If the build fails, leave J-Link out:
 
 - with Docker alone, add `--build-arg OMB_JLINK=0` to `docker build`;
 - with a tool that reads [`devcontainer.json`](../.devcontainer/devcontainer.json), set the environment variable `OMB_JLINK=0` before the tool starts.
@@ -131,4 +131,4 @@ To reach a probe from the container on Linux or WSL 2 (Windows Subsystem for Lin
 
 In WSL 2, the second step needs `systemd`: put `systemd=true` under `[boot]` in `/etc/wsl.conf`, run `wsl --shutdown` in PowerShell, and attach the probe again. Use Docker Engine inside WSL 2; the way through Docker Desktop is not verified. SEGGER says that [WSL does not fully support USB devices](https://kb.segger.com/WSL). If the probe still does not work, run J-Link on Windows, as [Windows with WSL 2](bench.md#windows-with-wsl-2) says. In the container, `lsusb -d 1366:` shows the probe and `command -v JLinkExe` the software; if the latter shows nothing, read the output of the image build.
 
-`devcontainer.json` gives the container access to the USB devices of the host, with or without a probe. On macOS, run J-Link on the Mac itself. **None of these steps was tried, with or without a board.**
+`devcontainer.json` gives the container access to the USB devices of the host, with or without a probe. On macOS, run J-Link on the Mac itself. **No probe was ever attached: the steps to reach one, on Linux or in WSL 2, were not tried.**
