@@ -12,18 +12,17 @@ Words: a *PDU* (protocol data unit) is the part of a message that is the same on
 
 ## 1. Layers
 
-```
- application
-   |            client.h   server.h                      easy calls and steps
-   |                 |          |
-   |            connection state machines (private)      time limits, order, silence; no I/O
-   |                 |          |
-   |      pdu.h  tcp_frame.h  rtu_frame.h                messages and frames
-   |                 |
-   +--------->  transport.h                              receive, send, wait, time
-                     |
-        +------------+---------------+----------------+
-      tcp.h     serial_linux.h   serial_zephyr.h   user's own
+```mermaid
+flowchart TD
+    app["application"] --> api["client.h, server.h<br/>blocking calls and steps"]
+    app -. "with its own connection" .-> frames
+    api --> machines["connection state machines (private)<br/>time limits, order, silence; no I/O"]
+    machines --> frames["pdu.h, tcp_frame.h, rtu_frame.h<br/>messages and frames"]
+    machines --> transport["transport.h<br/>receive, send, wait, time"]
+    transport --> tcp["tcp.h"]
+    transport --> linux["serial_linux.h"]
+    transport --> zephyr["serial_zephyr.h"]
+    transport --> own["the user's own"]
 ```
 
 | Part | Files in `src/` | Owns | Does not know |
@@ -55,7 +54,26 @@ B is the shape of nanoMODBUS, for example. It breaks QUA-1 and QUA-3. C is the s
 
 ## 3. Execution model
 
-One core offers two forms (*project-specific*): blocking calls for a program or thread that does only this, and steps for an event loop or several instances in one thread. A blocking call is: start, then step and wait in turn until the result is there. **Recommendation for users:** the blocking form, with one thread for each serial line and one for each TCP server.
+One core offers two forms (*project-specific*): blocking calls for a program or thread that does only this, and steps for an event loop or several instances in one thread. This is the whole blocking form of the client, from [`src/client.c`](../src/client.c):
+
+```c
+static enum omb_result run(struct omb_client *client, const struct omb_request *request)
+{
+	enum omb_result result = omb_client_start(client, request);
+
+	if (result != OMB_OK) {
+		return result;
+	}
+	while ((result = omb_client_step(client)) == OMB_PENDING) {
+		const struct omb_transport *transport = client->transport;
+
+		transport->ops->wait(transport->context, omb_client_deadline(client));
+	}
+	return result;
+}
+```
+
+**Recommendation for users:** the blocking form, with one thread for each serial line and one for each TCP server.
 
 - `step` never waits, with two exceptions on Zephyr: [TCP without a free network buffer](#5-tcp) and a serial line with [drivers that call the handler in a loop](#zephyr). It takes what has arrived, sends what fits, checks the time limits and returns.
 - A step does a limited amount of work, so that no peer can hold it. A server takes at most one new client, and one request for each connection. A client takes at most 16 messages, so it finds the reply behind at most 15 others. The next step of a server starts with the next connection. What is left makes the next wait return at once.
@@ -151,16 +169,36 @@ One type for all calls, `enum omb_result`: 0 is success, 1 to 0xFF is the except
 
 ## 5. TCP
 
-**Client.** The connection is closed, opening or open. A request goes through these phases: connecting, clearing (drop what waits from earlier requests), sending, receiving. On a serial line, *draining* comes between the last two: the frame leaves the port.
+**Client.** Each request goes through these phases:
 
-| Event | What the client does | Label |
-|---|---|---|
-| Time-out before any byte of a reply | The connection stays open. The transaction identifier tells a late reply apart (TCP-4) | *standard* (TCP guide 4.4.1.3) |
-| Late replies to earlier requests wait before the right one | One step takes up to 16 messages and only then looks at the time. A program that steps late thus still finds the right reply behind up to 15 of them, and does not repeat a write for nothing. When the time is over, the request ends in this step. If a part of a further message is there, the connection is closed, too. Rejected: read on for some time, which needs a second time limit and more states | *project-specific* |
-| Time-out while it sends | Closes the connection. The server has a part of the request, and the next one would continue it | *project-specific* |
-| A reply that began does not end in its time | Closes the connection | *project-specific* |
-| Broken header | Closes the connection, because the start of the next message is unknown | *project-specific* |
-| Before it sends on a connection that was idle | Receives first, one message for each step. It drops late replies and notices a server that has closed in the meantime. A part of a late reply stays in the decoder, so that the rest completes it later. If late replies still come when the time for the reply is over, it closes the connection. With "connect again" on, it connects before it sends, and this is no retry | *project-specific* |
+```mermaid
+stateDiagram-v2
+    state "Idle" as idle
+    state "Connecting" as connecting
+    state "Clearing: drop what waits from earlier requests" as clearing
+    state "Sending" as sending
+    state "Draining: the frame leaves the port" as draining
+    state "Receiving" as receiving
+    [*] --> idle
+    idle --> connecting: start, without a connection
+    idle --> clearing: start, with a connection
+    connecting --> clearing: connected
+    clearing --> sending: nothing waits, a serial line is silent
+    sending --> draining: the transport has the whole frame
+    draining --> receiving: the frame has left, on TCP at once
+    receiving --> idle: result
+```
+
+A failure in any phase ends the request, or begins it again if the rules below the table allow that. What happens to a TCP connection:
+
+| Event | Connection | Details and reason | Label |
+|---|---|---|---|
+| Time-out before any byte of a reply | Stays open | The transaction identifier tells a late reply apart (TCP-4) | *standard* (TCP guide 4.4.1.3) |
+| Late replies to earlier requests wait before the right one | Stays open, but is closed if the time is over and a part of a further message is there | One step takes up to 16 messages and only then looks at the time. A program that steps late thus still finds the right reply behind up to 15 of them, and does not repeat a write for nothing. When the time is over, the request ends in this step. Rejected: read on for some time, which needs a second time limit and more states | *project-specific* |
+| Time-out while it sends | Closed | The server has a part of the request, and the next one would continue it | *project-specific* |
+| A reply that began does not end in its time | Closed | Nobody knows when the rest comes | *project-specific* |
+| Broken header | Closed | The start of the next message is unknown | *project-specific* |
+| Clearing on a connection that was idle | Stays open, but is closed if late replies still come when the time for the reply is over | One message for each step. The client drops late replies and notices a server that has closed in the meantime. A part of a late reply stays in the decoder, so that the rest completes it later. With "connect again" on, it connects before it sends, and this is no retry | *project-specific* |
 
 With "connect again" on, a request opens the connection once, also when it is repeated. A request that was already sent is repeated only if the caller set retries. The repetition has a new transaction identifier.
 
@@ -206,11 +244,42 @@ The state machine therefore uses two times. `silence` is 3.5 characters, or 1.75
 
 **Receiving, slave.** The buffer has 264 bytes: the largest frame, 256, and the 8 bytes of a short request behind it. The slave never asks the transport for more bytes than are free.
 
-1. After each `receive`, it takes complete frames from the front. The function code gives the possible lengths, for a request, a reply or an exception. The frame is the longest of them with a valid checksum, and it is complete only when no longer one is still possible. A longer one stops being possible when its checksum is wrong, or at a pause of `piece_gap`. The bytes behind the frame move to the front and stay.
-2. A frame of another unit is dropped.
-3. A request for this unit and a broadcast write are held until `silence` has passed without another byte, and then carried out. If a longer frame is still possible, they are held until `piece_gap`. If another byte comes first, the request is dropped: its master has moved on.
-4. If the bytes at the front have no possible length with a valid checksum, are reported as damaged, or fill the buffer, they are dropped. The slave is then *out of step*: it drops everything until a pause of `piece_gap`, because it no longer knows where a frame starts. If a pause of `piece_gap` passes while the bytes at the front are not a complete frame, they are dropped, and the next byte starts a new frame. The state machine starts out of step, because a slave that opens the port can be inside a frame.
-5. For a function code that the library does not know, the length is unknown. The frame ends at a pause of `piece_gap`, and everything received must be one frame with a valid checksum.
+```mermaid
+stateDiagram-v2
+    state "Out of step: drops everything" as out
+    state "Receiving" as receiving
+    state "Replying" as replying
+    state "Draining: the reply leaves the port" as draining
+    state "Echoing: waits for the rest of the echo" as echoing
+    state "Port closed" as closed
+    [*] --> out: open
+    out --> receiving: pause of piece_gap
+    receiving --> out: damaged bytes, or no possible frame
+    receiving --> replying: request for its unit carried out
+    replying --> receiving: too late to reply
+    replying --> draining: the port has the whole reply
+    draining --> echoing: the reply has left
+    echoing --> receiving: echo complete, or none comes
+    echoing --> out: wrong echo
+    replying --> closed: limit has passed
+    draining --> closed: limit has passed
+```
+
+It starts out of step, because a slave that opens the port can be inside a frame.
+
+After each `receive`, the slave takes complete frames from the front. The function code gives the possible lengths, for a request, a reply or an exception. The frame is the longest of them with a valid checksum, and it is complete only when no longer one is still possible. A longer one stops being possible when its checksum is wrong, or at a pause of `piece_gap`. "For this slave" means a request for its unit or a broadcast write:
+
+| Bytes at the front | Before `silence` | After `silence` | After `piece_gap` |
+|---|---|---|---|
+| A complete frame that is not for this slave | Drop it, keep the bytes behind it | The same | The same |
+| A complete request for this slave, nothing behind it | Hold it | Carry it out | Carry it out |
+| The same, with bytes behind it | Drop it: its master has moved on | The same | The same |
+| A longer frame is still possible | Wait | Wait | The longest valid frame counts, as in the rows above. Without one, drop all; the next byte starts a new frame |
+| A function code that the library does not know, so the length is unknown | Wait | Wait | All bytes must be one valid frame. If not, drop all; the next byte starts a new frame |
+| No possible length has a valid checksum, or more bytes than a frame can have | Drop all, out of step | The same | Drop all; the next byte starts a new frame |
+| Bytes that the port reports as damaged | Drop all, out of step | – | – |
+
+Out of step, the slave no longer knows where a frame starts, so it drops everything until a pause of `piece_gap`.
 
 `omb_rtu_next_request()` in `rtu_frame.h` does this. The state machine measures the time and drops the bytes while it is out of step.
 
@@ -314,20 +383,49 @@ How the slave keeps them (*project-specific*):
 
 **Sending** has its own storage, the state machine's reply or request buffer. The interrupt handler reads from it directly, and nobody changes it until `sent()` is true. The timer is the one of the silence, because a line only sends or only receives.
 
-1. The thread switches the receiver off and the driver on, starts the timer for the calculated end of the frame, and enables the transmit interrupt. A more urgent thread can run before the interrupt is on. The timer then moves the calculated end on, so that the UART does not seem to fail, and the line stays taken for that time (*project-specific*). The rejected alternative, to lock the scheduler, would stop every thread of the core while a driver calls the handler in a loop (below).
-2. The interrupt handler fills the UART. At the first byte it calculates the end again, because the interrupt can come late. After the last byte it disables the transmit interrupt and starts the timer for the end of the frame. If the frame did not fit at once, the end is at least the time of the last bytes and one more character ahead.
-3. When the timer ends, it enables the transmit interrupt and starts again for one character. The handler then asks `uart_irq_tx_complete()`, which may only be called there. If the line is not idle, the handler disables the transmit interrupt before it starts the timer anew.
-4. When the line is idle, the handler stops the timer, releases the driver, enables the receiver, marks the frame as sent and wakes the thread. If the driver does not offer `uart_irq_tx_complete()`, the timer does this two characters after the calculated end.
-5. If the UART is not idle 10 characters after the calculated end, and at least 20 ms after it, the library releases the line in the same way and reports a system error (`EIO`). So a broken UART cannot hold the line. The 20 ms are for drivers that look at the UART only now and then, as in Zephyr's simulator.
+```mermaid
+sequenceDiagram
+    participant T as Thread
+    participant H as Interrupt handler
+    participant K as Kernel timer
+    participant L as UART and transceiver
+    T->>L: receiver off, driver on
+    T->>K: start, for the calculated end
+    T->>L: enable the transmit interrupt
+    loop until the UART has the whole frame
+        L->>H: interrupt
+        H->>L: fill the UART
+    end
+    H->>L: disable the transmit interrupt
+    H->>K: start, for the end of the frame
+    loop until the line is idle
+        K->>K: start again, for one character
+        K->>L: enable the transmit interrupt
+        L->>H: interrupt
+        H->>L: uart_irq_tx_complete()?
+        opt not idle
+            H->>L: disable the transmit interrupt
+            H->>K: start again, for one character
+        end
+    end
+    H->>K: stop
+    H->>L: driver off, receiver on
+    H->>T: the frame is sent, wake up
+```
+
+- **A more urgent thread can run before the interrupt is on.** The timer then moves the calculated end on, so that the UART does not seem to fail, and the line stays taken for that time (*project-specific*). The rejected alternative, to lock the scheduler, would stop every thread of the core while a driver calls the handler in a loop (below).
+- **The interrupt can come late.** So the handler calculates the end again at the first byte. If the frame did not fit at once, the end is at least the time of the last bytes and one more character ahead.
+- **`uart_irq_tx_complete()` may only be called in the handler,** so the timer enables the interrupt to ask. If the driver does not offer this function, the timer releases the line two characters after the calculated end.
+- **A broken UART cannot hold the line.** If the UART is not idle 10 characters after the calculated end, and at least 20 ms after it, the library releases the line in the same way and reports a system error (`EIO`). The 20 ms are for drivers that look at the UART only now and then, as in Zephyr's simulator.
 
 This timed release is a *project-specific workaround*. The release depends neither on an interrupt "transmission complete", which not every UART has, nor on an interrupt that fires without a pause. It comes at most three kernel ticks late, or one character and two ticks if that is longer. The next frame may start only 3.5 characters after this one, or 1.75 ms above 19200 baud, so with the recommended 2000 ticks per second it is not cut. Without `uart_irq_tx_complete()`, up to three characters are added. A device that answers without delay can then be cut, by calculation, unless there are more ticks. The GPIOs must be usable in an interrupt; a pin on an I2C expander is not.
 
-- The calculated end has one tick more than the time of the characters, because the time that the kernel gives is a whole tick and can be a tick old. Inside a late timer interrupt of the kernel it can be older. Then `uart_irq_tx_complete()` still prevents an early release; without it, only the two characters of step 4 are in reserve. The kernel adds a tick to a relative time by itself, but not in an interrupt that comes inside its own timer interrupt (*standard*, `z_add_timeout()`), so the library does not rely on that.
+- The calculated end has one tick more than the time of the characters, because the time that the kernel gives is a whole tick and can be a tick old. Inside a late timer interrupt of the kernel it can be older. Then `uart_irq_tx_complete()` still prevents an early release; without it, only those two characters are in reserve. The kernel adds a tick to a relative time by itself, but not in an interrupt that comes inside its own timer interrupt (*standard*, `z_add_timeout()`), so the library does not rely on that.
 - The release is only as good as `uart_irq_tx_complete()` of the driver. If that reports the end while the last character still leaves, the character is cut.
 
 **Drivers that call the handler in a loop.** `uart_irq_tx_enable()` of the PL011 and Ambiq drivers calls the handler until it disables the interrupt. The step that sends would then wait until the UART has taken the last byte, against QUA-1. So when the handler is called a second time inside that call, it disables the interrupt after each part of the frame. The timer enables it again when half of the characters in the UART have left (*project-specific workaround*). How many fit is what the UART took first, when it was empty: interrupts can refill it before the second call, and the sum would be too large. There the handler fills the UART although `uart_irq_tx_ready()` says no, because these drivers say yes only when the FIFO is nearly empty.
 
-- This needs a FIFO that lasts two kernel ticks. With a shorter one, the timer would come too late, and a gap would break the frame. The loop then goes on, and the step waits for the UART, an exception to QUA-1. The scheduler is not locked, so interrupts and more urgent threads run. The time limit of step 5 also ends this wait. With `local_echo`, an echo longer than the ring is lost in part, because the thread cannot take it meanwhile; the default ring holds any echo. At 2000 ticks per second this concerns a FIFO of 16 characters above 176000 baud, and one that is switched off. More ticks avoid it; the header and the [Zephyr guide](zephyr.md#serial-line) say so.
+- This needs a FIFO that lasts two kernel ticks. With a shorter one, the timer would come too late, and a gap would break the frame. The loop then goes on, and the step waits for the UART, an exception to QUA-1. The scheduler is not locked, so interrupts and more urgent threads run. The time limit for a broken UART also ends this wait. With `local_echo`, an echo longer than the ring is lost in part, because the thread cannot take it meanwhile; the default ring holds any echo. At 2000 ticks per second this concerns a FIFO of 16 characters above 176000 baud, and one that is switched off. More ticks avoid it; the header and the [Zephyr guide](zephyr.md#serial-line) say so.
 - The rejected alternatives: to fill from the timer with every driver needs fast ticks also where the interrupt works; `uart_poll_out()` waits for each character.
 
 **The settings of the line** go to `uart_configure()`. A driver without it keeps those of the devicetree. The transport then compares them with the settings of the caller, if the driver tells them, and refuses a difference. If the driver does not tell them, only RS-485 is refused (*project-specific*).
@@ -357,7 +455,23 @@ The exceptions 0x0A and 0x0B for these cases are *standard* (application specifi
 
 After exception 0x0B for a write, the device may still have carried it out. The gateway does not repeat it, and the documentation will say so. A unit of 0 is not forwarded, because nobody would answer and the client could not know whether the write arrived.
 
-**The example [`gateway`](../examples/gateway/linux.c) is not this gateway.** It is a server whose data functions use a client. So it holds up all clients while one request waits, forwards only the codes that have a data function, and still forwards a request whose client has gone. When its port is lost, it answers 0x0B and not 0x0A, because a write may have left. These differences are *project-specific*.
+**The example [`gateway`](../examples/gateway/linux.c) is not this gateway.** It is a server whose data functions use a client. So it holds up all clients while one request waits, forwards only the codes that have a data function, and still forwards a request whose client has gone. These differences are *project-specific*. So is its choice of the exception, which answers 0x0B and not 0x0A when the port is lost:
+
+```c
+/* What the TCP client gets for the result of a request on the serial line. */
+static enum omb_result answer(enum omb_result result)
+{
+	if (result <= UINT8_MAX) {
+		return result; /* OMB_OK, or the exception of the device */
+	}
+	if (result == OMB_ERROR_ARGUMENT || result == OMB_ERROR_NOT_OPEN ||
+	    result == OMB_ERROR_BUSY) {
+		return OMB_GATEWAY_PATH_UNAVAILABLE; /* nothing was sent, as for unit 248 to 255 */
+	}
+	/* No reply or a bad one, so the device may have carried out a write all the same. */
+	return OMB_GATEWAY_TARGET_FAILED;
+}
+```
 
 ## 8. Threads and memory
 
