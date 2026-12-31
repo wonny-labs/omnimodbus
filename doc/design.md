@@ -267,7 +267,7 @@ stateDiagram-v2
     draining --> closed: limit has passed
 ```
 
-A failure of the port closes it in any state. It starts out of step, because a slave that opens the port can be inside a frame.
+A failure of the port closes it in any state. The slave starts out of step, because a slave that opens the port can be inside a frame.
 
 After each `receive`, the slave takes complete frames from the front. The function code gives the possible lengths, for a request, a reply or an exception. The frame is the longest of them with a valid checksum, and it is complete only when no longer one is still possible. A longer one stops being possible when its checksum is wrong, or at a pause of `piece_gap`. "For this slave" means a request for its unit or a broadcast write:
 
@@ -523,7 +523,7 @@ The promise: no input from outside makes a step wait or stops another connection
 
 ## 10. Tests and examples
 
-[Test OmniModbus](testing.md) says how to run the tests and what CI runs. These are the levels, and what limits each. Every change must keep PLT-1, PLT-3, PLT-4, PLT-6, QUA-1, QUA-2, QUA-4, QUA-5, QUA-7, SEC-1 and LIC-1 to LIC-3.
+[Test OmniModbus](testing.md) says how to run the tests and what CI runs. These are the levels, and what limits each. Every change must keep PLT-1, PLT-3, PLT-4, PLT-6, QUA-1 to QUA-7, SEC-1 and LIC-1 to LIC-3.
 
 | Level | What | Limit or choice |
 |---|---|---|
