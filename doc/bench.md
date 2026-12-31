@@ -1,6 +1,6 @@
 # Bench tests of OmniModbus
 
-For the developer who runs the library on real hardware and sends the results back. It says how to wire, build, run, check and record each test. **Part A** is TCP on a Zephyr board and needs the board, a J-Link, cables and a PC with macOS, Linux, or Windows with WSL 2. **Part B**, sections 1 to 6, is the serial line and RS-485: the bench runs of step 13 of the [design](design.md#10-tests-and-steps), for SER-1, SER-6, API-7 and QUA-9 of the [requirements](requirements.md). Each part stands alone. Owner of this page: the maintainers.
+For the developer who runs the library on real hardware and sends the results back. It says how to wire, build, run, check and record each test. **Part A** is TCP on a Zephyr board and needs the board, a J-Link, cables and a PC with macOS, Linux, or Windows with WSL 2. **Part B**, sections 1 to 6, is the serial line and RS-485: the bench runs that the [design](design.md#before-10) lists as open before 1.0, for SER-1, SER-6, API-7 and QUA-9 of the [requirements](requirements.md). Each part stands alone. Owner of this page: the maintainers.
 
 **Status: no test on this page has been run on hardware.** Part A says for each test where its expected output comes from. For part B, these were run on macOS pseudo terminals, without parity: the T1 commands; the T9 commands; in T2, only 9600 and 115200 baud with 1 stop bit and 19200 with 2; the other unit of T3; 50 runs of the T4 loop at 115200. Nothing else of part B was run; its expected output is from the source.
 
@@ -573,7 +573,7 @@ Capture DE, DI and RO at both rates:
 - SER-6 on Linux stays open without a serial port whose driver supports RS-485.
 - pymodbus (QUA-9, for what libmodbus does not offer): no step of this page runs it.
 - RTS delays, the RTS low level and a caller's own direction function (API-7): the examples have no option for them.
-- Long fuzzing, the other part of step 13, needs no hardware.
+- Long fuzzing, which is also open before 1.0, needs no hardware.
 
 ## 6. Record
 
