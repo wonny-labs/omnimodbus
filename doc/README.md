@@ -32,4 +32,4 @@ Each guide is about one task. The programs in the guides were compiled, except t
 - [Test OmniModbus](testing.md): all tests, and what CI runs.
 - [Bench tests](bench.md): testing on real hardware: TCP on a Zephyr board, serial ports and RS-485.
 - [Requirements](requirements.md): what version 1.0 must do, and the decisions.
-- [Design](design.md): how the library works inside, and the plan.
+- [Design](design.md): how the library works inside, and the open points.

@@ -198,6 +198,7 @@ A failure in any phase ends the request, or begins it again if the rules below t
 | Time-out while it sends | Closed | The server has a part of the request, and the next one would continue it | *project-specific* |
 | A reply that began does not end in its time | Closed | Nobody knows when the rest comes | *project-specific* |
 | Broken header | Closed | The start of the next message is unknown | *project-specific* |
+| The peer closes, a system error, or a time-out while it connects | Closed | No connection is left to use | *project-specific* |
 | Clearing on a connection that was idle | Stays open, but is closed if late replies still come when the time for the reply is over | One message for each step. The client drops late replies and notices a server that has closed in the meantime. A part of a late reply stays in the decoder, so that the rest completes it later. With "connect again" on, it connects before it sends, and this is no retry | *project-specific* |
 
 With "connect again" on, a request opens the connection once, also when it is repeated. A request that was already sent is repeated only if the caller set retries. The repetition has a new transaction identifier.
@@ -223,7 +224,7 @@ Closing the oldest unused connection is *standard* (TCP guide 4.2.1); the minimu
 - **It can wait on a non-blocking socket.** Without a free buffer, it waits for one when it connects, sends, receives (to announce a new window) and closes. This is an exception to QUA-1 that the library cannot avoid. `NET_TCP_PKT_ALLOC_TIMEOUT` limits each wait: 100 ms by default, 10 ms at the shortest; the examples set 10 (*documented but optional*). The waits of all connections in one step add up. When a send gets no buffer, it fails with `ENOBUFS`, and the library tries again later.
 - **A connection that has ended** gives `ENOTCONN`, which the library treats as closed.
 - **There is no half-close.** When the client ends its side, Zephyr ends the other one too. A client that does so before it has the reply gets none; the server closes the connection at once.
-- **Its limits are low.** By default, one poll call takes 3 entries (`ZVFS_POLL_MAX`), and the network has 6 contexts (`NET_MAX_CONTEXTS`) and 4 connections, or 8 with IPv4 and IPv6 (`NET_MAX_CONN`). A server with 4 clients needs more. The [Zephyr guide](zephyr.md#tcp) has the rule for each option.
+- **Its limits are low.** By default, one poll call takes 3 entries (`ZVFS_POLL_MAX`), and the network has 6 contexts (`NET_MAX_CONTEXTS`) and 4 connections, or 8 with IPv4 and IPv6 (`NET_MAX_CONN`). A server with 4 clients needs more poll entries, and with one IP family more connections. The [Zephyr guide](zephyr.md#tcp) has the rule for each option.
 
 **Unit:** a TCP server answers every unit, also 0, because the address of a directly connected device has no meaning on TCP (TCP guide 4.4.1.2). The data functions see the unit and can refuse it.
 
@@ -257,6 +258,7 @@ stateDiagram-v2
     receiving --> out: damaged bytes, or no possible frame
     receiving --> replying: request for its unit carried out
     replying --> receiving: too late to reply
+    replying --> out: too late, and bytes came before the reply (local_echo)
     replying --> draining: the port has the whole reply
     draining --> echoing: the reply has left
     echoing --> receiving: echo complete, or none comes
@@ -265,7 +267,7 @@ stateDiagram-v2
     draining --> closed: limit has passed
 ```
 
-It starts out of step, because a slave that opens the port can be inside a frame.
+A failure of the port closes it in any state. It starts out of step, because a slave that opens the port can be inside a frame.
 
 After each `receive`, the slave takes complete frames from the front. The function code gives the possible lengths, for a request, a reply or an exception. The frame is the longest of them with a valid checksum, and it is complete only when no longer one is still possible. A longer one stops being possible when its checksum is wrong, or at a pause of `piece_gap`. "For this slave" means a request for its unit or a broadcast write:
 
@@ -408,6 +410,7 @@ sequenceDiagram
             H->>K: start again, for one character
         end
     end
+    H->>L: disable the transmit interrupt
     H->>K: stop
     H->>L: driver off, receiver on
     H->>T: the frame is sent, wake up
@@ -546,7 +549,7 @@ The promise: no input from outside makes a step wait or stops another connection
 
 - **Bench runs** for SER-1, SER-6, API-7 and QUA-9. Pseudo terminals have neither a baud rate nor parity nor a direction signal. The runs need two USB RS-485 adapters for Linux, at least one with an FTDI chip, and one Zephyr board with a free UART and an RS-485 driver; the baud rates of SER-1 need two real adapters, or one adapter and one board. Each use of a board needs the owner's word. [Bench tests](bench.md) has the procedure; no test on that page has been run on hardware yet. Without these runs, 1.0 cannot be released; the 0.x releases do not need them.
 - **Long fuzzing** (QUA-8), one hour for each target.
-- **Checks that the requirements ask for and this repository does not automate:** the big-endian run (API-10), the build without an operating system (PLT-4), the include check (PLT-3), the stack report (QUA-6) and the licence check (LIC-1).
+- **Checks that the requirements ask for and this repository does not automate:** the big-endian run (API-10), the build without an operating system (PLT-4), the include check (PLT-3), the stack report (QUA-6), the licence check (LIC-1) and the link of one program with libmodbus (PLT-6).
 - **1.0.0 itself,** only on the owner's word.
 
 ### After 1.0

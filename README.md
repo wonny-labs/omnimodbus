@@ -157,7 +157,7 @@ With a freshly started example server, the program then prints `100 110`.
 | Go on after a time-out or a lost connection | [Handle errors](doc/errors.md) |
 | Find out why it does not work | [Troubleshooting](doc/errors.md#troubleshooting) |
 | Look up a call, a setting or a result | [API reference](doc/api.md) |
-| See everything, also the design and the plan | [Documentation map](doc/README.md) |
+| See everything, also the design and the open points | [Documentation map](doc/README.md) |
 
 ## Versions
 
